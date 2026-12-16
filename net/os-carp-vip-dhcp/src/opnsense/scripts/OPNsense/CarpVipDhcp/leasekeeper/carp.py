@@ -84,6 +84,14 @@ class RoleWatcher:
         if self.was_master != prev:
             self._on_change()
 
+    def poll_backup(self):
+        """Poll now; True when this node is a confirmed backup. The DHCP exchange asks it
+        before every send. It commits the role, so a probe that fails next cannot undo a
+        demotion. It is not the keeper's _role_tick: mid-DORA the binding holds an address
+        that is only offered, and the route reconcile would take it for a lease."""
+        self.poll()
+        return self.was_master is False
+
     def log_initial(self):
         """Announce the CARP role once at startup and seed was_master, so the role is in
         the log immediately instead of only on the next transition (a keeper that starts

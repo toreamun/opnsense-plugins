@@ -50,8 +50,9 @@ class _SignalFlags:
     # fresh regardless of a dropped manual nudge (SIGUSR1) -- so a lost edge costs
     # at most one poll interval of latency, never a missed state change.
     # The one stretch where that interval is longer than a tick is inside a
-    # blocking DhcpClient.renew()/reboot() reply wait, which services only the stop
-    # callback: a CARP edge that lands there is reconciled when the call returns
+    # blocking DhcpClient.renew()/reboot() exchange, which services only the stop and
+    # is_backup callbacks (no send after a demotion); the CARP edge itself is
+    # reconciled when the call returns
     # (the renew/rebind-success arms and the REBIND loop all reconcile), so failover
     # convergence is delayed by at most one renew/rebind attempt there, not lost.
     @property

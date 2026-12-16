@@ -113,12 +113,14 @@ class ClientOptions:
 
 @dataclass(frozen=True)
 class DhcpHooks:
-    """The three policy hooks the caller injects into DhcpClient, grouped so the
+    """The policy hooks the caller injects into DhcpClient, grouped so the
     follow/keeper policy (not the protocol engine) owns them: should_stop aborts
-    a sequence mid-flight, ensure_sniffer guarantees the capture is live before a
+    a sequence mid-flight, is_backup (True only on a confirmed CARP backup) ends it
+    before its next send, ensure_sniffer guarantees the capture is live before a
     send, and on_changed_address(got, rx, phase, release_on_enforce) -> bool
     adjudicates an ACK whose address differs from the expected one."""
     should_stop: Callable[[], bool]
+    is_backup: Callable[[], bool]
     ensure_sniffer: Callable[[], None]
     on_changed_address: Callable[[str | None, DhcpReply, Phase, bool], bool]
 
@@ -130,7 +132,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     machinery. It does NOT own the packet capture: sends travel through the
     injected capture backend, and the capture owner hands xid-matched replies
     to feed(). Policy stays with the caller through the injected DhcpHooks
-    (should_stop / ensure_sniffer / on_changed_address; see that type)."""
+    (should_stop / is_backup / ensure_sniffer / on_changed_address; see that type)."""
 
     def __init__(self, capture, chaddr, eth_src, options: ClientOptions, *, hooks: DhcpHooks):
         self._capture = capture
@@ -150,6 +152,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         # The Parameter Request List: Request Options first, then the keeper's own.
         self._prl = request_list(options.request_codes)
         self._should_stop = hooks.should_stop
+        self._is_backup = hooks.is_backup
         self._ensure_sniffer = hooks.ensure_sniffer
         self._on_changed = hooks.on_changed_address
 
@@ -195,6 +198,18 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             eth_src=self.eth_src, ip_src=ciaddr, ip_dst=IPV4_BROADCAST,
             chaddr=self.chraw, xid=self.xid, ciaddr=ciaddr, flags=BROADCAST_FLAG,
             options=_dhcp_options(mtype, extra, self._id_opts, self._send_opts, self._prl)))
+
+    def _cut_short(self, phase):
+        """Asked right before every send of an exchange (after _ensure_sniffer, which can
+        take a second): True on a stop, or once this node is a confirmed CARP backup. The
+        role can change during the reply waits, and a backup that keeps retrying sends from
+        the MAC the new master now uses. An unreadable role does not end the exchange."""
+        if self._should_stop():
+            return True
+        if not self._is_backup():
+            return self._should_stop()   # again: the probe takes time too
+        LOG.info("CARP backup now -- no further DHCP %s attempts", phase)
+        return True
 
     def _wait_for_dhcp_reply(self, want, timeout, phase, for_addr=None) -> DhcpReply | None:
         """Wait up to timeout for a reply of message-type `want`. Returns the
@@ -324,9 +339,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         offered address and server. False on NAK/timeout/stop."""
         extra = [(DhcpOptName.REQUESTED_ADDR, request_ip)] if request_ip else []
         for attempt in range(1, DORA_ATTEMPTS + 1):
-            if self._should_stop():
-                return False
             self._ensure_sniffer()
+            if self._cut_short(Phase.DORA):
+                return False
             self._rx = None
             try:
                 self._send_dhcp(SendMsgType.DISCOVER, extra)
@@ -353,9 +368,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         are BOUND. False on NAK/timeout/stop; an ACK for a different address
         goes through the on_changed_address policy hook."""
         for attempt in range(1, DORA_ATTEMPTS + 1):
-            if self._should_stop():
-                return False
             self._ensure_sniffer()   # an interface flap between OFFER and here would leave us deaf
+            if self._cut_short(Phase.DORA):
+                return False
             self._rx = None
             try:
                 self._send_dhcp(
@@ -402,9 +417,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.xid = _new_xid()
         extra = [(DhcpOptName.REQUESTED_ADDR, request_ip)]
         for attempt in range(1, REBOOT_ATTEMPTS + 1):
-            if self._should_stop():
-                return False
             self._ensure_sniffer()
+            if self._cut_short(Phase.REBOOT):
+                return False
             self._rx = None
             try:
                 self._send_dhcp(SendMsgType.REQUEST, extra)
@@ -450,9 +465,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         phase = Phase.REBIND if rebind else Phase.RENEW
 
         for attempt in range(1, RENEW_ATTEMPTS + 1):
-            if self._should_stop():
-                return False
             self._ensure_sniffer()
+            if self._cut_short(phase):
+                return False
             self._rx = None
             try:
                 # RENEW/REBIND carry no extra options -- ciaddr identifies the lease.

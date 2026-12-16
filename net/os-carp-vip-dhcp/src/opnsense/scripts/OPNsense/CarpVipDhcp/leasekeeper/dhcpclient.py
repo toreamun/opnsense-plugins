@@ -207,7 +207,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         if self._should_stop():
             return True
         if not self._is_backup():
-            return False
+            return self._should_stop()   # again: the probe takes time too
         LOG.info("CARP backup now -- no further DHCP %s attempts", phase)
         return True
 

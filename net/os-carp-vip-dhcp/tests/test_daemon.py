@@ -3243,6 +3243,17 @@ def test_role_is_read_after_a_capture_restart(lk, monkeypatch, exchange):
     assert not sent
 
 
+def test_stop_during_the_role_probe_sends_nothing(lk, monkeypatch):
+    # The probe runs ifconfig: a stop that arrives meanwhile counts before the send.
+    stop = {"now": False}
+    c, sent = _unanswered_client(lk, monkeypatch, [True])
+    c._should_stop = lambda: stop["now"]
+    c._is_backup = lambda: bool(stop.update(now=True))
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
+    assert c.renew() is False
+    assert not sent
+
+
 def test_a_demotion_seen_by_an_exchange_outlives_a_failed_probe(lk, monkeypatch):
     # The keeper remembers the demotion the exchange saw. A probe that fails right after
     # it must not let INIT-REBOOT fall through to a DISCOVER.

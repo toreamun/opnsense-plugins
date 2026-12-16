@@ -4,6 +4,7 @@ Tests reach into private state/methods by design, and use comments over
 per-test docstrings."""
 # pylint: disable=protected-access, missing-function-docstring, too-many-lines
 import errno
+import logging
 import os
 import re
 import select
@@ -45,13 +46,14 @@ def test_fs_safe(lk):
     assert lk._fs_safe("100.64.4.7") == "100_64_4_7"
 
 
-def _client(lk, id_opts=None, on_changed=None, min_lease_time=0):
+def _client(lk, id_opts=None, on_changed=None, min_lease_time=0, is_backup=None):
     """A bare DhcpClient with stub hooks and a captured send list -- the
     protocol tests need no Keeper and no capture backend."""
     c = lk.DhcpClient(None, CHADDR_STR, CHADDR_STR,
                       lk.ClientOptions(tuple(id_opts or []), min_lease_time=min_lease_time),
                       hooks=lk.DhcpHooks(
                           should_stop=lambda: False,
+                          is_backup=is_backup or (lambda: False),
                           ensure_sniffer=lambda: None,
                           on_changed_address=on_changed or (lambda *a: False)))
     c.sent = []
@@ -2548,8 +2550,11 @@ def test_demotion_during_rebind_stops_transmit(lk, monkeypatch):
     monkeypatch.setattr(k, "_probe_carp_master", lambda: True)
     monkeypatch.setattr(k, "_hold_lease", lambda _secs: True)     # T1 elapsed, still master
     monkeypatch.setattr(k._dhcp, "timing", lambda: (1, 4, "server"))
-    monkeypatch.setattr(k, "_sleep_interruptible", lambda *a, **kw: True)
-    monkeypatch.setattr(k, "_role_tick", lambda *a, **kw: False)  # demoted during REBIND
+
+    def sleep(*_a, **_kw):
+        k._probe_carp_master = lambda: False                      # demoted during REBIND
+        return True
+    monkeypatch.setattr(k, "_sleep_interruptible", sleep)
     renews = []
     monkeypatch.setattr(k._dhcp, "renew", lambda *a, **kw: renews.append(kw.get("rebind", False)) or False)
     k._maintain_step()
@@ -3104,6 +3109,164 @@ def test_rebind_stops_on_a_committed_demotion_despite_a_failed_probe(lk, monkeyp
     k._maintain_step()
     assert not rebinds
     assert not sends
+
+
+def test_stop_during_rebind_is_not_an_expiry(lk, monkeypatch, caplog):
+    # A keeper stopped (or restarted) while in REBIND logged "DHCP lease expired" and
+    # dropped a lease that was still valid, which misled the reader of the log (#128).
+    k, _clock, _sends, rebinds = _rebind_window_keeper(lk, monkeypatch, window=200)
+
+    def sleep(_secs, **_kw):
+        k._signals.request_stop()
+        return False
+    monkeypatch.setattr(k, "_sleep_interruptible", sleep)
+    with caplog.at_level(logging.DEBUG):
+        k._maintain_step()
+    assert not rebinds
+    assert "expired" not in caplog.text
+    assert k._dhcp.binding.yiaddr is not None
+
+
+def test_stop_during_the_t1_renew_starts_no_rebind(lk, monkeypatch, caplog):
+    # The stop cuts the RENEW exchange short: it did not fail, and no REBIND follows.
+    k, _clock, _sends, rebinds = _rebind_window_keeper(lk, monkeypatch, window=200)
+
+    def renew(rebind=False):
+        if rebind:
+            rebinds.append(1)
+        k._signals.request_stop()
+        return False
+    monkeypatch.setattr(k._dhcp, "renew", renew)
+    with caplog.at_level(logging.DEBUG):
+        k._maintain_step()
+    assert not rebinds
+    assert "trying REBIND" not in caplog.text
+    assert "expired" not in caplog.text
+    assert k._dhcp.binding.yiaddr is not None
+
+
+def test_demotion_during_the_t1_renew_starts_no_rebind(lk, monkeypatch, caplog):
+    # Same for a demotion: the maintain loop takes the passive path at once.
+    k, _clock, _sends, rebinds = _rebind_window_keeper(lk, monkeypatch, window=200)
+    k._probe_carp_master = lambda: True
+
+    def renew(rebind=False):
+        if rebind:
+            rebinds.append(1)
+        k._probe_carp_master = lambda: False
+        return False
+    monkeypatch.setattr(k._dhcp, "renew", renew)
+    with caplog.at_level(logging.DEBUG):
+        k._maintain_step()
+    assert not rebinds
+    assert "trying REBIND" not in caplog.text
+    assert k._dhcp.binding.yiaddr is not None       # kept for the next promotion
+
+
+def test_brief_demotion_during_the_t1_renew_still_renews_soon(lk, monkeypatch):
+    # Backup for one probe, then master again: the demotion must be committed, so the
+    # return to master arms the early renew. Otherwise the loop would wait out a whole
+    # new T1 on a lease that is already at T1, and the lease could run out.
+    k, _clock, _sends, _rebinds = _rebind_window_keeper(lk, monkeypatch, window=200)
+    roles = iter([True, False])             # the step's gate, then after the RENEW
+    k._probe_carp_master = lambda: next(roles, True)
+    k._maintain_step()
+    assert k._role.was_master is False
+    k._role.poll()                          # master again
+    assert k._role.renew_pending()
+
+
+def _unanswered_client(lk, monkeypatch, roles):
+    # A client whose server never answers; `roles` is what the CARP probe says before
+    # each attempt that asks, the last value repeating. Returns it and what it sent.
+    roles = list(roles)
+    c = _client(lk, is_backup=lambda: (roles.pop(0) if len(roles) > 1 else roles[0]) is False)
+    sent = []
+    monkeypatch.setattr(c, "_send_dhcp", lambda mtype, *_a, **_kw: sent.append(mtype))
+    monkeypatch.setattr(c, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    return c, sent
+
+
+@pytest.mark.parametrize("exchange", ["renew", "rebind", "dora", "reboot"])
+def test_exchange_stops_sending_after_a_demotion(lk, monkeypatch, exchange):
+    # Every exchange retries on silence. A node demoted in the middle sent the rest of
+    # its attempts from the MAC that the new master now uses.
+    def run(roles):
+        c, sent = _unanswered_client(lk, monkeypatch, roles)
+        if exchange in ("renew", "rebind"):
+            c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
+            assert c.renew(rebind=exchange == "rebind") is False
+            assert c.binding.yiaddr == "100.64.4.7"     # the lease is not revoked
+        else:
+            assert getattr(c, exchange)("100.64.4.7") is False
+        return len(sent)
+
+    attempts = {"renew": lk.RENEW_ATTEMPTS, "rebind": lk.RENEW_ATTEMPTS,
+                "dora": lk.DORA_ATTEMPTS, "reboot": lk.REBOOT_ATTEMPTS}[exchange]
+    assert run([True]) == attempts          # master: every attempt
+    assert run([None]) == attempts          # an unreadable role does not stop it
+    assert run([True, False]) == 1          # demoted during the first wait: no second send
+    assert run([False]) == 0                # already backup: nothing at all
+
+
+def test_demotion_during_init_reboot_sends_no_discover(lk, monkeypatch):
+    # A cut-short INIT-REBOOT must not fall through to a DISCOVER.
+    c, sent = _unanswered_client(lk, monkeypatch, [True, False])
+    assert c.acquire("100.64.4.7") is False
+    assert len(sent) == 1
+
+
+def test_demotion_between_offer_and_request_sends_no_request(lk, monkeypatch):
+    # The DISCOVER phase can take half a minute, so the first REQUEST checks too.
+    c, sent = _unanswered_client(lk, monkeypatch, [True, False])
+    monkeypatch.setattr(c, "_wait_for_dhcp_reply",
+                        lambda *_a, **_kw: _reply(lk, lk.OFFER, "100.64.4.7"))
+    assert c.dora("100.64.4.7") is False
+    assert len(sent) == 1                   # the DISCOVER only
+    assert c.binding.yiaddr is None         # the offer is not taken for a lease
+
+
+@pytest.mark.parametrize("exchange", ["renew", "dora", "reboot"])
+def test_role_is_read_after_a_capture_restart(lk, monkeypatch, exchange):
+    # Restarting a dead capture takes about a second, in which the role can change: the
+    # role must be read after it, right before the send.
+    role = {"backup": False}
+    c, sent = _unanswered_client(lk, monkeypatch, [True])
+    c._is_backup = lambda: role["backup"]
+    c._ensure_sniffer = lambda: role.update(backup=True)
+    if exchange == "renew":
+        c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
+        assert c.renew() is False
+    else:
+        assert getattr(c, exchange)("100.64.4.7") is False
+    assert not sent
+
+
+def test_a_demotion_seen_by_an_exchange_outlives_a_failed_probe(lk, monkeypatch):
+    # The keeper remembers the demotion the exchange saw. A probe that fails right after
+    # it must not let INIT-REBOOT fall through to a DISCOVER.
+    k = _keeper(lk, vhid=254)
+    k._hb = lambda: None
+    roles = iter([True, False])                         # then unreadable
+    k._probe_carp_master = lambda: next(roles, None)
+    sent = []
+    monkeypatch.setattr(k._dhcp, "_ensure_sniffer", lambda: None)
+    monkeypatch.setattr(k._dhcp, "_send_dhcp", lambda mtype, *_a, **_kw: sent.append(mtype))
+    monkeypatch.setattr(k._dhcp, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    assert k._dhcp.acquire("100.64.4.7") is False
+    assert len(sent) == 1
+    assert k._role.was_master is False
+
+
+def test_an_unreadable_role_does_not_stop_the_keepers_exchange(lk):
+    k = _keeper(lk, vhid=254)
+    k._hb = lambda: None
+    k._probe_carp_master = lambda: None
+    assert k._dhcp._is_backup() is False                # unknown so far: fail-safe, send
+    k._probe_carp_master = lambda: True
+    assert k._dhcp._is_backup() is False
 
 
 def test_renew_nak_forgets_binding(lk):

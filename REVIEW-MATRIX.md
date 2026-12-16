@@ -49,7 +49,7 @@ Row R2 of the matrix below would have shown the empty cells.
 
 ## Keeper (`leasekeeper/keeper.py`)
 
-State of the code after #140 (1.19.1), filled by reading the code. Rows are the places the
+State of the code in 1.19.2, filled by reading the code. Rows are the places the
 daemon waits; the loop head is `_maintain_step`, which every row except R6 and R7 returns to
 after each transition. **T** marks a cell a test in `tests/test_daemon.py` drives through the
 real loop; every other cell is read only and still needs a test or a bench run.
@@ -86,11 +86,11 @@ real loop; every other cell is read only and still needs a test or a bench run.
 
 | | D1 | D2 | D3 | D4 | D5 | D6 | D7 | D8 | D9 | D10 | D11 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| R1 | yes, tick | yes, tick | yes, tick | yes, tick **T** | yes, tick | yes, sleep | yes, tick | yes, tick | yes during the sleep; stop only during a RENEW exchange (up to 9 s) | RENEW at T1, or at once after a promotion; not if demoted during the wait | n/a, bound |
-| R2 | yes, tick | yes, tick | yes, tick | yes, tick **T** | yes, tick **T** | yes, sleep | yes, tick; never after the T2 deadline, which is checked before the tick **T** | no, on purpose: the lease is not healthy **T** | yes during the sleep; stop only during a REBIND exchange (up to 9 s) | REBIND each step until the T2 deadline (wall time) while the role is not backup; an unreadable probe keeps the last known role **T** | n/a, bound |
+| R1 | yes, tick | yes, tick | yes, tick | yes, tick **T** | yes, tick | yes, sleep | yes, tick | yes, tick | yes during the sleep; stop only during a RENEW exchange (up to 9 s) | RENEW at T1, or at once after a promotion; not if demoted during the wait or the exchange **T** | n/a, bound |
+| R2 | yes, tick | yes, tick | yes, tick | yes, tick **T** | yes, tick **T** | yes, sleep | yes, tick; never after the T2 deadline, which is checked before the tick **T** | no, on purpose: the lease is not healthy **T** | yes during the sleep; stop only during a REBIND exchange (up to 9 s) | REBIND each step until the T2 deadline (wall time) while the role is not backup, also between the attempts of one exchange; an unreadable probe keeps the last known role **T** | n/a, bound |
 | R3 | yes, tick | yes, tick and loop head | yes, loop head | yes, tick | yes, tick | yes, sleep | no, on purpose: backup (gated in the nudge) **T** | silent: no held lease | yes, sleep | never **T** | no, on purpose: a backup cannot act on it |
 | R4 | yes, tick | yes, tick and loop head | yes, loop head | yes, tick | yes, tick | yes, sleep | gated in the nudge: needs a lease and master | silent unless a lease is held | yes, sleep | never | no, on purpose |
-| R5 | yes, each acquire step | yes, loop head | yes, loop head **T** | backup egress before the acquire, default withdrawn after a failed one **T** | gap, see Q1 | yes, backoff sleep | n/a until bound; one forced nudge on BOUND | n/a | yes during backoff; not during a DORA exchange | DORA while master or role unknown (fail-safe) | yes **T** |
+| R5 | yes, each acquire step | yes, loop head | yes, loop head **T** | backup egress before the acquire, default withdrawn after a failed one **T** | gap, see Q1 | yes, backoff sleep | n/a until bound; one forced nudge on BOUND | n/a | yes during backoff; not during a DORA exchange | DORA while master or role unknown (fail-safe), checked before every send **T** | yes **T** |
 | R6 | yes, once | no | no | no | no | no | no | no | stop only | no | no |
 | R7 | no, see Q2 | no | no | no | no | no | no | no | stop only | no | no |
 
@@ -111,12 +111,12 @@ Cells marked gap, or rows not yet checked end to end. Each is a question, not a 
   broadcast RENEW would never answer the keeper. See #128.
 - **Q4 (R6):** the error backoff uses `_sleep`, not `_sleep_interruptible`, so SIGUSR1/SIGUSR2
   wait up to 10 s. Probably fine for a rare path; confirm it is intended.
-- **Q5 (R1, R2, R5, D10):** a DHCP exchange sends up to `RENEW_ATTEMPTS` requests and checks
-  only for stop between them, not the CARP role, so a demotion in the middle of one can still
-  send up to two requests from the shared MAC. Likely the same for DORA. (Found by the #140
-  review; to be fixed separately.)
-- **Q6 (R2):** a stop request during REBIND leaves the loop the same way an expired window does,
-  so it logs "DHCP lease expired" and calls `expire()` on a lease that has not expired.
+- **Q5 (R1, R2, R5, D10): closed in 1.19.2.** A demotion in the middle of a DHCP exchange let
+  the remaining attempts go out from the shared MAC. Every send now asks for the role first.
+  Left as it is: a RELEASE sent when an ACK for another address is refused (the enforce
+  policies) is not gated on the role.
+- **Q6 (R1, R2): closed in 1.19.2.** A stop during RENEW or REBIND was logged and handled as an
+  expired lease.
 
 ## Other components to give a matrix
 

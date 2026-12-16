@@ -142,6 +142,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                           min_lease_time=min_lease_time),
             hooks=DhcpHooks(
                 should_stop=lambda: self._signals.stopping,
+                is_backup=self._role.poll_backup,
                 ensure_sniffer=self._ensure_sniffer,
                 on_changed_address=self._on_changed_address))
 
@@ -899,45 +900,45 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if self._dhcp.renew():
             self._on_lease_extended(Phase.RENEW, prior)
             return
-        if not binding.yiaddr:            # renew() drew a NAK and forgot the binding
-            self._on_lease_revoked(Phase.RENEW)
+        if self._exchange_over(Phase.RENEW):
             return
         LOG.warning("DHCP %s failed at T1 -- trying %s until T2", Phase.RENEW, Phase.REBIND)
 
-        ok = False
         while not self._signals.stopping:
             remaining = rebind_deadline - time.monotonic()
-            # Jitter the REBIND retransmit cadence: both nodes hit T2 together
-            # (identical lease timers), so an un-jittered step would broadcast
+            # Jittered: both nodes have identical lease timers and would otherwise
             # REBIND in lockstep. The deadline is re-checked after the sleep, so a
-            # jittered step that overshoots it sends no further REBIND.
+            # step that overshoots it sends no further REBIND.
             if remaining <= 0 or not self._sleep_interruptible(_jittered(min(REBIND_POLL_STEP, remaining))):
                 break
             if time.monotonic() >= rebind_deadline:
                 break   # before the tick: no ARP nudge for a lease at its end
             # Still holding the lease, for hours on a long one: the same upkeep as
-            # _hold_lease (heartbeat, role + route, follow watchdog, ARP nudge) through
-            # the one shared tick, minus the "lease healthy" pulse.
-            role = self._maintenance_tick(pulse=False)
-            # Demoted: stop transmitting. An unreadable probe (None) keeps the last known
-            # role, as the _maintain_step gate does, so one failed probe cannot undo a
-            # demotion the sleep already committed from SIGUSR2.
-            if role is False or (role is None and self._role.was_master is False):
-                return
+            # _hold_lease through the one shared tick, minus the "lease healthy" pulse.
+            self._maintenance_tick(pulse=False)
+            if self._role.was_master is False:
+                return   # demoted (a failed probe keeps the last known role): stop transmitting
             if time.monotonic() >= rebind_deadline:
                 break
             if self._dhcp.renew(rebind=True):
-                ok = True
-                break
-            if not binding.yiaddr:            # a NAK during REBIND likewise revoked the lease
-                self._on_lease_revoked(Phase.REBIND)
+                self._on_lease_extended(Phase.REBIND, prior)
                 return
-        if ok:
-            self._on_lease_extended(Phase.REBIND, prior)
-            return
-
+            if self._exchange_over(Phase.REBIND):
+                return
+        if self._signals.stopping:
+            return   # the lease is still valid: a stop is not an expiry
         LOG.error("DHCP lease expired -- re-acquiring (back to %s)", Phase.DORA)
         self._dhcp.expire()
+
+    def _exchange_over(self, phase):
+        """After a RENEW or REBIND without an ACK: True on a NAK (the lease is revoked), a
+        stop or a demotion. _role_tick commits the demotion, so a promotion right after it
+        arms an early renew instead of a whole new T1 wait on this old lease."""
+        if not self._dhcp.binding.yiaddr:   # renew() drew a NAK and forgot the binding
+            self._on_lease_revoked(phase)
+            return True
+        self._role_tick()
+        return self._signals.stopping or self._role.was_master is False
 
     def _wait_unbound(self, secs):
         """Sleep up to secs while UNBOUND, watching for the WAN carrier to

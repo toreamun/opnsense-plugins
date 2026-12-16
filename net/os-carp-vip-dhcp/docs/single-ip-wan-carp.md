@@ -762,6 +762,18 @@ wiring. FRR is not required by the plugin.
 Only one keeper may run `enforce` (a model validation enforces this): two keepers both
 trying to own the single `0.0.0.0/0` would fight over it.
 
+> **More than one WAN.** `enforce` is made for one WAN. The keeper does not check who set the
+> default it finds, so with a second line, such as LTE as a backup:
+>
+> - While this WAN has a lease and the node is master, the default stays on this WAN, also when
+>   the line is dead behind a valid lease.
+> - When the lease is lost, the keeper removes any IPv4 default, also one that OPNsense has set
+>   through the other WAN. The other line does not take over the default route.
+>
+> If the second line must take over the default by itself, leave this field off. This concerns
+> only the default route: firewall rules that send traffic to a gateway or a gateway group do not
+> use it.
+
 <p align="center"><img src="img/settings-enforce.png" alt="Keeper dialog in advanced mode: Own default route by CARP role set to Enforce, Backup egress on, route form /1-split" width="700"><br>
 <sub><i>The WAN keeper in the role-driven design: <b>Own default route by CARP role</b> = Enforce, <b>Backup egress</b> on with the <code>/1</code>-split form and an internal CARP VIP as the gateway.</i></sub></p>
 

@@ -85,6 +85,11 @@ so that there is never a second one.
   that each monitor packet from the backup briefly moves the shared MAC to the backup's
   switch port, until the master's next frame, at most a second with CARP advertisements), and
   leave IPv6 off on the WAN unless you need it.
+- Use multicast CARP: leave the VIP's peer address empty. With the shared MAC a unicast
+  advertisement is addressed to the MAC it is sent from, so a switch does not forward it to
+  the other node, and both nodes become master.
+- Check the network card on the WAN. Some Intel cards drop received frames that carry their
+  own MAC as the source, see [below](#network-cards-that-drop-the-peers-advertisements).
 - After a modem reboot the first MAC it learns wins. With the same MAC on both nodes that is
   always the right one.
 - Do not use the MAC swap script below on such a line: while a node is backup it would send
@@ -120,8 +125,30 @@ swap script below had also seemed to work there, but only because the master's f
 happened to reach the modem first; that is timing, not something to rely on. While it
 starts, this modem hands out its own 30-second lease (192.168.100.10 from 192.168.100.1);
 since 1.18.4 the keeper ignores such a lease instead of following the VIP onto it (#132).
-Open question: unicast CARP (a `peer` address) sends the master's advertisements to the
-backup's MAC, which with the shared MAC is the master's own; untested.
+
+### Network cards that drop the peer's advertisements
+
+CARP advertisements always leave from the virtual MAC. With that MAC also set on the backup's
+WAN interface, the master's advertisements arrive there with the backup's own MAC as the
+source. FreeBSD accepts them (unless the WAN is a bridge), but some Intel cards drop such
+frames before FreeBSD sees them. Intel calls this source pruning:
+
+- E810 (`ice`): the FreeBSD driver
+  [turns it on](https://github.com/opnsense/src/blob/26.7.10/sys/dev/ice/ice_lib.c#L520-L521).
+- X710, XL710 and X722 (`ixl`): on by default in the card, according to
+  [the Linux driver](https://github.com/torvalds/linux/commit/64615b5418ba). The same loss is
+  [reported for VRRP](https://inbox.dpdk.org/dev/bug-648-3@http.bugs.dpdk.org%2F/) on X710.
+
+We found no setting in FreeBSD to turn it off. The sign is that both nodes are master while
+they have the same MAC, and that it stops when the MAC is removed from the backup. To check,
+run `tcpdump -eni <wan> proto 112` on the backup while both are master: if only its own
+advertisements show, the master's were lost in the card or on the way there. If it is the
+card, use a WAN port with another chip.
+
+This comes from reading the drivers, not from a test. It was prompted by @Fmt662, who saw both
+nodes become master with the same MAC on a MaxCPE=1 line and suspected the source MAC
+([issue #142](https://github.com/toreamun/opnsense-plugins/issues/142)); which card is used
+there is not known yet.
 
 ## The plugin option (experimental)
 

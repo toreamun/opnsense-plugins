@@ -158,6 +158,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
         self._min_lease_time = options.min_lease_time   # 0 = off; see is_temporary
         self._temporary_logged = False   # logged once until a real lease is absorbed
+        self._unordered_timers = None    # the (lease, T1, T2) last reported as out of order
 
         self.xid = _new_xid()
         self.binding = Lease()         # the held (or last-held) DHCP binding
@@ -537,18 +538,30 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     def timing(self):
         """Effective renew (T1) / rebind (T2) seconds and where they came from.
 
-        Uses server-provided DHCP option 58/59 when present and sane, otherwise
-        the RFC-suggested 0.5 / 0.875 of the lease time.
+        RFC 2131 4.4.5: T1 MUST be earlier than T2, and T2 earlier than the
+        expiry. The server's option 58/59 is used when the pair is ordered,
+        otherwise 0.5 / 0.875 of the lease, as for a lease without them; the
+        heartbeat asks every 30 s, so a rejected pair is logged once per lease.
+        The MIN_T1 floor and the REBIND_MARGIN gap stay where they fit inside
+        the lease, so a tiny or hostile T1 cannot spin the renewals.
         """
         lease = max(1, self.binding.lease_secs)
-        t1 = self.binding.t1_server if self.binding.t1_server else int(lease * T1_FACTOR)
-        t2 = self.binding.t2_server if self.binding.t2_server else int(lease * T2_FACTOR)
-        # Keep both timers inside the lease; only apply the MIN_T1 floor when the
-        # lease is long enough to accommodate it (very short leases renew sooner).
-        t1 = min(t1, lease)
-        if lease > MIN_T1:
+        server_t1, server_t2 = self.binding.t1_server, self.binding.t2_server
+        t1 = server_t1 or int(lease * T1_FACTOR)
+        t2 = server_t2 or int(lease * T2_FACTOR)
+        src = TimingSource.SERVER if (server_t1 or server_t2) else TimingSource.DERIVED
+        if src == TimingSource.SERVER and not 0 < t1 < t2 < lease:
+            if self._unordered_timers != (lease, server_t1, server_t2):
+                self._unordered_timers = (lease, server_t1, server_t2)
+                LOG.info("server renew timers T1=%s T2=%s are not inside the %ss lease in order "
+                         "-- using 0.5 / 0.875 of the lease", server_t1, server_t2, lease)
+            t1, t2, src = int(lease * T1_FACTOR), int(lease * T2_FACTOR), TimingSource.DERIVED
+        if max(MIN_T1, t1) < lease - 1:
             t1 = max(MIN_T1, t1)
-        t2 = min(max(t1 + REBIND_MARGIN, t2), lease)
-        src = (TimingSource.SERVER if (self.binding.t1_server or self.binding.t2_server)
-               else TimingSource.DERIVED)
+        if t1 + REBIND_MARGIN < lease:
+            t2 = max(t2, t1 + REBIND_MARGIN)
+        t2 = min(t2, lease - 1)
+        if not 0 < t1 < t2 < lease:   # only a lease of a few seconds, set directly
+            t1 = max(1, lease // 2)
+            t2 = max(t1 + 1, min(int(lease * T2_FACTOR), lease - 1))
         return t1, t2, src

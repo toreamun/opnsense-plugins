@@ -3978,3 +3978,66 @@ def test_lease_changes_reports_a_changed_server(lk):
     prior = k._lease_facts()
     k._dhcp.binding.server = "100.64.4.2"
     assert "server 100.64.4.1->100.64.4.2" in k._lease_changes(prior)
+
+
+# ---- T1 comes before T2, and T2 before the lease runs out ----
+# RFC 2131 4.4.5 (matrix row TMR-2): "T1 MUST be earlier than T2, which, in turn,
+# MUST be earlier than the time at which the client's lease will expire." dhclient
+# caps the server's values to its defaults. The keeper follows an ordered pair from
+# the server and falls back to 0.5 / 0.875 of the lease for a pair that is not.
+
+def _timed_client(lk, lease, t1=None, t2=None):
+    c = _client(lk)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=lease, t1=t1, t2=t2))
+    return c
+
+
+@pytest.mark.parametrize("lease, t1, t2, expected", [
+    (60, 50, 55, (50, 55, "server")),             # no room for the 15 s margin: the pair stands
+    (3600, 3600, 3600, (1800, 3150, "derived")),  # both at the expiry
+    (600, 400, 300, (300, 525, "derived")),       # T2 before T1
+    (600, 590, None, (300, 525, "derived")),      # T1 alone, later than the derived T2
+])
+def test_timing_keeps_t1_before_t2_before_expiry(lk, lease, t1, t2, expected):
+    c = _timed_client(lk, lease, t1, t2)
+    got_t1, got_t2, src = c.timing()
+    assert 0 < got_t1 < got_t2 < lease
+    assert (got_t1, got_t2, str(src)) == expected
+
+
+def test_timing_is_ordered_for_every_lease_and_server_timer(lk):
+    unordered = []
+    for lease in (60, 61, 75, 90, 120, 300, 600, 1800, 3600, 7200):
+        values = (None, 0, 1, 10, 29, 30, 31, lease // 2, lease - 16, lease - 15, lease - 1,
+                  lease, lease + 1, 2 * lease)
+        for t1 in values:
+            for t2 in values:
+                got_t1, got_t2, _src = _timed_client(lk, lease, t1, t2).timing()
+                if not 0 < got_t1 < got_t2 < lease:
+                    unordered.append((lease, t1, t2, got_t1, got_t2))
+    assert not unordered, f"{len(unordered)} unordered, e.g. (lease, t1, t2, got t1, got t2) = {unordered[:5]}"
+
+
+def test_unordered_server_timers_are_reported_once(lk, caplog):
+    # The heartbeat asks for the timing every 30 s: one line per lease, not one per call.
+    def rejected():
+        return [r for r in caplog.records
+                if r.levelno == logging.INFO and "timers" in r.getMessage() and "3600" in r.getMessage()]
+
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        ordered = _timed_client(lk, 3600, 600, 1200)
+        for _ in range(3):
+            ordered.timing()
+        assert not rejected()                  # a usable pair is not reported
+        c = _timed_client(lk, 3600, 3600, 3600)
+        for _ in range(3):
+            c.timing()
+    assert len(rejected()) == 1
+
+
+def test_short_server_t1_is_floored_at_30_seconds(lk):
+    # guard: passes today. The premise of the kept floors: an ordered pair with a tiny
+    # T1 is raised to MIN_T1, and T2 keeps REBIND_MARGIN behind it, so a server (or a
+    # spoofed ACK) cannot drive the renewals into a tight broadcast loop.
+    want = (lk.MIN_T1, lk.MIN_T1 + lk.REBIND_MARGIN, lk.TimingSource.SERVER)
+    assert _timed_client(lk, 600, 10, 20).timing() == want

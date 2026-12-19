@@ -3,6 +3,10 @@ DhcpClient, ARP replies to ArpNudge and peer-ACK observations to FollowPolicy),
 the heartbeat, the acquire pacing and the signal-driven operator actions, and
 drives the CARP-role state machine (RoleWatcher) and the default-route ownership.
 """
+# The Keeper class is the one place the loops, their shared tick and the role and
+# route state meet; it passed pylint's 1000-line default with the lease clock.
+# Splitting it is a refactor of its own, not part of a fix.
+# pylint: disable=too-many-lines
 import logging
 import select
 import socket
@@ -181,6 +185,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         self._vmac = vmac if vmac is not None else VmacEgress(iface, self._cfg.chaddr, self._cfg.vhid)
 
         self.redora_wait = REDORA_MIN
+        self._renewed_early = False   # the last T1 wait was cut short by an early renew
         # Link-return fast path (only while UNBOUND): a carrier down->up edge
         # resets the backoff and re-DORAs at once, like dhclient's link-up ->
         # state_reboot. Its carrier state is grouped in _LinkState.
@@ -483,8 +488,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     def _lease_changes(self, prior):
         """A short 'what changed' summary of the current binding against `prior`, or
         '' when nothing an operator cares about moved (the routine steady renew).
-        Keyed on the facts in _lease_facts, not the jittery lease length, which the
-        renew line still shows without treating it as a change."""
+        Keyed on the gateway and prefix (routing), the server and the server T1/T2, not the jittery
+        lease length; see _lease_facts. The current lease length is still shown in
+        the renew line itself, just not treated as a change."""
         old_gw, old_bits, old_server, old_t1, old_t2 = prior
         binding = self._dhcp.binding
         parts = []
@@ -510,11 +516,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         changes = self._lease_changes(prior)
         if phase == Phase.RENEW and not changes:
             LOG.debug("DHCP RENEW ok %s (lease=%ss, expires ~%s)", binding.yiaddr, binding.lease_secs,
-                      _clock_at(binding.lease_secs))
+                      _clock_at(self._dhcp.seconds_to()[2]))
         else:
             suffix = f" [{changes}]" if changes else ""
             LOG.info("DHCP %s ok %s (lease=%ss, expires ~%s)%s", phase, binding.yiaddr, binding.lease_secs,
-                     _clock_at(binding.lease_secs), suffix)
+                     _clock_at(self._dhcp.seconds_to()[2]), suffix)
         self._hb()
         self._arp_nudge(force=True)
         self._follow.check_network(phase, binding.ack_bits, binding.ack_router)
@@ -679,18 +685,18 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         """Sleep up to secs while holding a lease, rewriting the heartbeat every
         HB_REFRESH so a healthy keeper never looks stale (leases can be hours and
         the CARP demotion hook only sees heartbeat freshness). Returns False early
-        on stop."""
-        remaining = secs
-        while remaining > 0 and not self._signals.stopping:
+        on stop. The wait runs to a deadline taken once, so neither the time each
+        tick takes nor a sleep that a wake-up cuts short moves it."""
+        deadline = time.monotonic() + secs
+        while time.monotonic() < deadline and not self._signals.stopping:
             if self._role.take_renew():
                 # Return as if T1 elapsed: the caller renews right away, which
                 # re-teaches upstream DHCP-snooping state after a master change.
+                self._renewed_early = True
                 return not self._signals.stopping
 
-            chunk = min(HB_REFRESH, remaining)
-            if not self._sleep_interruptible(chunk):
+            if not self._sleep_interruptible(min(HB_REFRESH, deadline - time.monotonic())):
                 return False
-            remaining -= chunk
 
             self._maintenance_tick()
         return not self._signals.stopping
@@ -795,7 +801,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         earlier spell as master (the takeover hint, not reported as held; see
         _held_address) routes at once, a lease-less one after a single DORA.
         _maintain_step has already committed the backup role at its gate, so this
-        tick's heartbeat reflects master=0/demote_ok=0."""
+        tick's heartbeat reflects master=0/demote_ok=0. A backup does not see the
+        master renew the shared lease, so the age of the binding it keeps becomes
+        unknown here (see DhcpClient.deadlines)."""
+        self._dhcp.binding.acquired_at = None
         self._maintenance_tick(master=False)
         self._sleep_interruptible(HB_REFRESH, poll_link=False)
 
@@ -884,19 +893,25 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         stops transmitting -- the next _maintain_step then handles the node
         passively."""
         binding = self._dhcp.binding
-        # Maintain: wait until T1, then RENEW; bail early on stop.
+        # Maintain: wait until T1, then RENEW; bail early on stop. T1 and T2 are moments
+        # on the lease clock (DhcpClient.deadlines, counted from the REQUEST the lease
+        # came from); with an unknown age (a backup spell, a binding set directly) they
+        # count from now, as before.
         t1, t2, src = self._dhcp.timing()
+        deadlines = self._dhcp.deadlines()
+        t1_in, t2_in, _expiry_in = self._dhcp.seconds_to()
         # DEBUG: the plan repeats every cycle for a stable lease ("RENEW ok" carries it at INFO).
         LOG.debug("DHCP lease %ds; renew at T1=%ds (~%s), rebind by T2=%ds (~%s) (timing source: %s)",
-                  binding.lease_secs, t1, _clock_at(t1), t2, _clock_at(t2), src)
-        if not self._hold_lease(t1):
+                  binding.lease_secs, t1, _clock_at(t1_in), t2, _clock_at(t2_in), src)
+        # A pending early renew (a promotion, a network-change check) is taken before the
+        # wait: with T1 already past on the lease clock, the wait loop would not run.
+        self._renewed_early = self._role.take_renew()
+        if not self._renewed_early and not self._hold_lease(max(0.0, t1_in)):
             return
         # Demoted during the wait: a renew now would move the shared vMAC; stay passive.
         if self._role.was_master is False:
             return
-        # The REBIND window is T2 - T1 of wall time from here, not a sum of sleeps: each
-        # unanswered exchange takes time too, which stretched the window past expiry.
-        rebind_deadline = time.monotonic() + (t2 - t1)
+        rebind_deadline = self._rebind_deadline(deadlines, t2 - t1)
         prior = self._lease_facts()   # snapshot to report what a renew changed
         if self._dhcp.renew():
             self._on_lease_extended(Phase.RENEW, prior)
@@ -930,6 +945,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return   # the lease is still valid: a stop is not an expiry
         LOG.error("DHCP lease expired -- re-acquiring (back to %s)", Phase.DORA)
         self._dhcp.expire()
+
+    def _rebind_deadline(self, deadlines, window):
+        """When REBIND stops and the lease is given up: the lease's T2 on its clock.
+        After an early renew, or with an unknown age, it is `window` (T2 - T1) of wall
+        time from now, as before: when the lease is given up is not changed here.
+        Never a sum of sleeps: each unanswered exchange takes time too, which
+        stretched the window past expiry."""
+        if deadlines and not self._renewed_early:
+            return deadlines[1]
+        return time.monotonic() + window
 
     def _exchange_over(self, phase):
         """After a RENEW or REBIND without an ACK: True on a NAK (the lease is revoked), a
@@ -981,7 +1006,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if self._dhcp.acquire(self._follow.target):
             self._link.up = True   # a completed DORA proves carrier
             LOG.info("DHCP BOUND %s (lease=%ss, expires ~%s, server=%s, gw=%s, mask=%s)",
-                     binding.yiaddr, binding.lease_secs, _clock_at(binding.lease_secs),
+                     binding.yiaddr, binding.lease_secs, _clock_at(self._dhcp.seconds_to()[2]),
                      binding.server, binding.router or "?",
                      f"/{binding.mask_bits}" if binding.mask_bits else "none")
             self._hb()

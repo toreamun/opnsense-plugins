@@ -4185,3 +4185,225 @@ def test_release_carries_secs_zero(lk, monkeypatch):
     clock["now"] += 20
     c.release()
     assert len(c.frames) == 4 and _secs(c.frames[3:]) == [0]
+
+
+# ---- The lease runs from the REQUEST that obtained it ----
+# RFC 2131 4.4.5 (matrix row TMR-4): "The client records the local time at which the
+# DHCPREQUEST message is sent for computation of the lease expiration time", and 4.4.1
+# counts the expiry from that time. T1 and T2 are moments on that clock, so the time
+# the upkeep between two waits takes, a wait that is woken early and an ACK that comes
+# to a retransmission must not move them. dhclient counts from the ACK instead.
+
+_TICK = 2      # seconds one maintenance tick takes on the fake clock
+
+
+def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
+    """A master on a fake clock, bound through a real INIT-REBOOT exchange: the REQUEST
+    goes out at k.t0 and the ACK comes 2 s later. k.requests has the time of every
+    REQUEST, k.exchanges the start of every renew() call, and k.replies feeds the reply
+    waits in order (none left, or a None: the wait takes its whole timeout). Each
+    maintenance tick takes `tick` seconds, as the ifconfig and route checks do on a
+    real node."""
+    k = _nudge_keeper(lk, arp_nudge=30, vhid=254, default_route_mode="off")
+    clock = _fake_clock(monkeypatch)
+    monkeypatch.setattr(sys.modules["leasekeeper.keeper"], "_jittered", lambda base: base)
+    monkeypatch.setattr(sys.modules["leasekeeper.dhcpclient"], "_jittered", lambda base: base)
+    dhcp = k._dhcp
+    k.requests, k.exchanges, k.replies, k.on_sleep = [], [], [], lambda: None
+    k.ack = _reply(lk, lk.ACK, "100.64.4.7", lease=lease)
+    dhcp._capture = k._capture             # the no-op capture: the client's own send path runs
+    send = dhcp._send_dhcp
+
+    def send_dhcp(*args, **kwargs):
+        k.requests.append(clock["now"])
+        send(*args, **kwargs)
+    dhcp._send_dhcp = send_dhcp
+
+    def wait(_want, timeout, *_a):
+        rx = k.replies.pop(0) if k.replies else None
+        if rx is None:
+            clock["now"] += timeout
+        return rx
+    dhcp._wait_for_dhcp_reply = wait
+    renew = dhcp.renew
+
+    def recorded_renew(rebind=False):
+        k.exchanges.append(clock["now"])
+        return renew(rebind=rebind)
+    dhcp.renew = recorded_renew
+
+    def sleep(secs, **_kw):
+        clock["now"] += secs
+        k.on_sleep()
+        return not k._signals.stopping
+
+    def maintenance_tick(master=True, **_kw):
+        clock["now"] += tick
+        return master
+    if not real_sleep:
+        monkeypatch.setattr(k, "_sleep_interruptible", sleep)
+    monkeypatch.setattr(k, "_maintenance_tick", maintenance_tick)
+
+    dhcp.binding.yiaddr = None
+    k.t0 = clock["now"]
+    k.replies.append(k.ack)
+    assert dhcp.reboot("100.64.4.7")
+    clock["now"] += 2                      # the ACK took 2 s
+    return k, clock
+
+
+def test_t1_is_counted_from_the_request_that_obtained_the_lease(lk, monkeypatch):
+    # Lease 600 s, so T1 is 300 s after the REQUEST. Counting the wait in rounds started
+    # it at the ACK and added every tick's own time: ten ticks of 2 s made it 322 s.
+    k, _clock = _clock_keeper(lk, monkeypatch)
+    k.replies.append(k.ack)
+    k._maintain_step()
+    assert k.t0 + 300 <= k.requests[1] <= k.t0 + 300 + _TICK
+
+
+def test_the_lease_is_given_up_at_t2_counted_from_the_request(lk, monkeypatch):
+    # No renewal is answered. T2 is 525 s after the REQUEST that obtained the lease, not
+    # T2 - T1 after whenever the T1 wait happened to end.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    k._maintain_step()
+    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT
+    assert len(k.exchanges) > 1                                  # it did REBIND
+    assert all(at < k.t0 + 525 for at in k.exchanges)            # never after T2
+    assert k._dhcp.binding.yiaddr is None                        # and gave the lease up
+    assert clock["now"] <= k.t0 + 525 + exchange + _TICK         # at most one exchange in flight
+
+
+def test_a_renewed_lease_is_counted_from_the_first_request_of_the_exchange(lk, monkeypatch):
+    # The ACK comes to the third REQUEST. All three carry one xid, so the ACK cannot be
+    # tied to one of them, and the lease is counted from the first: never longer than
+    # the server's own count.
+    k, _clock = _clock_keeper(lk, monkeypatch)
+    k.replies += [None, None, k.ack]
+    k._maintain_step()
+    first = k.requests[1]
+    assert k.requests[1:] == [first, first + 3, first + 6]
+    k.replies.append(k.ack)
+    k._maintain_step()
+    assert first + 300 <= k.requests[4] <= first + 300 + _TICK
+
+
+def test_a_wake_up_during_the_t1_wait_does_not_shorten_it(lk, monkeypatch):
+    # The wait's own loop runs here, on a select that takes its timeout on the fake
+    # clock. Ten wake-ups (an observed ACK, an operator signal) return at once, and
+    # each used to count as a whole second of the wait.
+    k, clock = _clock_keeper(lk, monkeypatch, real_sleep=True, tick=0)
+    wakes = {"left": 10}
+
+    def fake_select(rlist, _w, _x, timeout):
+        if wakes["left"]:
+            wakes["left"] -= 1
+            k._wake_w.send(b"\x00")
+            return rlist, [], []
+        clock["now"] += timeout
+        return [], [], []
+    monkeypatch.setattr(sys.modules["leasekeeper.keeper"], "select", types.SimpleNamespace(select=fake_select))
+    k.replies.append(k.ack)
+    k._maintain_step()
+    assert not wakes["left"]
+    assert k.t0 + 300 <= k.requests[1] <= k.t0 + 301
+
+
+def test_an_answered_early_renew_restarts_the_lease_clock(lk, monkeypatch):
+    # RFC 2131 4.4.5 lets a client renew before T1 (matrix row REN-6), as the keeper
+    # does on a promotion. An answered one is a new lease: its T1 counts from that REQUEST.
+    k, clock = _clock_keeper(lk, monkeypatch)
+
+    def promote_after_100s():
+        if clock["now"] >= k.t0 + 100 and len(k.requests) == 1:
+            k._role.request_renew()
+    k.on_sleep = promote_after_100s
+    k.replies.append(k.ack)
+    k._maintain_step()
+    early = k.requests[1]
+    assert early < k.t0 + 200                        # well before T1
+    k.replies.append(k.ack)
+    k._maintain_step()
+    assert early + 300 <= k.requests[2] <= early + 300 + _TICK
+
+
+def test_renew_line_shows_the_expiry_from_the_lease_clock(lk, monkeypatch, caplog):
+    # The first REQUEST goes out at hh:mm:57 and the ACK comes 6 s later, in the next
+    # minute. The lease ends 600 s after the REQUEST, not 600 s after the log line.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    clock["now"] += 57 - clock["now"] % 60
+    first = clock["now"]
+    k.replies += [None, None, k.ack]
+    prior = k._lease_facts()
+    with caplog.at_level("DEBUG", logger="lease-keeper"):
+        assert k._dhcp.renew()
+        k._on_lease_extended(lk.Phase.RENEW, prior)
+    line = next(r.getMessage() for r in caplog.records if "RENEW ok" in r.getMessage())
+    assert f"expires ~{time.strftime('%H:%M', time.localtime(first + 600))}" in line
+
+
+def test_an_unanswered_early_renew_keeps_todays_retry_window(lk, monkeypatch):
+    # guard: passes today. An early renew that gets no answer is retried for T2 - T1
+    # (225 s) from that renew and the lease is then given up, although its own T2 is
+    # later. Kept as it is on purpose: when the lease is given up is not changed here.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    k._role.request_renew()
+    early = clock["now"]
+    k._maintain_step()
+    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT
+    assert k.exchanges[0] == early
+    assert len(k.exchanges) > 1
+    assert all(at < early + 225 for at in k.exchanges)
+    assert k._dhcp.binding.yiaddr is None
+    assert early + 225 <= clock["now"] <= early + 225 + exchange + _TICK
+    assert clock["now"] < k.t0 + 525                 # before the lease's own T2
+
+
+def _backup_until(k, clock, until):
+    """Hold the keeper as a confirmed CARP backup until `until`, then promote it and run
+    the step that sees the promotion. Returns the time of the promotion."""
+    k._probe_carp_master = lambda: False
+    while clock["now"] < until:
+        k._maintain_step()
+    assert k.requests == [k.t0]                      # a backup sends nothing
+    k._probe_carp_master = lambda: True
+    promoted = clock["now"]
+    k._maintain_step()
+    return promoted
+
+
+def test_a_backup_spell_makes_the_lease_age_unknown(lk, monkeypatch):
+    # guard: passes today. A backup does not see the master's renewals of the shared
+    # address, so its own clock says only that the lease was valid at least that long.
+    # Promoted 400 s in, its unanswered early renew is retried for the usual T2 - T1,
+    # past the T2 of the lease it bound itself (525 s), not cut off there.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    promoted = _backup_until(k, clock, k.t0 + 400)
+    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT
+    assert k.exchanges[0] == promoted
+    assert k.exchanges[-1] > k.t0 + 525
+    assert promoted + 225 <= clock["now"] <= promoted + 225 + exchange + _TICK
+    assert k._dhcp.binding.yiaddr is None
+
+
+def test_a_promoted_node_with_an_old_binding_renews_at_once(lk, monkeypatch, caplog):
+    # guard: passes today. Backup for longer than the whole lease: on promotion the
+    # kept binding is renewed at once and retried for the usual window, and "lease
+    # expired" comes only when that window is out (matrix rows TMR-5 and REN-6).
+    k, clock = _clock_keeper(lk, monkeypatch)
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        promoted = _backup_until(k, clock, k.t0 + 1000)
+    assert k.exchanges[0] == promoted
+    assert len(k.exchanges) > 1
+    expired = [r.created for r in caplog.records if "lease expired" in r.getMessage()]
+    assert len(expired) == 1 and expired[0] >= promoted + 225
+
+
+def test_an_infinite_lease_has_a_usable_clock(lk, monkeypatch):
+    # guard: passes today. RFC 2131 3.3 (matrix row TMR-15): a lease time of 0xffffffff
+    # is infinity. Its timers are ordered and the T1 wait starts without raising.
+    k, _clock = _clock_keeper(lk, monkeypatch, lease=0xffffffff)
+    t1, t2, _src = k._dhcp.timing()
+    assert 0 < t1 < t2 < 0xffffffff
+    k.on_sleep = k._signals.request_stop
+    k._maintain_step()
+    assert k.requests == [k.t0] and k._dhcp.binding.yiaddr == "100.64.4.7"

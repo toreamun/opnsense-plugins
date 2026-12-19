@@ -58,9 +58,9 @@ real loop; every other cell is read only and still needs a test or a bench run.
 
 | Row | State | Where time passes |
 |---|---|---|
-| R1 | Bound master, waiting for T1 | `_hold_lease`: `_sleep_interruptible` (30 s chunks), then `_maintenance_tick()`; at T1 the RENEW exchange (`renew`, up to 3 x 3 s) |
+| R1 | Bound master, waiting for T1 | `_hold_lease`: `_sleep_interruptible` (up to 30 s, to a deadline taken once), then `_maintenance_tick()`; at T1 on the lease clock the RENEW exchange (`renew`, up to 3 x 3 s) |
 | R2 | Bound master, RENEW failed, REBIND until T2 | `_renew_bound_lease` loop: `_sleep_interruptible` (~10 s, jittered), then `_maintenance_tick(pulse=False)`, then the REBIND exchange (`renew`, up to 3 x 3 s) |
-| R3 | Passive backup | `_passive_backup_step`: `_maintenance_tick(master=False)`, then `_sleep_interruptible(30, poll_link=False)` |
+| R3 | Passive backup | `_passive_backup_step`: forgets the lease's age, `_maintenance_tick(master=False)`, then `_sleep_interruptible(30, poll_link=False)` |
 | R4 | Configuration error (any role) | `_config_error_step`: `_maintenance_tick(master=role)`, then `_sleep_interruptible(30, poll_link=False)` |
 | R5 | Unbound master or unknown role: acquire and backoff | loop head, `_acquire_step` (DORA, then `_wait_unbound` backoff 10 to 45 s) |
 | R6 | Unexpected error in the main loop | `run()`: `_hb()`, then `_sleep(10)` |
@@ -86,8 +86,8 @@ real loop; every other cell is read only and still needs a test or a bench run.
 
 | | D1 | D2 | D3 | D4 | D5 | D6 | D7 | D8 | D9 | D10 | D11 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| R1 | yes, tick | yes, tick | yes, tick | yes, tick **T** | yes, tick | yes, sleep | yes, tick | yes, tick | yes during the sleep; stop only during a RENEW exchange (up to 9 s) | RENEW at T1, or at once after a promotion; not if demoted during the wait or the exchange **T** | n/a, bound |
-| R2 | yes, tick | yes, tick | yes, tick | yes, tick **T** | yes, tick **T** | yes, sleep | yes, tick; never after the T2 deadline, which is checked before the tick **T** | no, on purpose: the lease is not healthy **T** | yes during the sleep; stop only during a REBIND exchange (up to 9 s) | REBIND each step until the T2 deadline (wall time) while the role is not backup, also between the attempts of one exchange; an unreadable probe keeps the last known role **T** | n/a, bound |
+| R1 | yes, tick | yes, tick | yes, tick | yes, tick **T** | yes, tick | yes, sleep | yes, tick | yes, tick | yes during the sleep; stop only during a RENEW exchange (up to 9 s) | RENEW at T1 counted from the REQUEST that obtained the lease, or at once after a promotion; not if demoted during the wait or the exchange **T** | n/a, bound |
+| R2 | yes, tick | yes, tick | yes, tick | yes, tick **T** | yes, tick **T** | yes, sleep | yes, tick; never after the T2 deadline, which is checked before the tick **T** | no, on purpose: the lease is not healthy **T** | yes during the sleep; stop only during a REBIND exchange (up to 9 s) | REBIND each step until T2 on the lease clock (after an early renew or a backup spell: T2 - T1 from the early renew) while the role is not backup, also between the attempts of one exchange; an unreadable probe keeps the last known role **T** | n/a, bound |
 | R3 | yes, tick | yes, tick and loop head | yes, loop head | yes, tick | yes, tick | yes, sleep | no, on purpose: backup (gated in the nudge) **T** | silent: no held lease | yes, sleep | never **T** | no, on purpose: a backup cannot act on it |
 | R4 | yes, tick | yes, tick and loop head | yes, loop head | yes, tick | yes, tick | yes, sleep | gated in the nudge: needs a lease and master | silent unless a lease is held | yes, sleep | never | no, on purpose |
 | R5 | yes, each acquire step | yes, loop head | yes, loop head **T** | backup egress before the acquire, default withdrawn after a failed one **T** | gap, see Q1 | yes, backoff sleep | n/a until bound; one forced nudge on BOUND | n/a | yes during backoff; not during a DORA exchange | DORA while master or role unknown (fail-safe), checked before every send **T** | yes **T** |
@@ -106,7 +106,8 @@ Cells marked gap, or rows not yet checked end to end. Each is a question, not a 
 - **Q3 (R2, D10):** REBIND runs from T1 and the lease is given up at T2, where RFC 2131 renews
   (unicast) from T1, rebinds (broadcast) from T2 and keeps the lease until it expires. An early
   RENEW after a promotion that fails also enters REBIND at once and gives the lease up T2 - T1
-  later, before its real T2. RENEW is also broadcast (`dhcpclient.renew`, so the sniffer sees
+  later, before its real T2 (kept on purpose in 1.19.3, which moved only the usual path to
+  T1 and T2 on the lease clock). RENEW is also broadcast (`dhcpclient.renew`, so the sniffer sees
   the reply), where RFC 2131 and dhclient unicast it to the server; a server that ignores a
   broadcast RENEW would never answer the keeper. See #128.
 - **Q4 (R6):** the error backoff uses `_sleep`, not `_sleep_interruptible`, so SIGUSR1/SIGUSR2

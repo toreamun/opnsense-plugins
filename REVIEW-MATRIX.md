@@ -49,7 +49,7 @@ Row R2 of the matrix below would have shown the empty cells.
 
 ## Keeper (`leasekeeper/keeper.py`)
 
-State of the code in 1.19.2, filled by reading the code. Rows are the places the
+State of the code in 1.19.3, filled by reading the code. Rows are the places the
 daemon waits; the loop head is `_maintain_step`, which every row except R6 and R7 returns to
 after each transition. **T** marks a cell a test in `tests/test_daemon.py` drives through the
 real loop; every other cell is read only and still needs a test or a bench run.

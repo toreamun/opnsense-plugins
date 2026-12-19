@@ -95,13 +95,15 @@ def _encode_dhcp_options(options):
     return bytes(out)
 
 
-def _encode_bootp_request(chaddr, xid, ciaddr, flags, options):
+def _encode_bootp_request(chaddr, xid, ciaddr, flags, options, *, secs=0):  # pylint: disable=too-many-arguments
     """A BOOTREQUEST payload: fixed BOOTP header + cookie + options, padded to
-    the RFC 1542 minimum message size (some servers drop shorter ones)."""
+    the RFC 1542 minimum message size (some servers drop shorter ones). secs is
+    clamped to the 16-bit field here, so a long exchange can never make the pack
+    raise and stop the sends."""
     # BOOTP header, network byte order: op/htype/hlen/hops as 4 u8 (4B), xid as
     # u32 (I), secs and flags as u16 each (HH). htype=1 (Ethernet), hlen=6 (MAC
-    # length), hops=0, secs=0.
-    hdr = struct.pack("!4BIHH", BootpOp.REQUEST, 1, 6, 0, xid, 0, flags)
+    # length), hops=0.
+    hdr = struct.pack("!4BIHH", BootpOp.REQUEST, 1, 6, 0, xid, max(0, min(int(secs), 0xFFFF)), flags)
     hdr += _ip4(ciaddr) + b"\x00" * 12                       # ciaddr, then yiaddr/siaddr/giaddr zero
     hdr += chaddr.ljust(16, b"\x00")[:16]                    # chaddr field (16 bytes)
     hdr += b"\x00" * 192                                     # sname (64) + file (128), unused

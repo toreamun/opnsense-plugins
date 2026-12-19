@@ -4041,3 +4041,147 @@ def test_short_server_t1_is_floored_at_30_seconds(lk):
     # spoofed ACK) cannot drive the renewals into a tight broadcast loop.
     want = (lk.MIN_T1, lk.MIN_T1 + lk.REBIND_MARGIN, lk.TimingSource.SERVER)
     assert _timed_client(lk, 600, 10, 20).timing() == want
+
+
+# ---- The 'secs' field counts the seconds of the exchange ----
+# RFC 1542 3.2 (matrix row FR-6): a client SHOULD NOT send a 'secs' that is the same
+# in every BOOTREQUEST. RFC 2131 3.1 (SEL-3): the REQUEST in SELECTING MUST carry the
+# 'secs' of the original DISCOVER. RFC 2131 table 5: 0 in a RELEASE. dhclient sends
+# the seconds since the first message of the exchange, at most 65535, counts on from
+# T1 through rebinding, and repeats the DISCOVER's value in the REQUEST. The tests
+# read the field from the encoded frame (BOOTP header offset 8), as a server does.
+
+_BOOTP_AT = 14 + 20 + 8    # Ethernet + IPv4 + UDP headers ahead of the BOOTP header
+
+
+def _fake_clock(monkeypatch, start=1_000_000.0):
+    """One clock for time.time, time.monotonic and time.sleep: a sleep moves it, and a
+    test moves it for whatever else takes time (clock["now"] += secs)."""
+    clock = {"now": start}
+    monkeypatch.setattr(time, "time", lambda: clock["now"])
+    monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
+
+    def sleep(secs):
+        clock["now"] += secs
+    monkeypatch.setattr(time, "sleep", sleep)
+    return clock
+
+
+class _ScriptedEvent:
+    """Stands in for the client's reply event, so the client's own reply wait runs on
+    the fake clock: wait() first calls on_wait (where a test feeds a reply), and when
+    nothing was fed it takes its timeout on the clock."""
+
+    def __init__(self, clock, on_wait=lambda: None):
+        self._clock, self._set, self.on_wait = clock, False, on_wait
+
+    def clear(self):
+        self._set = False
+
+    def set(self):
+        self._set = True
+
+    def is_set(self):
+        return self._set
+
+    def wait(self, timeout=None):
+        self.on_wait()
+        if not self._set:
+            self._clock["now"] += timeout
+        return self._set
+
+
+def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
+    """A DhcpClient whose own _send_dhcp runs and whose frames are encoded by the real
+    capture backend and kept in c.frames (c.kinds has each message type). Reply waits
+    come from `replies`, in order; a wait with no reply left, or a None, takes its whole
+    timeout on the fake clock. real_wait: the client's own reply wait runs instead, on a
+    _ScriptedEvent (c._reply_ready)."""
+    clock = _fake_clock(monkeypatch)
+    monkeypatch.setattr(sys.modules["leasekeeper.dhcpclient"], "_jittered", lambda base: base)
+    c = _client(lk)
+    capture = lk.BpfCapture("eth0", False, lambda _f: None, lambda _f: None)
+    c.frames, c.kinds, c.replies = [], [], list(replies)
+    capture._write = c.frames.append
+    c._capture = capture
+    del c._send_dhcp                       # _client's recorder; the class's method is back
+    send = c._send_dhcp
+
+    def send_dhcp(mtype, extra, ciaddr="0.0.0.0"):
+        c.kinds.append(mtype)
+        send(mtype, extra, ciaddr)
+
+    def wait(_want, timeout, *_a):
+        rx = c.replies.pop(0) if c.replies else None
+        if rx is None:
+            clock["now"] += timeout
+        return rx
+    c._send_dhcp = send_dhcp
+    if real_wait:
+        c._reply_ready = _ScriptedEvent(clock)
+    else:
+        c._wait_for_dhcp_reply = wait
+    return c, clock
+
+
+def _secs(frames):
+    return [struct.unpack("!H", f[_BOOTP_AT + 8:_BOOTP_AT + 10])[0] for f in frames]
+
+
+def test_selecting_request_repeats_the_secs_of_the_discover(lk, monkeypatch):
+    offer, ack = _reply(lk, lk.OFFER, "100.64.4.7"), _reply(lk, lk.ACK, "100.64.4.7")
+    c, _clock = _wire_client(lk, monkeypatch, [None, offer, None, ack])
+    assert c.dora("100.64.4.7")
+    request, discover = lk.SendMsgType.REQUEST, lk.SendMsgType.DISCOVER
+    assert c.kinds == [discover, discover, request, request]
+    first, second, req1, req2 = _secs(c.frames)
+    assert first == 0
+    assert second == lk.REPLY_TIMEOUT + 2      # the unanswered wait, then the 2 s backoff
+    assert (req1, req2) == (second, second)    # also the retransmitted REQUEST, 6 s later
+
+
+def test_renewal_secs_counts_from_the_first_request_of_the_round(lk, monkeypatch):
+    c, clock = _wire_client(lk, monkeypatch)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    assert c.renew() is False                  # three REQUESTs, none answered
+    assert _secs(c.frames) == [0, 3, 6]
+    clock["now"] += 10
+    assert c.renew(rebind=True) is False       # the round goes on through rebinding
+    assert _secs(c.frames[3:]) == [19, 22, 25]
+    clock["now"] += 10
+    c.replies.append(_reply(lk, lk.ACK, "100.64.4.7"))
+    assert c.renew(rebind=True) is True
+    assert _secs(c.frames[6:]) == [38]
+    clock["now"] += 900
+    assert c.renew() is False                  # the next round starts at 0 again
+    assert _secs(c.frames[7:]) == [0, 3, 6]
+
+
+def test_secs_is_capped_at_65535_late_in_a_long_rebind(lk, monkeypatch, caplog):
+    # T1..T2 of a 72 hour lease is 27 hours, and the field holds 18.2 hours. A value
+    # that no longer fits must not stop the REQUESTs from going out.
+    c, clock = _wire_client(lk, monkeypatch)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    assert c.renew() is False
+    clock["now"] += 70000
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        assert c.renew(rebind=True) is False
+    assert "send failed" not in caplog.text
+    assert _secs(c.frames[3:]) == [65535, 65535, 65535]
+
+
+def test_init_reboot_secs_counts_from_its_first_request(lk, monkeypatch):
+    c, _clock = _wire_client(lk, monkeypatch)
+    assert c.reboot("100.64.4.7") is False     # two REQUESTs, none answered
+    assert _secs(c.frames) == [0, lk.REPLY_TIMEOUT + 2]
+
+
+def test_release_carries_secs_zero(lk, monkeypatch):
+    # guard: passes today. RFC 2131 table 5 (matrix row REL-5): 'secs' is 0 in a
+    # RELEASE, also one sent in the middle of a renewal round.
+    c, clock = _wire_client(lk, monkeypatch)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    assert c.renew() is False
+    clock["now"] += 20
+    c.release()
+    assert len(c.frames) == 4 and _secs(c.frames[3:]) == [0]

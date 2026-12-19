@@ -159,6 +159,11 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._min_lease_time = options.min_lease_time   # 0 = off; see is_temporary
         self._temporary_logged = False   # logged once until a real lease is absorbed
         self._unordered_timers = None    # the (lease, T1, T2) last reported as out of order
+        # BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): monotonic start of the exchange,
+        # the value the last DISCOVER carried, and a value pinned for REQUESTING.
+        self._exchange_started = None
+        self._discover_secs = 0
+        self._pinned_secs = None
 
         self.xid = _new_xid()
         self.binding = Lease()         # the held (or last-held) DHCP binding
@@ -198,7 +203,23 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._capture.send_dhcp(DhcpSend(
             eth_src=self.eth_src, ip_src=ciaddr, ip_dst=IPV4_BROADCAST,
             chaddr=self.chraw, xid=self.xid, ciaddr=ciaddr, flags=BROADCAST_FLAG,
-            options=_dhcp_options(mtype, extra, self._id_opts, self._send_opts, self._prl)))
+            options=_dhcp_options(mtype, extra, self._id_opts, self._send_opts, self._prl),
+            secs=self._secs_for(mtype)))
+
+    def _secs_for(self, mtype):
+        """The BOOTP 'secs' of the next send, as dhclient sets it: the seconds since
+        the first message of the exchange (0 in that one), at most 65535. The REQUEST
+        in REQUESTING repeats the last DISCOVER's value (RFC 2131 3.1 MUST); a
+        renewal round counts on from T1 through rebinding (see renew())."""
+        if self._pinned_secs is not None:
+            return self._pinned_secs
+        now = time.monotonic()
+        if self._exchange_started is None:
+            self._exchange_started = now
+        secs = min(max(0, int(now - self._exchange_started)), 0xFFFF)
+        if mtype == SendMsgType.DISCOVER:
+            self._discover_secs = secs
+        return secs
 
     def _cut_short(self, phase):
         """Asked right before every send of an exchange (after _ensure_sniffer, which can
@@ -332,8 +353,14 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         the offer until the ACK lands). Returns True once BOUND, False on
         failure/NAK."""
         self.xid = _new_xid()
-        if self._discover(request_ip) and self._request_offer(request_ip):
-            return True
+        self._exchange_started, self._pinned_secs = None, None
+        if self._discover(request_ip):
+            self._pinned_secs = self._discover_secs
+            try:
+                if self._request_offer(request_ip):
+                    return True
+            finally:
+                self._pinned_secs = None
         # A failed DORA (NAK / timeout after an OFFER) must not leave the
         # unconfirmed offered address in binding.yiaddr: _discover parks it there
         # so _request_offer can REQUEST it, but _maintain_step reads a set yiaddr
@@ -423,6 +450,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             return False
 
         self.xid = _new_xid()
+        self._exchange_started = None
         extra = [(DhcpOptName.REQUESTED_ADDR, request_ip)]
         for attempt in range(1, REBOOT_ATTEMPTS + 1):
             self._ensure_sniffer()
@@ -471,6 +499,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         if not yiaddr:
             return False   # nothing bound -> nothing to renew
         phase = Phase.REBIND if rebind else Phase.RENEW
+        if not rebind:
+            self._exchange_started = None   # a renewal round starts at T1 and runs on through rebinding
 
         for attempt in range(1, RENEW_ATTEMPTS + 1):
             self._ensure_sniffer()

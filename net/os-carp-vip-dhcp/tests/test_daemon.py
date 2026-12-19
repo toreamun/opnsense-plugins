@@ -4407,3 +4407,48 @@ def test_an_infinite_lease_has_a_usable_clock(lk, monkeypatch):
     k.on_sleep = k._signals.request_stop
     k._maintain_step()
     assert k.requests == [k.t0] and k._dhcp.binding.yiaddr == "100.64.4.7"
+
+
+# ---- A lease time of zero, and an ACK without a usable lease time ----
+# RFC 2132 9.2 gives option 51 four octets. A shorter one is skipped by the decoder
+# and the ACK is then treated like one without the option, as dhclient does (matrix
+# rows RCV-24 and TMR-1): the lease gets the default time, and the log says so. A
+# well-formed option with the value 0 is not a missing one: it is raised to the
+# 60 s floor, as in dhclient, instead of becoming an hour.
+
+def test_a_zero_lease_time_is_floored_not_replaced_by_the_default(lk):
+    c = _client(lk, min_lease_time=0)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=0))
+    assert c.binding.lease_secs == lk.MIN_LEASE
+
+
+def test_an_ack_without_a_usable_lease_time_says_so_once(lk, caplog):
+    def told():
+        return [r.getMessage() for r in caplog.records
+                if r.levelno == logging.INFO and "without a usable lease time" in r.getMessage()]
+
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        c = _client(lk)
+        c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=1800))
+        c.timing()
+        assert not told()                      # an ACK with a lease time: nothing to say
+        c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=None))
+        c.timing()
+        c.timing()
+    assert len(told()) == 1 and f"assuming {lk.DEFAULT_LEASE}s" in told()[0]
+
+
+@pytest.mark.parametrize("length", [1, 2, 3])
+def test_an_ack_with_a_malformed_lease_time_still_gets_an_expiry(lk, length):
+    # guard: passes today. From the raw option bytes to the binding: the short option
+    # 51 is read as absent, the rest of the ACK is used, and the lease gets the default
+    # time with ordered timers, never a lease without an end.
+    raw = (bytes([53, 1, lk.ACK, 54, 4, 100, 64, 4, 1, 51, length]) + b"\x00\x01\x51"[:length]
+           + bytes([58, 4, 0, 0, 0, 0, 255]))
+    rx = lk._parse_reply(_dhcp_frame(lk, 0x1234, lk._decode_dhcp_options(raw)))
+    assert (rx.mtype, rx.server_id, rx.lease) == (lk.ACK, "100.64.4.1", None)
+    c = _client(lk)
+    c.adopt(rx)
+    assert c.binding.lease_secs == lk.DEFAULT_LEASE
+    t1, t2, _src = c.timing()
+    assert 0 < t1 < t2 < c.binding.lease_secs

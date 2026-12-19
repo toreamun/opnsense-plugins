@@ -163,6 +163,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._min_lease_time = options.min_lease_time   # 0 = off; see is_temporary
         self._temporary_logged = False   # logged once until a real lease is absorbed
         self._unordered_timers = None    # the (lease, T1, T2) last reported as out of order
+        self._no_lease_logged = False    # an ACK without a usable option 51, logged once
         # BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): monotonic start of the exchange,
         # the value the last DISCOVER carried, and a value pinned for REQUESTING.
         self._exchange_started = None
@@ -305,7 +306,18 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._temporary_logged = False   # a real lease: log the next temporary one again
         if rx.server_id and _sane_ipv4(rx.server_id):
             self.binding.server = rx.server_id
-        self.binding.lease_secs = max(rx.lease or default_lease, MIN_LEASE)
+        # An ACK without a usable option 51 (missing, or shorter than its 4 octets and
+        # so skipped by the decoder) gets the default, as in dhclient; a lease time of
+        # 0 is a value, not a missing one, and goes to the floor like any short one.
+        if rx.lease is None:
+            if not self._no_lease_logged:
+                self._no_lease_logged = True
+                LOG.info("ACK without a usable lease time (option 51 missing or malformed) "
+                         "-- assuming %ss", default_lease)
+        else:
+            self._no_lease_logged = False
+        lease = default_lease if rx.lease is None else rx.lease
+        self.binding.lease_secs = max(lease, MIN_LEASE)
         self.binding.t1_server, self.binding.t2_server = rx.t1, rx.t2
         self.binding.router = rx.router or self.binding.router
         self.binding.mask_bits = _mask_to_bits(rx.subnet_mask) or self.binding.mask_bits

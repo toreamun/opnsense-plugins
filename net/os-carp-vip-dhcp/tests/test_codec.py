@@ -425,3 +425,19 @@ def test_bootp_request_secs_is_capped_and_never_overflows(lk):
     # encoder must clamp, or struct.pack raises and the keeper stops sending.
     for secs, want in ((65535, 65535), (65536, 65535), (200000, 65535), (-5, 0)):
         assert _secs_field(lk._encode_bootp_request(CHADDR, 1, "0.0.0.0", 0, [], secs=secs)) == want
+
+
+# ---- option 51 (RFC 2132 9.2: length 4): a short one is absent, a long one is cut ----
+
+def test_a_short_lease_time_option_is_read_as_absent(lk):
+    # guard: passes today, as dhclient (dhclient.c:806-810): the ACK is used without it.
+    for length in (1, 2, 3):
+        raw = bytes([53, 1, 5, 51, length]) + b"\x00\x01\x51"[:length] + bytes([255])
+        names = [n for n, _ in lk._decode_dhcp_options(raw)]
+        assert lk.DhcpOptName.LEASE_TIME not in names and lk.DhcpOptName.MESSAGE_TYPE in names
+
+
+def test_a_long_lease_time_option_is_read_by_its_first_four_bytes(lk):
+    # guard: passes today.
+    raw = bytes([53, 1, 5, 51, 5, 0, 0, 1, 0x2C, 9, 255])
+    assert (lk.DhcpOptName.LEASE_TIME, 300) in lk._decode_dhcp_options(raw)

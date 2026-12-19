@@ -4452,3 +4452,111 @@ def test_an_ack_with_a_malformed_lease_time_still_gets_an_expiry(lk, length):
     assert c.binding.lease_secs == lk.DEFAULT_LEASE
     t1, t2, _src = c.timing()
     assert 0 < t1 < t2 < c.binding.lease_secs
+
+
+# ---- What happened to a renewal shows at INFO ----
+# No RFC row. A routine renewal answered at the first REQUEST stays at DEBUG, so a
+# short lease does not fill the log. What a log pasted into an issue has to show is
+# the rest: a reply that came when no request was waiting for it, a reply that came
+# only after an unanswered REQUEST, and, in the lines about a failed renewal and a
+# lost lease, how many REQUESTs went out and what came back. A reply line can be
+# provoked from the segment (the xid is in every broadcast frame), so it is throttled.
+
+def _messages(caplog, text, level=logging.INFO):
+    return [r.getMessage() for r in caplog.records if r.levelno == level and text in r.getMessage()]
+
+
+def test_a_late_reply_with_no_request_waiting_is_logged_at_info(lk, caplog):
+    c = _client(lk)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        c.feed(_reply(lk, lk.ACK, "100.64.4.7", lease=900))
+    late = _messages(caplog, "no request waiting")
+    assert len(late) == 1 and "ACK" in late[0] and "lease=900" in late[0]
+
+
+def test_a_reply_after_an_unanswered_request_is_logged_at_info(lk, monkeypatch, caplog):
+    # The first REQUEST gets no answer in its 3 s; the ACK comes to the second.
+    c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    ack = _reply(lk, lk.ACK, "100.64.4.7", lease=900)
+    c._reply_ready.on_wait = lambda: len(c.frames) == 2 and c._rx is None and c.feed(ack)
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        assert c.renew() is True
+    assert len(c.frames) == 2
+    replies = _messages(caplog, "DHCP reply")
+    assert len(replies) == 1 and "ACK" in replies[0] and "lease=900" in replies[0]
+    assert "no request waiting" not in replies[0]
+
+
+def test_late_reply_lines_are_rate_limited(lk, monkeypatch, caplog):
+    clock = _fake_clock(monkeypatch)
+    c = _client(lk)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        for _ in range(50):
+            c.feed(_reply(lk, lk.ACK, "100.64.4.7"))
+        assert len(_messages(caplog, "no request waiting")) == 1
+        clock["now"] += 3600
+        c.feed(_reply(lk, lk.ACK, "100.64.4.7"))
+    late = _messages(caplog, "no request waiting")
+    assert len(late) == 2 and "49 more suppressed" in late[1]
+
+
+def test_the_failure_lines_count_requests_and_replies(lk, monkeypatch, caplog):
+    # Nothing answers from T1 to T2. Both lines say how much was sent into the silence.
+    k, _clock = _clock_keeper(lk, monkeypatch)
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        k._maintain_step()
+    failed = _messages(caplog, "failed at T1", logging.WARNING)
+    expired = _messages(caplog, "DHCP lease expired", logging.ERROR)
+    assert len(failed) == 1 and len(expired) == 1
+    assert f"{lk.RENEW_ATTEMPTS} REQUEST" in failed[0] and "no reply" in failed[0]
+    assert f"{len(k.requests) - 1} REQUEST" in expired[0] and "no reply" in expired[0]
+
+
+def test_rebind_reports_progress_at_info_at_most_every_15_minutes(lk, monkeypatch, caplog):
+    # A 4 hour lease: T1 at 2 h, T2 at 3.5 h, and 90 minutes of unanswered REBINDs in
+    # between. One line every 15 minutes tells an INFO log that the keeper is still
+    # trying, without one line per exchange.
+    k, _clock = _clock_keeper(lk, monkeypatch, lease=14400)
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    progress = [r for r in caplog.records if r.levelno == logging.INFO and "REBIND" in r.getMessage()]
+    assert 4 <= len(progress) <= 6
+    assert all(b.created - a.created >= 900 for a, b in zip(progress, progress[1:]))
+    assert all("REQUEST" in r.getMessage() and "no reply" in r.getMessage() for r in progress)
+
+
+def test_a_reply_for_our_mac_with_another_xid_is_counted_during_a_renewal(lk, monkeypatch, caplog):
+    # A reply to our MAC that carries another xid is not ours to use (RFC 2131 4.4.5,
+    # matrix row REN-5), but one that arrives during a renewal that fails is a clue.
+    k, _clock = _clock_keeper(lk, monkeypatch)
+    wait = k._dhcp._wait_for_dhcp_reply
+    fed = []
+
+    def wait_with_a_foreign_reply(*args):
+        if not fed:
+            fed.append(True)
+            k._on_dhcp_reply(_peer_ack(lk, "100.64.4.7", xid=k._dhcp.xid ^ 1))
+        return wait(*args)
+    k._dhcp._wait_for_dhcp_reply = wait_with_a_foreign_reply
+    k.on_sleep = lambda: k.exchanges and k._signals.request_stop()   # stop after the T1 renewal
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        k._maintain_step()
+    failed = _messages(caplog, "failed at T1", logging.WARNING)
+    assert len(failed) == 1 and "1 with another xid" in failed[0]
+
+
+def test_a_steady_renew_stays_out_of_the_info_log(lk, monkeypatch, caplog):
+    # guard: passes today. A renewal answered at its first REQUEST, with nothing changed,
+    # leaves no line at INFO or above. The client's own reply wait runs here, so the
+    # reply goes through feed() while its REQUEST is waiting for it.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    del k._dhcp._wait_for_dhcp_reply
+    k._dhcp._reply_ready = _ScriptedEvent(clock, on_wait=lambda: k._dhcp.feed(k.ack))
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    assert len(k.requests) == 2 and k._dhcp.binding.yiaddr == "100.64.4.7"
+    assert not [r.getMessage() for r in caplog.records
+                if r.levelno >= logging.INFO and ("RENEW" in r.getMessage() or "DHCP reply" in r.getMessage())]

@@ -20,7 +20,7 @@ from .carp import RoleWatcher, _carp_master
 from .constants import (
     LOGGER_NAME,
     ACK, BootpOp, HB_REFRESH, LEASE_PULSE_INTERVAL, LINK_KICK_DEBOUNCE,
-    LINK_POLL_STEP, LOOP_ERROR_BACKOFF, Phase, REBIND_POLL_STEP, REDORA_MAX,
+    LINK_POLL_STEP, LOOP_ERROR_BACKOFF, Phase, REBIND_POLL_STEP, REBIND_PROGRESS_INTERVAL, REDORA_MAX,
     REDORA_MIN, RFC2131_MIN_MESSAGE, SNIFFER_RETRY, SNIFFER_WARMUP)
 from .codec import dhcp_options_check
 from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks, _fmt_client_id, _identity_options
@@ -247,6 +247,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if frame.xid == self._dhcp.xid:
             self._dhcp.feed(_parse_reply(frame))
             return
+        # A reply to our MAC with another xid is not ours to use, but one that comes
+        # during a renewal that fails is a clue: the failure lines count it.
+        if self._chaddr_matches(frame):
+            self._dhcp.round.other_xid += 1
         # Not our xid. In follow mode, still watch for the PEER's ACK: both HA
         # nodes run an identical keeper on the SAME chaddr (the CARP virtual
         # MAC), so the peer's ACK reveals a changed ISP address one exchange
@@ -918,7 +922,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return
         if self._exchange_over(Phase.RENEW):
             return
-        LOG.warning("DHCP %s failed at T1 -- trying %s until T2", Phase.RENEW, Phase.REBIND)
+        LOG.warning("DHCP %s failed at T1 (%s) -- trying %s until T2 (~%s)", Phase.RENEW,
+                    self._dhcp.round.summary(), Phase.REBIND, _clock_at(rebind_deadline - time.monotonic()))
+        progress_at = time.monotonic() + REBIND_PROGRESS_INTERVAL
 
         while not self._signals.stopping:
             remaining = rebind_deadline - time.monotonic()
@@ -941,10 +947,24 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 return
             if self._exchange_over(Phase.REBIND):
                 return
+            progress_at = self._rebind_progress(progress_at, rebind_deadline)
         if self._signals.stopping:
             return   # the lease is still valid: a stop is not an expiry
-        LOG.error("DHCP lease expired -- re-acquiring (back to %s)", Phase.DORA)
+        LOG.error("DHCP lease expired (%s since T1) -- re-acquiring (back to %s)",
+                  self._dhcp.round.summary(), Phase.DORA)
         self._dhcp.expire()
+
+    def _rebind_progress(self, due, rebind_deadline):
+        """While REBIND goes unanswered, an INFO log otherwise shows nothing between
+        "failed at T1" and "lease expired": once `due` has passed, say what was sent
+        and what came back. Returns when the next such line is due."""
+        now = time.monotonic()
+        if now < due:
+            return due
+        LOG.info("DHCP %s of %s still unanswered since T1 (%s) -- giving up at T2 (~%s)",
+                 Phase.REBIND, self._dhcp.binding.yiaddr, self._dhcp.round.summary(),
+                 _clock_at(rebind_deadline - now))
+        return now + REBIND_PROGRESS_INTERVAL
 
     def _rebind_deadline(self, deadlines, window):
         """When REBIND stops and the lease is given up: the lease's T2 on its clock.

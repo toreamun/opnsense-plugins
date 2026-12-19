@@ -249,7 +249,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return
         # A reply to our MAC with another xid is not ours to use, but one that comes
         # during a renewal that fails is a clue: the failure lines count it.
-        if self._chaddr_matches(frame):
+        if self._dhcp.round.active and self._chaddr_matches(frame):
             self._dhcp.round.other_xid += 1
         # Not our xid. In follow mode, still watch for the PEER's ACK: both HA
         # nodes run an identical keeper on the SAME chaddr (the CARP virtual
@@ -890,7 +890,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # inherently branches a lot.
         self._renew_bound_lease()
 
-    def _renew_bound_lease(self):  # pylint: disable=too-many-return-statements
+    def _renew_bound_lease(self):
         """Maintain a held lease: wait until T1 then RENEW; on failure REBIND until
         T2, then expire and re-acquire. Returns to _maintain_step (and its loop) on
         the first meaningful transition. A demotion to backup during either wait
@@ -908,8 +908,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         LOG.debug("DHCP lease %ds; renew at T1=%ds (~%s), rebind by T2=%ds (~%s) (timing source: %s)",
                   binding.lease_secs, t1, _clock_at(t1_in), t2, _clock_at(t2_in), src)
         # A pending early renew (a promotion, a network-change check) is taken before the
-        # wait: with T1 already past on the lease clock, the wait loop would not run.
-        self._renewed_early = self._role.take_renew()
+        # wait: with T1 already past on the lease clock, the wait loop would not run. Not
+        # on a stop: the latch stays, and the wait returns at once.
+        self._renewed_early = not self._signals.stopping and self._role.take_renew()
         if not self._renewed_early and not self._hold_lease(max(0.0, t1_in)):
             return
         # Demoted during the wait: a renew now would move the shared vMAC; stay passive.
@@ -922,8 +923,14 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return
         if self._exchange_over(Phase.RENEW):
             return
-        LOG.warning("DHCP %s failed at T1 (%s) -- trying %s until T2 (~%s)", Phase.RENEW,
-                    self._dhcp.round.summary(), Phase.REBIND, _clock_at(rebind_deadline - time.monotonic()))
+        LOG.warning("DHCP %s failed %s (%s) -- %s", Phase.RENEW,
+                    "on the early renew" if self._renewed_early else "at T1", self._dhcp.round.summary(),
+                    f"trying {Phase.REBIND} until ~{_clock_at(rebind_deadline - time.monotonic())}")
+        self._rebind(rebind_deadline, prior)
+
+    def _rebind(self, rebind_deadline, prior):
+        """REBIND after a failed RENEW until rebind_deadline, then expire and
+        re-acquire. Returns early on an extended lease, a NAK, a demotion or a stop."""
         progress_at = time.monotonic() + REBIND_PROGRESS_INTERVAL
 
         while not self._signals.stopping:
@@ -950,7 +957,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             progress_at = self._rebind_progress(progress_at, rebind_deadline)
         if self._signals.stopping:
             return   # the lease is still valid: a stop is not an expiry
-        LOG.error("DHCP lease expired (%s since T1) -- re-acquiring (back to %s)",
+        LOG.error("DHCP lease expired (%s since the RENEW) -- re-acquiring (back to %s)",
                   self._dhcp.round.summary(), Phase.DORA)
         self._dhcp.expire()
 
@@ -961,7 +968,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         now = time.monotonic()
         if now < due:
             return due
-        LOG.info("DHCP %s of %s still unanswered since T1 (%s) -- giving up at T2 (~%s)",
+        LOG.info("DHCP %s of %s still unanswered since the RENEW (%s) -- giving up at ~%s",
                  Phase.REBIND, self._dhcp.binding.yiaddr, self._dhcp.round.summary(),
                  _clock_at(rebind_deadline - now))
         return now + REBIND_PROGRESS_INTERVAL

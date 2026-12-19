@@ -6,7 +6,7 @@ replies arrive via feed().
 import logging
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable
 
 from .constants import (
@@ -14,7 +14,7 @@ from .constants import (
     ACK, ATTEMPT_BACKOFF_CAP, BROADCAST_FLAG, CLIENT_ID_MAC, DEFAULT_LEASE, DhcpOpt, DhcpOptName,
     DORA_ATTEMPTS, HTYPE_ETHERNET, IPV4_BROADCAST, MIN_LEASE, MIN_T1, NAK, OFFER, Phase,
     REBIND_MARGIN, REBOOT_ATTEMPTS, RENEW_ATTEMPTS, RENEW_TIMEOUT, REPLY_LOG_INTERVAL, REPLY_TIMEOUT,
-    SEND_RETRY_DELAY, SendMsgType, T1_FACTOR, T2_FACTOR, TimingSource, mtype_name)
+    SEND_RETRY_DELAY, SendMsgType, T1_FACTOR, T2_FACTOR, TimingSource)
 from .util import _jittered, _mask_to_bits, _new_xid, _RateLimit, _sane_ipv4, mac2raw
 from .wire import DhcpReply, DhcpSend, _dhcp_options, _fmt_reply, _msg_text, request_list
 
@@ -102,21 +102,43 @@ class Lease:  # pylint: disable=too-many-instance-attributes
 
 
 @dataclass
-class RenewalRound:
+class RenewalRound:  # pylint: disable=too-many-instance-attributes
     """What one renewal round (from the RENEW at T1, on through REBIND, to an ACK, a
     NAK or the lease given up) sent and got back, for the lines an INFO log shows
-    about a renewal that does not succeed at once."""
-    requests: int = 0
-    unanswered: int = 0                                # REQUESTs whose wait got no reply
-    replies: dict = field(default_factory=dict)        # message-type name -> count (our xid)
-    other_xid: int = 0                                 # replies to our MAC with another xid
+    about a renewal that does not succeed at once. Counted only while `active`.
+
+    The capture thread counts replies while the main thread reads summary(): plain
+    integer fields, no container that grows, so a read never meets a change in
+    size. A count that a race loses is one reply less in a log line."""
+    active: bool = False       # from the RENEW until an ACK is taken or the lease is dropped
+    requests: int = 0          # REQUESTs sent
+    send_failures: int = 0     # REQUESTs the capture backend could not send
+    unanswered: int = 0        # REQUESTs whose wait got no reply
+    acks: int = 0              # replies with our xid, by message type
+    naks: int = 0
+    other: int = 0
+    other_xid: int = 0         # replies to our MAC with another xid
+
+    def count_reply(self, mtype):
+        """Count one reply with our xid."""
+        if mtype == ACK:
+            self.acks += 1
+        elif mtype == NAK:
+            self.naks += 1
+        else:
+            self.other += 1
 
     def summary(self):
         """'3 REQUESTs, no reply' / '4 REQUESTs, 1 NAK; 2 with another xid'."""
         sent = f"{self.requests} REQUEST{'' if self.requests == 1 else 's'}"
-        got = ", ".join(f"{n} {name}" for name, n in self.replies.items()) or "no reply"
-        other = f"; {self.other_xid} with another xid" if self.other_xid else ""
-        return f"{sent}, {got}{other}"
+        got = ", ".join(f"{n} {name}" for n, name in
+                        ((self.acks, "ACK"), (self.naks, "NAK"), (self.other, "other")) if n)
+        notes = []
+        if self.send_failures:
+            notes.append(f"{self.send_failures} send{'' if self.send_failures == 1 else 's'} failed")
+        if self.other_xid:
+            notes.append(f"{self.other_xid} with another xid")
+        return f"{sent}, {got or 'no reply'}" + "".join(f"; {note}" for note in notes)
 
 
 @dataclass(frozen=True)
@@ -184,6 +206,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._no_lease_logged = False    # an ACK without a usable option 51, logged once
         self.round = RenewalRound()      # the current renewal round (see renew())
         self._awaiting = False           # a request is out and its reply wait has not ended
+        self._answered = False           # the last request sent got its reply
         self._reply_log = _RateLimit(REPLY_LOG_INTERVAL)   # capture thread only
         # BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): monotonic start of the exchange,
         # the value the last DISCOVER carried, and a value pinned for REQUESTING.
@@ -220,11 +243,15 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
         Logged at DEBUG, except two replies an INFO log must show (throttled, as the
         xid is in every broadcast frame): one that comes when no request is waiting
-        for it, and one that comes after an unanswered REQUEST of this round."""
-        name = mtype_name(rx.mtype)
-        self.round.replies[name] = self.round.replies.get(name, 0) + 1
-        late = not self._awaiting
-        if late or self.round.unanswered:
+        for it and the last request got no reply (a late reply, or one to a request
+        that was never sent), and one that comes after an unanswered REQUEST of the
+        renewal round. A second reply to an answered request (two servers, a relay
+        that duplicates) is no late reply and stays at DEBUG."""
+        renewal = self.round
+        if renewal.active:
+            renewal.count_reply(rx.mtype)
+        late = not self._awaiting and not self._answered
+        if late or (self._awaiting and renewal.active and renewal.unanswered):
             ok, suppressed = self._reply_log.ready()
             if ok:
                 more = f" ({suppressed} more suppressed)" if suppressed else ""
@@ -240,7 +267,16 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     def _send_dhcp(self, mtype, extra, ciaddr="0.0.0.0"):
         # ciaddr is set for RENEW/REBIND (the client already owns the address);
         # the broadcast flag stays on so the reply is reliably captured by the sniffer.
+        self._answered = False
         self._awaiting = True   # until the reply wait ends (see feed)
+        try:
+            self._send(mtype, extra, ciaddr)
+        except BaseException:
+            self._awaiting = False   # nothing went out, so no reply is being waited for
+            raise
+
+    def _send(self, mtype, extra, ciaddr):
+        """Encode and send one client message (see _send_dhcp)."""
         self._capture.send_dhcp(DhcpSend(
             eth_src=self.eth_src, ip_src=ciaddr, ip_dst=IPV4_BROADCAST,
             chaddr=self.chraw, xid=self.xid, ciaddr=ciaddr, flags=BROADCAST_FLAG,
@@ -281,9 +317,14 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         on timeout. Returning the snapshot avoids re-reading self._rx (set by the
         sniffer thread) after the wait. phase / for_addr give the NAK log the
         operator's actual context (which exchange, which address was refused)."""
+        rx = None
         try:
-            return self._wait_for_reply(want, timeout, phase, for_addr)
+            rx = self._wait_for_reply(want, timeout, phase, for_addr)
+            return rx
         finally:
+            # In this order: a duplicate reply that comes as the wait ends finds the
+            # request answered (see feed).
+            self._answered = rx is not None
             self._awaiting = False
 
     def _wait_for_reply(self, want, timeout, phase, for_addr):
@@ -346,6 +387,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         first REQUEST of the exchange that drew this ACK went out (the lease is
         counted from it); None for an ACK we did not ask for, counted from now."""
         self.binding.acquired_at = time.monotonic() if sent_at is None else sent_at
+        self.round.active = False   # an ACK taken ends a renewal round
         self._temporary_logged = False   # a real lease: log the next temporary one again
         if rx.server_id and _sane_ipv4(rx.server_id):
             self.binding.server = rx.server_id
@@ -390,6 +432,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         the caller's nudge target."""
         self.binding.yiaddr = None
         self.binding.acquired_at = None
+        self.round.active = False   # a dropped lease ends a renewal round
 
     def acquire(self, request_ip):
         """Get a lease. The first acquire after (re)start tries INIT-REBOOT (a
@@ -568,7 +611,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         phase = Phase.REBIND if rebind else Phase.RENEW
         if not rebind:
             self._exchange_started = None   # a renewal round starts at T1 and runs on through rebinding
-            self.round = RenewalRound()
+            self.round = RenewalRound(active=True)
 
         sent_at = None
         for attempt in range(1, RENEW_ATTEMPTS + 1):
@@ -577,11 +620,12 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 return False
             self._rx = None
             sent_at = time.monotonic() if sent_at is None else sent_at
-            self.round.requests += 1
             try:
                 # RENEW/REBIND carry no extra options -- ciaddr identifies the lease.
                 self._send_dhcp(SendMsgType.REQUEST, [], ciaddr=yiaddr)
+                self.round.requests += 1
             except Exception as e:  # pylint: disable=broad-exception-caught
+                self.round.send_failures += 1
                 LOG.warning("DHCP %s send failed (xid 0x%08x, ciaddr %s): %s",
                             phase, self.xid, yiaddr, e)
                 return False
@@ -662,7 +706,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         RFC 2131 4.4.5: T1 MUST be earlier than T2, and T2 earlier than the
         expiry. The server's option 58/59 is used when the pair is ordered,
         otherwise 0.5 / 0.875 of the lease, as for a lease without them; the
-        heartbeat asks every 30 s, so a rejected pair is logged once per lease.
+        heartbeat asks every 30 s, so a rejected pair is logged once for each
+        combination of lease, T1 and T2.
         The MIN_T1 floor and the REBIND_MARGIN gap stay where they fit inside
         the lease, so a tiny or hostile T1 cannot spin the renewals.
         """

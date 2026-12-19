@@ -4560,3 +4560,123 @@ def test_a_steady_renew_stays_out_of_the_info_log(lk, monkeypatch, caplog):
     assert len(k.requests) == 2 and k._dhcp.binding.yiaddr == "100.64.4.7"
     assert not [r.getMessage() for r in caplog.records
                 if r.levelno >= logging.INFO and ("RENEW" in r.getMessage() or "DHCP reply" in r.getMessage())]
+
+
+# ---- The counts of a renewal round, and a stop during an early renew ----
+# The counts of a renewal round are read on the main thread while the capture thread
+# adds to them, are taken only while the round is open, and count a REQUEST only when
+# it was sent.
+
+def test_a_stop_is_not_answered_with_a_pending_early_renew(lk, monkeypatch):
+    # A promotion armed the early renew; the stop came first. Nothing is sent.
+    k, _clock = _clock_keeper(lk, monkeypatch)
+    k._role.request_renew()
+    k._signals.request_stop()
+    k._maintain_step()
+    assert k.exchanges == [] and k.requests == [k.t0]
+
+
+def test_an_early_renew_that_fails_says_so_rather_than_t1(lk, monkeypatch, caplog):
+    k, _clock = _clock_keeper(lk, monkeypatch)
+    k._role.request_renew()
+    k.on_sleep = k._signals.request_stop
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        k._maintain_step()
+    failed = _messages(caplog, "RENEW failed", logging.WARNING)
+    assert len(failed) == 1 and "early" in failed[0] and "at T1" not in failed[0]
+
+
+def test_round_summary_counts_replies_by_kind(lk):
+    r = lk.RenewalRound()
+    r.requests = 3
+    for mtype in (lk.ACK, lk.NAK, lk.OFFER, lk.ACK):
+        r.count_reply(mtype)
+    assert r.summary() == "3 REQUESTs, 2 ACK, 1 NAK, 1 other"
+
+
+def test_round_summary_is_safe_while_the_capture_thread_counts(lk):
+    # summary() runs on the main thread while feed() counts on the capture thread.
+    c = _client(lk)
+    c.round = lk.RenewalRound(active=True)
+    kinds = [lk.ACK, lk.NAK, lk.OFFER, 99, 98, 97]
+    stop = threading.Event()
+
+    def capture():
+        while not stop.is_set():
+            c.round = lk.RenewalRound(active=True)
+            for mtype in kinds:
+                c.feed(_reply(lk, mtype, "100.64.4.7"))
+    t = threading.Thread(target=capture, daemon=True)
+    t.start()
+    try:
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            c.round.summary()
+    finally:
+        stop.set()
+        t.join()
+
+
+def test_a_request_that_was_not_sent_is_counted_as_a_send_failure(lk, monkeypatch):
+    c, _clock = _wire_client(lk, monkeypatch)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+
+    def broken(_frame):
+        raise OSError("bpf write failed")
+    c._capture._write = broken
+    assert c.renew() is False
+    assert c.round.requests == 0 and c.round.send_failures == 1
+    assert c.round.summary() == "0 REQUESTs, no reply; 1 send failed"
+
+
+def test_a_reply_after_a_failed_send_is_logged_at_info(lk, monkeypatch, caplog):
+    c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    ack = _reply(lk, lk.ACK, "100.64.4.7")
+    c._reply_ready.on_wait = lambda: c._rx is None and c.feed(ack)
+    assert c.renew() is True                         # answered: nothing outstanding
+
+    def broken(_frame):
+        raise OSError("bpf write failed")
+    c._capture._write = broken
+    assert c.renew() is False
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        c.feed(_reply(lk, lk.ACK, "100.64.4.7", lease=900))
+    assert len(_messages(caplog, "no request waiting")) == 1
+
+
+def test_a_second_reply_to_an_answered_request_stays_at_debug(lk, monkeypatch, caplog):
+    # Two servers answer a broadcast REQUEST, or a relay duplicates the reply: the second
+    # is no late reply, and a routine renewal stays out of the INFO log.
+    c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    ack = _reply(lk, lk.ACK, "100.64.4.7")
+    c._reply_ready.on_wait = lambda: c._rx is None and c.feed(ack)
+    c._reply_log = lk._RateLimit(0)                  # every line the throttle would let through
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        assert c.renew() is True
+        c.feed(ack)
+    assert not _messages(caplog, "DHCP reply")
+
+
+def test_replies_after_a_round_that_needed_a_retry_stay_at_debug(lk, monkeypatch, caplog):
+    # The round ends with its ACK: the retry it needed does not lift later replies to INFO.
+    c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    ack = _reply(lk, lk.ACK, "100.64.4.7")
+    c._reply_ready.on_wait = lambda: len(c.frames) == 2 and c._rx is None and c.feed(ack)
+    assert c.renew() is True
+    c._reply_ready.on_wait = lambda: c._rx is None and c.feed(ack)
+    c._reply_log = lk._RateLimit(0)                  # every line the throttle would let through
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        c.feed(ack)                                  # a duplicate of the round's ACK
+        assert c.renew() is True                     # the next round, answered at once
+    assert not _messages(caplog, "DHCP reply")
+
+
+def test_replies_outside_a_renewal_round_are_not_counted(lk, monkeypatch):
+    k, _clock = _clock_keeper(lk, monkeypatch)
+    before = k._dhcp.round.summary()
+    k._dhcp.feed(_reply(lk, lk.OFFER, "100.64.4.7"))
+    k._on_dhcp_reply(_peer_ack(lk, "100.64.4.7", xid=k._dhcp.xid ^ 1))
+    assert k._dhcp.round.summary() == before

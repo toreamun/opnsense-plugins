@@ -923,15 +923,18 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return
         if self._exchange_over(Phase.RENEW):
             return
+        late = self._past_t2_before_expiry(deadlines, rebind_deadline)
         LOG.warning("DHCP %s failed %s (%s) -- %s", Phase.RENEW,
                     "on the early renew" if self._renewed_early else "at T1", self._dhcp.round.summary(),
-                    self._rebind_plan(deadlines, rebind_deadline))
-        self._rebind(deadlines, rebind_deadline, prior)
+                    self._rebind_plan(late, rebind_deadline))
+        self._rebind(rebind_deadline, prior, late)
 
-    def _rebind(self, deadlines, rebind_deadline, prior):
+    def _rebind(self, rebind_deadline, prior, late):
         """REBIND after a failed RENEW until rebind_deadline, then expire and
-        re-acquire. Returns early on an extended lease, a NAK, a demotion or a stop."""
-        if self._rebind_after_late_wake(deadlines, rebind_deadline, prior):
+        re-acquire. Returns early on an extended lease, a NAK, a demotion or a stop.
+        late: the window had closed before the RENEW failed while the lease is still
+        valid (see _past_t2_before_expiry); one REBIND is sent before it is given up."""
+        if late and self._late_rebind(prior):
             return
         progress_at = time.monotonic() + REBIND_PROGRESS_INTERVAL
 
@@ -970,18 +973,17 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         now = time.monotonic()
         return now >= rebind_deadline and deadlines is not None and now < deadlines[2]
 
-    def _rebind_plan(self, deadlines, rebind_deadline):
+    @staticmethod
+    def _rebind_plan(late, rebind_deadline):
         """The REBIND part of the "RENEW failed" line."""
-        if self._past_t2_before_expiry(deadlines, rebind_deadline):
+        if late:
             return f"T2 has passed: one {Phase.REBIND} before the lease expires"
         return f"trying {Phase.REBIND} until ~{_clock_at(rebind_deadline - time.monotonic())}"
 
-    def _rebind_after_late_wake(self, deadlines, rebind_deadline, prior):
+    def _late_rebind(self, prior):
         """A lease past T2 but not expired still gets one REBIND before it is given up:
-        the REBIND loop below would otherwise end at once. Returns True when the lease
-        was extended or the exchange is over, as _renew_bound_lease then returns."""
-        if not self._past_t2_before_expiry(deadlines, rebind_deadline):
-            return False
+        the REBIND loop would otherwise end at once. Returns True when the lease was
+        extended or the exchange is over, as _rebind then returns."""
         if self._dhcp.renew(rebind=True):
             self._on_lease_extended(Phase.REBIND, prior)
             return True

@@ -617,6 +617,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         for attempt in range(1, RENEW_ATTEMPTS + 1):
             self._ensure_sniffer()
             if self._cut_short(phase):
+                self.round.active = False   # a stop or a backup spell ends the round
                 return False
             self._rx = None
             sent_at = time.monotonic() if sent_at is None else sent_at

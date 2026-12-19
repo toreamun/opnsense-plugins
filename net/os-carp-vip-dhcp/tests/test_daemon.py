@@ -4590,6 +4590,28 @@ def test_a_late_wake_past_t2_is_extended_by_its_rebind(lk, monkeypatch):
     assert len(k.exchanges) == 2 and k._dhcp.binding.yiaddr == "100.64.4.7"
 
 
+def test_a_demotion_during_the_late_rebind_keeps_the_lease_and_sends_nothing(lk, monkeypatch, caplog):
+    k, clock = _clock_keeper(lk, monkeypatch)
+    clock["now"] = k.t0 + 540
+    k._probe_carp_master = lambda: len(k.exchanges) < 2   # a backup from the REBIND on
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    assert len(k.exchanges) == 2
+    assert len(k.requests) == 1 + lk.RENEW_ATTEMPTS        # the bind, the RENEW; the REBIND sent nothing
+    assert k._dhcp.binding.yiaddr == "100.64.4.7"          # kept for the next promotion
+    assert not _messages(caplog, "DHCP lease expired", logging.ERROR)
+
+
+def test_a_renewal_cut_short_ends_its_round(lk, monkeypatch):
+    # A renewal ended by a stop or a confirmed backup ends the round: the master's ACKs
+    # on the shared MAC during the backup spell are not counted.
+    c, _clock = _wire_client(lk, monkeypatch)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    c._is_backup = lambda: True
+    assert c.renew() is False
+    assert not c.round.active
+
+
 def test_a_wake_after_the_expiry_sends_no_rebind(lk, monkeypatch):
     # guard: passes today. A lease past its expiry is not rebound.
     k, clock = _clock_keeper(lk, monkeypatch)
@@ -4605,6 +4627,7 @@ def test_a_stop_is_not_answered_with_a_pending_early_renew(lk, monkeypatch):
     k._signals.request_stop()
     k._maintain_step()
     assert k.exchanges == [] and k.requests == [k.t0]
+    assert k._role.renew_pending()                   # kept for after a restart of the step
 
 
 def test_an_early_renew_that_fails_says_so_rather_than_t1(lk, monkeypatch, caplog):

@@ -3914,3 +3914,67 @@ def test_main_runs_the_vmac_startup_sweep_without_a_vhid(monkeypatch, tmp_path):
     rc, built = _conf_main(monkeypatch, tmp_path, _CONF_LINE.replace("vhid=254", "vhid="),
                            "--keeper-id", "100_64_4_7")
     assert rc == 0 and built["vmac"]["teardown"][1] == {"leftover": True}
+
+
+# ---- The server identifier follows the server that last extended the lease ----
+# RFC 2131 4.1: a client MUST use the address in the 'server identifier' option for
+# any unicast request to the server, and dhclient takes it from every ACK, a renewal
+# ACK included. A RELEASE, the nudge's fallback target and the follow policy's
+# expected-server check all read binding.server.
+
+def _renewed_by(lk, client, server, yiaddr="100.64.4.7", rebind=False):
+    client._wait_for_dhcp_reply = lambda *a: _reply(lk, lk.ACK, yiaddr, server=server)
+    return client.renew(rebind=rebind)
+
+
+@pytest.mark.parametrize("rebind", [False, True])
+def test_renewal_ack_refreshes_the_server_identifier(lk, rebind):
+    c = _client(lk)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", server="100.64.4.1"))
+    assert _renewed_by(lk, c, "100.64.4.2", rebind=rebind)
+    assert c.binding.server == "100.64.4.2"
+
+
+def test_renewal_ack_without_server_identifier_keeps_the_server(lk):
+    c = _client(lk)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", server="100.64.4.1"))
+    assert _renewed_by(lk, c, None)
+    assert c.binding.server == "100.64.4.1"
+
+
+@pytest.mark.parametrize("bad", ["0.0.0.0", "255.255.255.255", "224.0.0.1", "127.0.0.1"])
+def test_an_unusable_server_identifier_is_not_taken(lk, bad):
+    c = _client(lk)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", server="100.64.4.1"))
+    assert _renewed_by(lk, c, bad)
+    assert c.binding.server == "100.64.4.1"
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", server=bad))
+    assert c.binding.server == "100.64.4.1"
+
+
+def test_release_goes_to_the_server_that_last_extended_the_lease(lk):
+    c = _client(lk)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", server="100.64.4.1"))
+    assert _renewed_by(lk, c, "100.64.4.2")
+    sent = []
+    c._capture = types.SimpleNamespace(send_dhcp=sent.append)
+    c.release()
+    assert sent[0].ip_dst == "100.64.4.2"
+    assert (lk.DhcpOptName.SERVER_ID, "100.64.4.2") in sent[0].options
+
+
+def test_changed_address_from_the_server_that_last_renewed_is_followed(lk, tmp_path):
+    keeper = _follow_keeper(lk, tmp_path)
+    dhcp = keeper._dhcp
+    dhcp._send_dhcp = lambda *a, **k: None
+    assert _renewed_by(lk, dhcp, "100.64.4.2")            # the ISP moved the lease to .2
+    _renewed_by(lk, dhcp, "100.64.4.2", yiaddr="100.64.4.8")
+    assert keeper.fired == ["100.64.4.8"]
+
+
+def test_lease_changes_reports_a_changed_server(lk):
+    k = _keeper(lk)
+    k._dhcp.binding.server = "100.64.4.1"
+    prior = k._lease_facts()
+    k._dhcp.binding.server = "100.64.4.2"
+    assert "server 100.64.4.1->100.64.4.2" in k._lease_changes(prior)

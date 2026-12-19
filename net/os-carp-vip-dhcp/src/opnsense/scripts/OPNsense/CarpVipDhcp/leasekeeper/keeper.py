@@ -474,25 +474,26 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _lease_facts(self):
         """The lease facts a renew might meaningfully change (captured before
-        renewing, for the changed-vs-steady RENEW log): the opt-3 gateway, the opt-1 prefix
-        and the server T1/T2. The lease length is deliberately excluded -- many servers jitter
+        renewing, for the changed-vs-steady RENEW log): the opt-3 gateway, the opt-1 prefix,
+        the server identifier and the server T1/T2. The lease length is deliberately excluded -- many servers jitter
         option 51 by a second or two each renew, which would force every renew to INFO."""
         binding = self._dhcp.binding
-        return (binding.lease_router, binding.mask_bits, binding.t1_server, binding.t2_server)
+        return (binding.lease_router, binding.mask_bits, binding.server, binding.t1_server, binding.t2_server)
 
     def _lease_changes(self, prior):
         """A short 'what changed' summary of the current binding against `prior`, or
         '' when nothing an operator cares about moved (the routine steady renew).
-        Keyed on the gateway and prefix (routing) and the server T1/T2, not the jittery
-        lease length; see _lease_facts. The current lease length is still shown in
-        the renew line itself, just not treated as a change."""
-        old_gw, old_bits, old_t1, old_t2 = prior
+        Keyed on the facts in _lease_facts, not the jittery lease length, which the
+        renew line still shows without treating it as a change."""
+        old_gw, old_bits, old_server, old_t1, old_t2 = prior
         binding = self._dhcp.binding
         parts = []
         if binding.lease_router != old_gw:
             parts.append(f"gw {old_gw or 'none'}->{binding.lease_router or 'none'}")
         if binding.mask_bits != old_bits:
             parts.append(f"mask /{old_bits or '?'}->/{binding.mask_bits or '?'}")
+        if binding.server != old_server:
+            parts.append(f"server {old_server or 'none'}->{binding.server or 'none'}")
         if (binding.t1_server, binding.t2_server) != (old_t1, old_t2):
             parts.append("renew timers changed")
         return ", ".join(parts)

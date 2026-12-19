@@ -15,7 +15,7 @@ from .constants import (
     DORA_ATTEMPTS, HTYPE_ETHERNET, IPV4_BROADCAST, MIN_LEASE, MIN_T1, NAK, OFFER, Phase,
     REBIND_MARGIN, REBOOT_ATTEMPTS, RENEW_ATTEMPTS, RENEW_TIMEOUT, REPLY_TIMEOUT,
     SEND_RETRY_DELAY, SendMsgType, T1_FACTOR, T2_FACTOR, TimingSource)
-from .util import _jittered, _mask_to_bits, _new_xid, mac2raw
+from .util import _jittered, _mask_to_bits, _new_xid, _sane_ipv4, mac2raw
 from .wire import DhcpReply, DhcpSend, _dhcp_options, _fmt_reply, _msg_text, request_list
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -266,8 +266,16 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         logging + the cross-subnet follow decision. The lease time is floored at
         MIN_LEASE so a server (or a spoofed ACK) offering a 1-second lease cannot
         drive the renew loop into a tight broadcast/CPU spin. fresh_bind: this ACK
-        is a new binding (a DORA/adopt), not a renew of the held lease."""
+        is a new binding (a DORA/adopt), not a renew of the held lease.
+
+        The server identifier comes from every ACK, a renewal ACK included, as in
+        dhclient: RFC 2131 4.1 sends unicast requests to the server named in the
+        last ACK, and a RELEASE, the nudge's fallback target and the follow
+        policy's expected server all read it. An ACK without one, or with one that
+        is no usable host address, keeps the previous server."""
         self._temporary_logged = False   # a real lease: log the next temporary one again
+        if rx.server_id and _sane_ipv4(rx.server_id):
+            self.binding.server = rx.server_id
         self.binding.lease_secs = max(rx.lease or default_lease, MIN_LEASE)
         self.binding.t1_server, self.binding.t2_server = rx.t1, rx.t2
         self.binding.router = rx.router or self.binding.router
@@ -287,9 +295,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         validated changed address the caller's follow policy accepted (the
         on_changed_address hook calls this, so the lease state stays owned here
         while the decision stays with the caller). The server refreshes from
-        the ACK's server-id, keeping the previous one when the ACK has none."""
+        the ACK's server-id in _absorb_reply."""
         self.binding.yiaddr = rx.yiaddr
-        self.binding.server = rx.server_id or self.binding.server
         self._absorb_reply(rx, DEFAULT_LEASE, fresh_bind=True)
 
     def expire(self):

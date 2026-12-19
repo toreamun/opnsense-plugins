@@ -4562,10 +4562,41 @@ def test_a_steady_renew_stays_out_of_the_info_log(lk, monkeypatch, caplog):
                 if r.levelno >= logging.INFO and ("RENEW" in r.getMessage() or "DHCP reply" in r.getMessage())]
 
 
-# ---- The counts of a renewal round, and a stop during an early renew ----
-# The counts of a renewal round are read on the main thread while the capture thread
-# adds to them, are taken only while the round is open, and count a REQUEST only when
-# it was sent.
+# ---- A renewal that starts late, and the counts of a renewal round ----
+# A main loop that wakes after T2 (a hung ifconfig, a paused VM) still holds a valid
+# lease until it expires: it sends at least one REBIND before it gives the lease up, and
+# none once the lease has expired. The counts of a renewal round are read on the main
+# thread while the capture thread adds to them, are taken only while the round is open,
+# and count a REQUEST only when it was sent.
+
+def test_a_late_wake_past_t2_still_sends_one_rebind_before_the_lease_is_given_up(lk, monkeypatch, caplog):
+    # Lease 600 s: T2 at 525 s, expiry at 600 s. The loop wakes at 540 s.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    clock["now"] = k.t0 + 540
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    assert len(k.exchanges) == 2                     # the RENEW, then one REBIND
+    assert k.exchanges[1] < k.t0 + 600
+    assert k._dhcp.binding.yiaddr is None
+    assert _messages(caplog, "DHCP lease expired", logging.ERROR)
+
+
+def test_a_late_wake_past_t2_is_extended_by_its_rebind(lk, monkeypatch):
+    k, clock = _clock_keeper(lk, monkeypatch)
+    clock["now"] = k.t0 + 540
+    k.replies.extend([None, None, None, k.ack])      # the RENEW goes unanswered, the REBIND is answered
+    k.on_sleep = k._signals.request_stop
+    k._maintain_step()
+    assert len(k.exchanges) == 2 and k._dhcp.binding.yiaddr == "100.64.4.7"
+
+
+def test_a_wake_after_the_expiry_sends_no_rebind(lk, monkeypatch):
+    # guard: passes today. A lease past its expiry is not rebound.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    clock["now"] = k.t0 + 610
+    k._maintain_step()
+    assert len(k.exchanges) == 1 and k._dhcp.binding.yiaddr is None
+
 
 def test_a_stop_is_not_answered_with_a_pending_early_renew(lk, monkeypatch):
     # A promotion armed the early renew; the stop came first. Nothing is sent.

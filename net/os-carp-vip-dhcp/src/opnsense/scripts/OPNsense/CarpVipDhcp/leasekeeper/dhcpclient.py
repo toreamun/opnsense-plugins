@@ -117,11 +117,14 @@ class RenewalRound:  # pylint: disable=too-many-instance-attributes
     acks: int = 0              # replies with our xid, by message type
     naks: int = 0
     other: int = 0
+    temporary: int = 0         # stop-gap leases, dropped (see DhcpClient.is_temporary)
     other_xid: int = 0         # replies to our MAC with another xid
 
-    def count_reply(self, mtype):
-        """Count one reply with our xid."""
-        if mtype == ACK:
+    def count_reply(self, mtype, temporary=False):
+        """Count one reply with our xid; a temporary lease apart, as it is no answer."""
+        if temporary:
+            self.temporary += 1
+        elif mtype == ACK:
             self.acks += 1
         elif mtype == NAK:
             self.naks += 1
@@ -132,7 +135,9 @@ class RenewalRound:  # pylint: disable=too-many-instance-attributes
         """'3 REQUESTs, no reply' / '4 REQUESTs, 1 NAK; 2 with another xid'."""
         sent = f"{self.requests} REQUEST{'' if self.requests == 1 else 's'}"
         got = ", ".join(f"{n} {name}" for n, name in
-                        ((self.acks, "ACK"), (self.naks, "NAK"), (self.other, "other")) if n)
+                        ((self.acks, "ACK"), (self.naks, "NAK"), (self.other, "other"),
+                         (self.temporary, "temporary lease" if self.temporary == 1 else "temporary leases"))
+                        if n)
         notes = []
         if self.send_failures:
             notes.append(f"{self.send_failures} send{'' if self.send_failures == 1 else 's'} failed")
@@ -248,8 +253,6 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         renewal round. A second reply to an answered request (two servers, a relay
         that duplicates) is no late reply and stays at DEBUG."""
         renewal = self.round
-        if renewal.active:
-            renewal.count_reply(rx.mtype)
         late = not self._awaiting and not self._answered
         if late or (self._awaiting and renewal.active and renewal.unanswered):
             ok, suppressed = self._reply_log.ready()
@@ -259,7 +262,10 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                          _fmt_reply(rx), more)
         else:
             LOG.debug("DHCP reply: %s", _fmt_reply(rx))
-        if self.is_temporary(rx):
+        temporary = self.is_temporary(rx)
+        if renewal.active:
+            renewal.count_reply(rx.mtype, temporary)
+        if temporary:
             return
         self._rx = rx
         self._reply_ready.set()

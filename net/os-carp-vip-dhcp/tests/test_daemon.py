@@ -4648,6 +4648,17 @@ def test_round_summary_counts_replies_by_kind(lk):
     assert r.summary() == "3 REQUESTs, 2 ACK, 1 NAK, 1 other"
 
 
+def test_a_temporary_lease_is_counted_as_such_not_as_an_ack(lk):
+    # A cable modem's stop-gap lease is dropped (see is_temporary); counted as an ACK, a
+    # failed renewal would read as answered.
+    c = _client(lk, min_lease_time=60)
+    c.round = lk.RenewalRound(active=True)
+    for _ in range(2):
+        c.feed(_reply(lk, lk.ACK, "192.168.100.10", lease=30))
+    c.feed(_reply(lk, lk.ACK, "100.64.4.7", lease=900))
+    assert c.round.summary() == "0 REQUESTs, 1 ACK, 2 temporary leases"
+
+
 def test_round_summary_is_safe_while_the_capture_thread_counts(lk):
     # summary() runs on the main thread while feed() counts on the capture thread.
     c = _client(lk)

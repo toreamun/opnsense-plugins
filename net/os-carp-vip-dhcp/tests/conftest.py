@@ -8,6 +8,7 @@ their directory is on sys.path.
 import importlib
 import importlib.util
 import os
+import subprocess
 import sys
 import time
 import types
@@ -49,6 +50,36 @@ def pytest_runtest_call(item):
         pytest.fail(f"took {took:.1f} s of real time (limit {_REAL_TIME_LIMIT} s): a real wait "
                     "in a unit test; use the fake clock, or mark it real_time if it waits on purpose",
                     pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_commands(monkeypatch):
+    """A system command started by the plugin's own code, not stubbed by the test, fails
+    the test: it would run ifconfig, route or configctl on the machine running the tests,
+    and a forgotten stub silently tests the command-missing path instead. Fails with
+    pytest.fail (a BaseException, so no `except Exception` in the daemon can swallow it)
+    and again at teardown in case something swallowed even that. The tests' own
+    subprocess calls (the shell scripts under sh) pass through."""
+    caught = []
+    for name in ("run", "Popen"):
+        monkeypatch.setattr(subprocess, name, _guarded_command(getattr(subprocess, name), name, caught))
+    yield caught   # a test of the guard itself may clear it
+    if caught:
+        pytest.fail(f"the plugin ran a real command the test did not stub: {caught[0]}", pytrace=False)
+
+
+def _guarded_command(real, name, caught):
+    def guarded(cmd, *args, **kwargs):
+        frame = sys._getframe(1)  # pylint: disable=protected-access
+        if os.path.abspath(frame.f_code.co_filename).startswith(SCRIPT_DIR + os.sep):
+            # Name the first plugin frame below syscmd: the caller that should have been stubbed.
+            while frame.f_back and os.path.basename(frame.f_code.co_filename) == "syscmd.py":
+                frame = frame.f_back
+            where = f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno} {frame.f_code.co_name}"
+            caught.append(f"subprocess.{name}({cmd!r}) from {where}")
+            pytest.fail(f"the plugin ran a real command the test did not stub: {caught[-1]}", pytrace=False)
+        return real(cmd, *args, **kwargs)
+    return guarded
 
 
 def no_jitter(monkeypatch):
@@ -112,10 +143,6 @@ def lk():
     under one namespace, so the tests reach them as lk.* without the daemon
     entry point (../lease_keeper.py) re-exporting its whole API. Also exposes the
     subprocess and time modules the tests monkeypatch."""
-    # Imported lazily (inside the fixture) so the package loads only when a test
-    # needs it, after SCRIPT_DIR is on sys.path -- hence import-outside-toplevel.
-    import subprocess  # pylint: disable=import-outside-toplevel
-
     ns = types.SimpleNamespace()
     # In flatten order (a later module's re-export of an earlier one's name is fine).
     _flatten(ns, [importlib.import_module(f"leasekeeper.{name}") for name in (

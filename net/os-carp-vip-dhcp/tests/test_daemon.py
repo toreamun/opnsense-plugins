@@ -252,6 +252,7 @@ def _gate_keeper(lk, carrier):
     k.acquired = []
     k._dhcp.acquire = lambda rip: (k.acquired.append(rip), False)[1]
     k._iface_link_up = lambda: carrier
+    k._probe_carp_master = lambda: True      # no vhid: master, without a real ifconfig
     k._sleep_interruptible = lambda secs: True
     return k
 
@@ -742,6 +743,8 @@ def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):
     monkeypatch.setattr(lease_keeper, "_setup_logging", lambda _logfile: None)
     monkeypatch.setattr(lease_keeper, "Keeper", keeper_cls)
     monkeypatch.setattr(lease_keeper.BpfCapture, "unavailable_reason", staticmethod(lambda: None))
+    # No ng_patch in a non-FreeBSD kernel: what kldstat would answer, without running it.
+    monkeypatch.setattr(sys.modules["leasekeeper.vmac"], "_patch_module_loaded", lambda: False)
     monkeypatch.setattr(lease_keeper.signal, "signal", lambda *_a: None)
     monkeypatch.setattr(lease_keeper.signal, "SIGUSR1", 30, raising=False)
     monkeypatch.setattr(lease_keeper.signal, "SIGUSR2", 31, raising=False)
@@ -1537,7 +1540,11 @@ def test_nudge_gated_to_carp_master(lk):
     assert keeper._nudge.last_nudge == 0.0   # never nudge from a CARP backup
 
 
-def test_probe_carp_master_true_without_vhid(lk):
+def test_probe_carp_master_true_without_vhid(lk, monkeypatch):
+    # No vhid means nothing to gate on: master, even when the ifconfig probe fails.
+    def boom(*a, **k):
+        raise OSError("ifconfig unavailable")
+    monkeypatch.setattr(lk.subprocess, "run", boom)
     keeper = _keeper(lk)
     assert keeper._probe_carp_master() is True
 

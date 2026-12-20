@@ -13,12 +13,14 @@
 
 CONF="/usr/local/etc/carpvipdhcp/keeper.conf"
 RUN_DIR="/var/run"
-# The daemon refreshes the heartbeat every ~30s while holding a lease; the
-# largest legitimate gap is a failed-acquire backoff (~300s). 3600s is therefore
-# a deliberately generous ceiling: demotion is drastic, so we only act on a
-# truly stalled keeper, never a mid-cycle one. (The health *banner* uses a
-# tighter 600s ceiling -- a notice is cheap, so it can be more responsive.)
-MAX_AGE=3600
+# The daemon rewrites the heartbeat every 30s while it holds a lease, and at each
+# acquire attempt while it does not. The longest gap a working keeper leaves is a
+# failed acquire and its backoff: a few minutes at worst, with every attempt, role
+# probe and route call at its timeout. A master in that state is past its acquire
+# grace and publishes demote_ok=1 anyway. 600s, the age the status banner also
+# calls stalled, therefore means a stopped or hung keeper: demote, so a node whose
+# keeper is dead does not stay eligible. Demotion is drastic, hence the margin.
+MAX_AGE=600
 [ -f "${CONF}" ] || exit 0
 
 # Shared keeper.conf line parser, also sourced by the rc.d service, so the two

@@ -128,3 +128,11 @@ def test_an_empty_heartbeat_demotes_as_a_missing_one_does(tmp_path, hb):
     # The keeper writes the file atomically, so an empty one is damage from outside (a
     # full disk, a truncation): it says nothing about the lease and must not read as fine.
     assert _run(tmp_path, _record(), hb) == 1
+
+
+@pytest.mark.parametrize("age,code", [(540, 0), (660, 1)])
+def test_a_stopped_or_hung_keeper_demotes_after_ten_minutes(tmp_path, age, code):
+    # The longest gap a working keeper leaves between heartbeats is a failed acquire and
+    # its backoff, a few minutes at worst. 600 s, the age the status banner calls stalled,
+    # means the keeper is stopped or hung; an hour left a dead keeper's node eligible.
+    assert _run(tmp_path, _record(), BOUND_MASTER, age=age) == code

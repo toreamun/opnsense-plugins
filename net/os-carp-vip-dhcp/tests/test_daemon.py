@@ -280,6 +280,94 @@ def test_maintain_acquires_with_carrier(lk):
     assert k.acquired == ["100.64.4.7"]
 
 
+def _failing_acquire_keeper(lk, monkeypatch, carrier=True):
+    """Unbound keeper (unknown role, enforce) whose acquire never binds; records the
+    0/0 reconciles and the unbound waits in one ordered event list."""
+    monkeypatch.setattr(sys.modules["leasekeeper.keeper"], "_jittered", lambda base: base)
+    k = _keeper(lk, vhid=254, default_route_mode="enforce")
+    k.events = []
+    rec = _RecordingReconciler()
+    k._defroute = rec
+    rec.reconcile = lambda is_master, bound, gateway: k.events.append(("route", is_master, bound))
+    k._probe_carp_master = lambda: None
+    k._ensure_sniffer = lambda: None
+    k._iface_link_up = lambda: carrier
+    k._dhcp.acquire = lambda rip: False
+    k._wait_unbound = lambda secs: (k.events.append(("wait", secs)), False)[1]
+    k._dhcp.binding.yiaddr = None
+    k._dhcp.binding.lease_router = "100.64.4.1"
+    return k
+
+
+@pytest.mark.parametrize("carrier", [True, False])
+def test_an_acquire_that_does_not_bind_withdraws_the_default_before_it_waits(lk, monkeypatch, carrier):
+    # A master that lost its lease must stop advertising 0/0 as soon as the acquire fails
+    # (or is held for a dead link), not after the 10-45 s wait that follows it.
+    k = _failing_acquire_keeper(lk, monkeypatch, carrier)
+    k._maintain_step()
+    assert k.events == [("route", False, False), ("wait", lk.REDORA_MIN)]
+
+
+def test_the_reacquire_backoff_doubles_to_its_cap_through_the_loop(lk, monkeypatch):
+    # Each failed acquire waits, then doubles the wait up to REDORA_MAX; a bind resets it.
+    k = _failing_acquire_keeper(lk, monkeypatch)
+    for _ in range(6):
+        k._maintain_step()
+    waits = [e[1] for e in k.events if e[0] == "wait"]
+    expect, w = [], lk.REDORA_MIN
+    for _ in range(6):
+        expect.append(w)
+        w = min(w * 2, lk.REDORA_MAX)
+    assert waits == expect and waits[-1] == lk.REDORA_MAX > lk.REDORA_MIN
+
+
+def test_a_stop_during_the_acquire_is_no_failure_and_starts_no_backoff(lk, monkeypatch, caplog):
+    k = _failing_acquire_keeper(lk, monkeypatch)
+    k._dhcp.acquire = lambda rip: (k._signals.request_stop(), False)[1]   # SIGTERM mid-DORA
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    assert not [r for r in caplog.records if "failed" in r.getMessage()]
+    assert not [e for e in k.events if e[0] == "wait"]
+
+
+def test_a_demotion_during_the_acquire_is_no_failure_and_starts_no_backoff(lk, monkeypatch, caplog):
+    # The real exchange: the node is a confirmed backup by the time the DISCOVER would go
+    # out, so the exchange ends without a send. That is not a failed acquire: no WARNING,
+    # no backoff, and the next loop pass takes the passive backup path.
+    k = _failing_acquire_keeper(lk, monkeypatch)
+    del k._dhcp.acquire                                   # the real acquire again
+    k._dhcp._tried_reboot = True                          # straight to DORA
+    k._dhcp._is_backup = lambda: True
+    k._dhcp._ensure_sniffer = lambda: None
+    sent = []
+    k._dhcp._send_dhcp = lambda *a, **kw: sent.append(a)
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    assert not sent
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    assert not [e for e in k.events if e[0] == "wait"]
+    assert k.redora_wait == lk.REDORA_MIN
+
+
+def test_a_later_acquire_the_server_leaves_unanswered_is_a_failure_again(lk, monkeypatch, caplog):
+    # The "ended as a backup" mark belongs to one acquire: after a promotion, an
+    # unanswered DORA is a failure again, with its WARNING and backoff.
+    k = _failing_acquire_keeper(lk, monkeypatch)
+    del k._dhcp.acquire
+    k._dhcp._tried_reboot = True
+    k._dhcp._ensure_sniffer = lambda: None
+    k._dhcp._send_dhcp = lambda *a, **kw: None
+    k._dhcp._wait_for_dhcp_reply = lambda *a, **kw: None     # the server stays silent
+    monkeypatch.setattr(time, "sleep", lambda secs: None)    # the DORA's own retry pauses
+    k._dhcp._is_backup = lambda: True
+    k._maintain_step()                                       # ended as a backup
+    k._dhcp._is_backup = lambda: False                       # promoted again
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    assert [r for r in caplog.records if "acquire (DISCOVER/REQUEST) failed" in r.getMessage()]
+    assert [e for e in k.events if e[0] == "wait"] == [("wait", lk.REDORA_MIN)]
+
+
 def test_bound_marks_carrier_up(lk):
     # A completed DORA proves carrier: the last-carrier-state invariant stays
     # honest so the next down-episode always logs its hold line.
@@ -442,6 +530,63 @@ def test_enforce_mismatch_refused(lk, caplog):
     # address while it holds the target for a different client identity.
     msg = " ".join(r.getMessage() for r in caplog.records)
     assert "IP mismatch" in msg and "another client identity" in msg
+
+
+def _mismatched_keeper(lk, tmp_path, master=True):
+    """An enforce keeper whose DORA was just handed another address (refused)."""
+    hb = tmp_path / "hb"
+    keeper = _keeper(lk, follow=False, hbfile=str(hb))
+    keeper._role.was_master = master
+    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.release = lambda *a: None
+    keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True)
+    return keeper, hb
+
+
+@pytest.mark.parametrize("master", [True, None])
+def test_a_refused_address_stays_in_the_heartbeat_until_an_ack_replaces_it(lk, tmp_path, master):
+    # The CARP hook and the status banner read MISMATCH from the heartbeat file. Every
+    # later heartbeat (the next acquire step, the tick) must keep it there, not only the
+    # one written at the refusal, on a master and while the role is not yet known.
+    keeper, hb = _mismatched_keeper(lk, tmp_path, master)
+    for _ in range(3):
+        keeper._hb()
+        assert hb.read_text().split()[1:] == ["MISMATCH", "got=100.64.4.60", "want=100.64.4.7"]
+
+
+def test_a_mismatch_ends_when_the_node_is_a_confirmed_backup(lk, tmp_path):
+    # An enforce backup sends no DHCP and does not act on the peer's ACKs, so it could
+    # never replace the mark: kept, it would leave the node ineligible until the keeper
+    # restarts, and a later real loss on the master would find no eligible peer. The
+    # demotion the mismatch asked for has happened; the master's keeper reports the rest.
+    keeper, hb = _mismatched_keeper(lk, tmp_path)
+    keeper._role.was_master = False
+    keeper._hb()
+    assert "MISMATCH" not in hb.read_text()
+    keeper._role.was_master = True                  # promoted again: not marked until refused again
+    keeper._hb()
+    assert "MISMATCH" not in hb.read_text()
+
+
+def test_an_ack_for_the_requested_address_clears_the_mismatch(lk, tmp_path):
+    keeper, hb = _mismatched_keeper(lk, tmp_path)
+    keeper._dhcp.adopt(_ack(lk, "100.64.4.7"))      # the reservation is right again
+    keeper._hb()
+    assert "MISMATCH" not in hb.read_text()
+    assert "bound=100.64.4.7" in hb.read_text()
+
+
+def test_a_renewal_handed_another_address_keeps_the_mismatch_while_the_lease_is_held(lk, tmp_path):
+    # A RENEW answered with another address keeps the held lease (no release): holding
+    # the requested address is no proof the server is right again; only a later ACK is.
+    hb = tmp_path / "hb"
+    keeper = _keeper(lk, follow=False, hbfile=str(hb))
+    keeper._role.was_master = True
+    keeper._dhcp.adopt(_ack(lk, "100.64.4.7"))
+    keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "RENEW", False)
+    assert keeper._dhcp.binding.yiaddr == "100.64.4.7"
+    keeper._hb()
+    assert "MISMATCH" in hb.read_text()
 
 
 # ---- observed peer ACK: converge follow from the peer's exchange (single-ip s.3) ----
@@ -1300,7 +1445,7 @@ def test_watchdog_redrives_stalled_follow(lk, tmp_path, monkeypatch):
     att = keeper._follow._attempt
     att.follow_from = "100.64.4.7"
     att.followed_ip = "100.64.4.60"
-    att.fired_at = 0.0                                     # long past the retry deadline
+    att.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1   # past the retry deadline
     keeper._follow.watchdog()
     assert calls and calls[0][:4] == ["/usr/local/sbin/configctl", "-d", "carpvipdhcp", "follow_update"]
     assert calls[0][4:6] == ["100.64.4.7", "100.64.4.60"]   # re-driven old -> new
@@ -1317,7 +1462,7 @@ def test_watchdog_waits_within_deadline(lk, tmp_path, monkeypatch):
     att = keeper._follow._attempt
     att.follow_from = "100.64.4.7"
     att.followed_ip = "100.64.4.60"
-    att.fired_at = time.time()                             # just fired -> inside the deadline
+    att.fired_at = time.monotonic()                        # just fired -> inside the deadline
     keeper._follow.watchdog()
     assert not calls                                       # no premature re-drive
 
@@ -1649,7 +1794,7 @@ def test_maintain_step_demotion_publishes_backup_role_not_stale_demote_ok(lk, tm
     keeper = _keeper(lk, vhid=199, hbfile=str(hb))
     keeper._was_master = True
     keeper._dhcp.binding.yiaddr = None
-    keeper._unbound_master_since = time.time() - (lk.DEMOTE_GRACE + 5)   # was demote-worthy as master
+    keeper._unbound_master_since = time.monotonic() - (lk.DEMOTE_GRACE + 5)   # was demote-worthy as master
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: False)     # CARP just demoted us
     monkeypatch.setattr(keeper, "_sleep_interruptible", lambda *a, **kw: True)
     keeper._maintain_step()
@@ -3083,6 +3228,26 @@ def test_rebind_loop_runs_the_follow_watchdog_but_no_healthy_pulse(lk, monkeypat
     assert not pulses
 
 
+def test_a_lease_taken_during_the_rebind_ends_the_rebind_of_the_old_one(lk, monkeypatch):
+    # The REBIND loop's sleep can adopt a lease of its own (follow mode: the peer's ACK,
+    # observed, FollowPolicy.check_observed). The loop must not then give that new lease
+    # up at the old lease's deadline, nor keep rebinding as if the old one were running out.
+    k, clock, _sends, rebinds = _rebind_window_keeper(lk, monkeypatch, window=60)
+    adopted = []
+
+    def sleep(secs, **_kw):          # as _sleep_interruptible: the observation is taken in it
+        clock["now"] += secs
+        if not adopted:
+            adopted.append(1)
+            k._dhcp.adopt(_reply(lk, lk.ACK, "100.64.4.60", lease=3600))
+        return True
+    monkeypatch.setattr(k, "_sleep_interruptible", sleep)
+    k._maintain_step()
+    assert adopted
+    assert k._dhcp.binding.yiaddr == "100.64.4.60"          # kept, not expired
+    assert not rebinds                                       # no REBIND after the new lease
+
+
 def test_rebind_loop_sends_no_nudge_after_a_demotion(lk, monkeypatch):
     # A demotion seen by the REBIND tick stops the loop, and that tick's nudge is
     # gated on the role it just read: a backup never sends from the shared MAC.
@@ -4261,6 +4426,24 @@ def test_t1_is_counted_from_the_request_that_obtained_the_lease(lk, monkeypatch)
     assert k.t0 + 300 <= k.requests[1] <= k.t0 + 300 + _TICK
 
 
+def test_a_lease_taken_during_the_t1_wait_is_timed_on_its_own_clock(lk, monkeypatch):
+    # The T1 wait can adopt a lease of its own (follow mode: the peer's ACK, observed in
+    # the sleep). The wait must not run on to the old lease's T1: a shorter new lease
+    # would have run out by then and be given up without a single RENEW.
+    k, clock = _clock_keeper(lk, monkeypatch)              # lease 600 s: old T1 at 300 s
+    adopted = []
+
+    def adopt_once():
+        if not adopted:
+            adopted.append(clock["now"])
+            k._dhcp.adopt(_reply(lk, lk.ACK, "100.64.4.60", lease=120))   # runs out at +120 s
+    k.on_sleep = adopt_once
+    k._maintain_step()
+    assert adopted
+    assert k._dhcp.binding.yiaddr == "100.64.4.60"          # kept, not given up
+    assert clock["now"] < adopted[0] + 60                    # back before the new lease's T1
+
+
 def test_the_lease_is_given_up_at_t2_counted_from_the_request(lk, monkeypatch):
     # No renewal is answered. T2 is 525 s after the REQUEST that obtained the lease, not
     # T2 - T1 after whenever the T1 wait happened to end.
@@ -4944,3 +5127,71 @@ def test_wake_ups_do_not_shorten_an_interruptible_sleep(lk, monkeypatch):
     start = clock["now"]
     assert k._sleep_interruptible(30) is True
     assert clock["now"] - start >= 30
+
+
+# ---- a step of the wall clock (NTP, an RTC set at boot) moves no internal deadline ----
+
+def _wall_clock(monkeypatch):
+    """Put time.time under the test's control: the wall clock is `.now`, stepped by the
+    test; the monotonic clock keeps running as it does."""
+    wall = types.SimpleNamespace(now=1_800_000_000.0)
+    monkeypatch.setattr(time, "time", lambda: wall.now)
+    return wall
+
+
+def test_a_wall_clock_step_forward_does_not_end_the_demote_grace(lk, tmp_path, monkeypatch):
+    # A master that has just lost its lease (or was just promoted) is inside the acquire
+    # grace. The wall clock stepping forward (NTP after boot) must not end that grace: the
+    # hook would demote a master in the middle of a normal acquire.
+    wall = _wall_clock(monkeypatch)
+    hb = tmp_path / "hb"
+    keeper = _keeper(lk, vhid=199, hbfile=str(hb))
+    keeper._was_master = True
+    keeper._dhcp.binding.yiaddr = None
+    keeper._hb()
+    wall.now += 3600
+    keeper._hb()
+    assert " demote_ok=0" in hb.read_text()
+
+
+def test_a_wall_clock_step_back_does_not_extend_the_demote_grace(lk, tmp_path, monkeypatch):
+    wall = _wall_clock(monkeypatch)
+    hb = tmp_path / "hb"
+    keeper = _keeper(lk, vhid=199, hbfile=str(hb))
+    keeper._was_master = True
+    keeper._dhcp.binding.yiaddr = None
+    keeper._hb()
+    keeper._unbound_master_since -= lk.DEMOTE_GRACE + 5   # the grace has passed...
+    wall.now -= 3600                                      # ...and the clock was set back
+    keeper._hb()
+    assert " demote_ok=1" in hb.read_text()
+
+
+def test_a_wall_clock_step_forward_does_not_redrive_a_follow_early(lk, tmp_path, monkeypatch):
+    # The watchdog re-drives a follow whose restart has not come FOLLOW_RETRY_DEADLINE after
+    # it was fired; a clock step is no time passing.
+    wall = _wall_clock(monkeypatch)
+    keeper = _keeper(lk, follow=True)
+    keeper._follow._state_file = str(tmp_path / "follow_state")
+    calls = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+    keeper._follow._attempt.gw_args = []
+    keeper._follow._attempt.follow_from = "100.64.4.7"
+    keeper._follow._attempt.followed_ip = "100.64.4.60"
+    keeper._follow._fire_follow_update("100.64.4.7", "100.64.4.60")
+    fired = len(calls)
+    wall.now += 3600
+    keeper._follow.watchdog()
+    assert len(calls) == fired                            # not re-driven
+
+
+def test_a_wall_clock_set_back_does_not_hold_the_follow_throttle(lk, tmp_path, monkeypatch):
+    # The throttle's stamp is wall-clock time in a file, so it survives the restart a
+    # follow causes. Set back by a day, the clock would throttle every follow for that
+    # day; a stamp in the future reads as the interval having passed (one follow, which
+    # stamps the file again).
+    wall = _wall_clock(monkeypatch)
+    keeper = _follow_keeper(lk, tmp_path)
+    keeper._follow._record_follow()
+    wall.now -= 86400
+    assert keeper._follow._throttled("RENEW", "follow") is False

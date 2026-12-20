@@ -13,12 +13,14 @@
 
 CONF="/usr/local/etc/carpvipdhcp/keeper.conf"
 RUN_DIR="/var/run"
-# The daemon refreshes the heartbeat every ~30s while holding a lease; the
-# largest legitimate gap is a failed-acquire backoff (~300s). 3600s is therefore
-# a deliberately generous ceiling: demotion is drastic, so we only act on a
-# truly stalled keeper, never a mid-cycle one. (The health *banner* uses a
-# tighter 600s ceiling -- a notice is cheap, so it can be more responsive.)
-MAX_AGE=3600
+# The daemon rewrites the heartbeat every 30s while it holds a lease, and at each
+# acquire attempt while it does not. The longest gap a working keeper leaves is a
+# failed acquire and its backoff: a few minutes at worst, with every attempt, role
+# probe and route call at its timeout. A master in that state is past its acquire
+# grace and publishes demote_ok=1 anyway. 600s, the age the status banner also
+# calls stalled, therefore means a stopped or hung keeper: demote, so a node whose
+# keeper is dead does not stay eligible. Demotion is drastic, hence the margin.
+MAX_AGE=600
 [ -f "${CONF}" ] || exit 0
 
 # Shared keeper.conf line parser, also sourced by the rc.d service, so the two
@@ -46,10 +48,17 @@ while IFS= read -r line || [ -n "${line}" ]; do
     age=$(( now - mtime ))
     [ "${age}" -le "${MAX_AGE}" ] || exit 1
     content=$(cat "${hb}" 2>/dev/null)
+    # An empty or unreadable heartbeat says nothing about the lease. The keeper writes it
+    # atomically, so this is damage from outside (a full disk, a truncation): fail closed,
+    # as for a missing file.
+    case "${content}" in *[![:space:]]*) : ;; *) exit 1 ;; esac
     # A lease MISMATCH (ISP handed a different IP than the reserved VIP) is a fault
     # on either role, so judge it before the demote logic (as the status page does).
     # Its heartbeat carries no master= token, and the fail-stop is wanted on both.
     case "${content}" in *MISMATCH*) exit 1 ;; esac
+    # A configuration error stops all DHCP: a master cannot hold the lease, and a backup
+    # could not take it if promoted, so neither is eligible.
+    case "${content}" in *" cfgerr=1"*) exit 1 ;; esac
     # A 1.14+ daemon owns the demote timing (the acquire grace) and publishes
     # demote_ok: the hook just obeys it. demote_ok=1 means this node is the CARP
     # master AND has been unable to hold the requested lease past the grace, so a

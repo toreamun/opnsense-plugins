@@ -962,11 +962,21 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
 
 ### 9.4 The HA pair (plumbing)
 
+- **What "fail over on loss" protects against:** a fault in *one* node while its WAN link
+  is up: a keeper that crashed, hung or was stopped, a WAN NIC, driver or capture that does
+  not work, a configuration error, or a node that presents a different client identity. A
+  link that goes down needs no keeper: CARP demotes that node by itself. The option does
+  not help when the fault is upstream (the ISP's DHCP server is down, or the reservation
+  is gone): both nodes send from the same MAC and client identity, so the peer gets the
+  same answer. A demotion raises the CARP demotion counter, which moves *every* VIP of the
+  node, not only the WAN VIP. Turn the option on only if the faults you expect are of the
+  first kind.
 - **Stopping the service is not the same as disabling a keeper:** disabling/removing a
   keeper and pressing Apply drops it from `keeper.conf`, so the CARP eligibility hook
   ignores it - no demotion. Stopping the whole *service*, by contrast, freezes the
-  heartbeats; a keeper with **Enforce reservation and fail over on loss** then reads as failed and the node demotes,
-  handing the VIP to the peer. To take a node out of rotation on purpose that may be
+  heartbeats; a keeper with **Enforce reservation and fail over on loss** then reads as failed once its
+  heartbeat is ten minutes old, and the node demotes, handing the VIP to the peer. A
+  keeper that hangs is treated the same way. To take a node out of rotation on purpose that may be
   what you want; to pause a keeper **without** a failover, disable the keeper - don't
   stop the service.
 - **When nodes reboot:** a reboot of one node is an ordinary failover. If it was the

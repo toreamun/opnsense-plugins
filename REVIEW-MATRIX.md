@@ -62,7 +62,7 @@ real loop; every other cell is read only and still needs a test or a bench run.
 | R2 | Bound master, RENEW failed, REBIND until T2 | `_rebind` loop: `_sleep_interruptible` (~10 s, jittered), then `_maintenance_tick(pulse=False)`, then the REBIND exchange (`renew`, up to 3 x 3 s); a loop that wakes past T2 goes straight to one REBIND, one past the expiry drops the lease without a send (`_renew_or_rebind`) |
 | R3 | Passive backup | `_passive_backup_step`: forgets the lease's age, `_maintenance_tick(master=False)`, then `_sleep_interruptible(30, poll_link=False)` |
 | R4 | Configuration error (any role) | `_config_error_step`: `_maintenance_tick(master=role)`, then `_sleep_interruptible(30, poll_link=False)` |
-| R5 | Unbound master or unknown role: acquire and backoff | loop head, `_acquire_step` (DORA, then `_wait_unbound` backoff 10 to 45 s) |
+| R5 | Unbound master or unknown role: acquire and backoff | loop head: `_acquire_step` (one DORA, or the hold while there is no carrier), the default withdrawn if it did not bind, then `_unbound_wait` (`_wait_unbound`: the hold, 10 s, or the backoff, 10 to 45 s) |
 | R6 | Unexpected error in the main loop | `run()`: `_hb()`, then `_sleep(10)` |
 | R7 | Startup, capture not yet open | `run()`: `_sleep(5)` until the capture starts |
 
@@ -90,7 +90,7 @@ real loop; every other cell is read only and still needs a test or a bench run.
 | R2 | yes, tick | yes, tick | yes, tick | yes, tick **T** | yes, tick **T** | yes, sleep | yes, tick; never after the T2 deadline, which is checked before the tick **T** | no, on purpose: the lease is not healthy; instead a REBIND progress line with the REQUEST and reply counts, at most every 15 minutes **T** | yes during the sleep and between the attempts of a REBIND exchange; its reply wait checks for a stop at least every second | REBIND each step until T2 on the lease clock (after an early renew or a backup spell: T2 - T1 from the early renew, never past a known expiry), at least one while the lease is valid, no REQUEST and no reply wait past a known expiry, an exchange's retries included, while the role is not backup, also between the attempts of one exchange; an unreadable probe keeps the last known role **T** | n/a, bound |
 | R3 | yes, tick | yes, tick and loop head | yes, loop head | yes, tick | yes, tick | yes, sleep | no, on purpose: backup (gated in the nudge) **T** | silent: no held lease | yes, sleep | never **T** | no, on purpose: a backup cannot act on it |
 | R4 | yes, tick | yes, tick and loop head | yes, loop head | yes, tick | yes, tick | yes, sleep | gated in the nudge: needs a lease and master | silent unless a lease is held | yes, sleep | never | no, on purpose |
-| R5 | yes, each acquire step | yes, loop head | yes, loop head **T** | backup egress before the acquire, default withdrawn after a failed one **T** | gap, see Q1 | yes, backoff sleep | n/a until bound; one forced nudge on BOUND | n/a | yes during backoff; not during a DORA exchange | DORA while master or role unknown (fail-safe), checked before every send **T** | yes **T** |
+| R5 | yes, each acquire step | yes, loop head | yes, loop head **T** | backup egress before the acquire, default withdrawn after a failed one and before its wait **T** | no, on purpose: runs again once bound, see Q1 | yes, backoff sleep | n/a until bound; one forced nudge on BOUND | n/a | yes during backoff; not during a DORA exchange | DORA while master or role unknown (fail-safe), checked before every send **T**; an exchange ended by a stop or a demotion is no failure and starts no backoff **T** | yes **T** |
 | R6 | yes, once | no | no | no | no | no | no | no | stop only | no | no |
 | R7 | no, see Q2 | no | no | no | no | no | no | no | stop only | no | no |
 
@@ -98,11 +98,14 @@ real loop; every other cell is read only and still needs a test or a bench run.
 
 Cells marked gap, or rows not yet checked end to end. Each is a question, not a known bug.
 
-- **Q1 (R5, D5):** the follow watchdog does not run while unbound. A follow fires only from a
-  bound lease, and a successful follow restarts the keeper; check whether a lease lost after a
-  follow fired, but before it applied, can leave the follow never re-driven.
-- **Q2 (R7, D1):** no heartbeat is written while the capture cannot open. Check what the CARP
-  hook and the status banner do with a keeper that never wrote one, on a master.
+- **Q1 (R5, D5): answered, no change.** The follow watchdog does not run while unbound. A
+  follow adopts the new lease at once (`FollowPolicy.on_changed_address`), so the keeper is
+  bound and the watchdog runs in its tick. Only a lease lost after the follow fired and before
+  the restart applied pauses it, and it resumes once the keeper is bound again; re-driving a
+  follow to an address the keeper does not hold would not be wanted.
+- **Q2 (R7, D1):** no heartbeat is written while the capture cannot open. The CARP hook demotes
+  a node with a missing heartbeat (see the hook below) **T**; check what the status banner shows
+  for a keeper that never wrote one, on a master.
 - **Q3 (R2, D10):** REBIND runs from T1 and the lease is given up at T2, where RFC 2131 renews
   (unicast) from T1, rebinds (broadcast) from T2 and keeps the lease until it expires. An early
   RENEW after a promotion that fails also enters REBIND at once and gives the lease up T2 - T1
@@ -118,6 +121,29 @@ Cells marked gap, or rows not yet checked end to end. Each is a question, not a 
   policies) is not gated on the role.
 - **Q6 (R1, R2): closed in 1.19.2.** A stop during RENEW or REBIND was logged and handled as an
   expired lease.
+
+## CARP service-status hook
+
+`src/etc/rc.carp_service_status.d/carpvipdhcp`: OPNsense asks it whether this node may hold the
+CARP master role. Only keepers with "fail over on loss" (`demote=1` in `keeper.conf`) count; one
+failed keeper makes the node ineligible. Tests: `tests/test_carp_status_hook.py`, under a POSIX
+sh. **T** marks a verdict a test drives.
+
+| Heartbeat of a `demote=1` keeper | Verdict | Why |
+|---|---|---|
+| No `keeper.conf`, or no `demote=1` keeper | eligible **T** | nothing to judge |
+| Missing | demote **T** | the keeper never ran, or does not run |
+| Older than 600 s (file mtime) | demote **T** | the keeper is stopped or hung; a working one leaves a few minutes at most |
+| Empty or blank | demote **T** | damage from outside: the keeper writes it atomically |
+| `MISMATCH` (enforce: the server handed another address) | demote, either role **T** | the line stays until an ACK is adopted or the node is a confirmed backup **T** |
+| `cfgerr=1` | demote, either role **T** | no DHCP at all: a backup could not take the lease |
+| `demote_ok=1` | demote **T** | a master past its acquire grace (monotonic clock **T**) |
+| `demote_ok=0` | eligible **T** | bound master, backup, or a master inside its grace |
+| No `demote_ok` (daemon older than 1.14) | demote only for a master without a lease **T** | upgrade window |
+
+Open: whether a demoted node can flap back (backup, `demote_ok=0`, eligible, preempt) needs two
+nodes with `demote=1` on the bench; the banner and the status page still judge age by the epoch
+in the file, not the mtime.
 
 ## Other components to give a matrix
 

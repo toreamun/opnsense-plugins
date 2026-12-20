@@ -37,6 +37,10 @@ from .wire import _parse_reply
 
 LOG = logging.getLogger(LOGGER_NAME)
 
+# What _acquire_step asks _maintain_step to wait for after an attempt that did not bind.
+_UNBOUND_HOLD = "hold"          # no carrier: wait for the link, no backoff growth
+_UNBOUND_BACKOFF = "backoff"    # the acquire failed: jittered, doubling re-DORA backoff
+
 # _UNSET (shared, from util) marks "CARP-master value not supplied": the maintain
 # loop probes the role once per tick and shares it, but None is a valid probe
 # result, so the sentinel means "probe it now".
@@ -153,6 +157,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # A configuration error stops all DHCP (_config_error_step); logged here.
         problem, size = dhcp_options_check(id_opts, send_opts, request_codes)
         self._config_error = config_error or problem
+        # (got, want, acks_taken) of a refused address, kept in the heartbeat (_hb_mismatch).
+        self._mismatch = None
         if self._config_error is not None:
             LOG.error("configuration error: %s -- the keeper sends no DHCP until the keeper "
                       "settings are fixed", self._config_error)
@@ -280,7 +286,15 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     # ---- heartbeat / status file ----
 
     def _hb(self):
-        """Rewrite the heartbeat file from the current state (format: heartbeat.py)."""
+        """Rewrite the heartbeat file from the current state (format: heartbeat.py).
+        A refused address (enforce) stays as the MISMATCH line until a later ACK is
+        adopted or the node is a confirmed backup; see _hb_mismatch."""
+        if self._mismatch is not None:
+            got, want, acks = self._mismatch
+            if self._dhcp.acks_taken == acks and self._role.was_master is not False:
+                write_heartbeat(self._cfg.hbfile, mismatch_line(time.time(), got, want))
+                return
+            self._mismatch = None
         t1, t2, src = self._dhcp.timing()
         now = time.time()
         nudge = None
@@ -288,7 +302,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             nudge = (self._nudge.last_nudge, self._nudge.last_reply, self._nudge_target())
         write_heartbeat(self._cfg.hbfile, heartbeat_line(Heartbeat(
             now=now, bound=self._held_address(), lease=self._dhcp.binding.lease_secs,
-            t1=t1, t2=t2, src=src, master=self._role.was_master, demote_ok=self._demote_ok(now),
+            t1=t1, t2=t2, src=src, master=self._role.was_master, demote_ok=self._demote_ok(time.monotonic()),
             nudge=nudge, pcperr=self._capture.vlan_pcp_error,
             config_error=self._config_error is not None, vmac=self._vmac.status())))
 
@@ -329,7 +343,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _demote_ok(self, now):
         """The demote_ok heartbeat token: bridges the current binding (a lease is held)
-        to the RoleWatcher, which owns the master-and-lease-less grace."""
+        to the RoleWatcher, which owns the master-and-lease-less grace. `now` is the
+        monotonic clock: a step of the wall clock neither ends nor extends the grace."""
         return self._role.demote_ok(now, self._dhcp.binding.yiaddr is not None)
 
     def _on_carp_promote(self):
@@ -350,7 +365,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         return self._dhcp.binding.yiaddr
 
     def _hb_mismatch(self, got, want):
-        # Write a clear marker into the heartbeat file so a supervisor/human sees the mismatch.
+        """The server handed another address than the reservation (enforce): the CARP
+        hook and the status banner read MISMATCH from the heartbeat file, so it stays
+        there through every later heartbeat until an ACK is adopted. In enforce mode an
+        adopted ACK is one for the requested address (another goes through here), so
+        that ACK is the proof the server is right again; holding the requested address
+        is not (a RENEW handed another address keeps the held lease). It also ends when
+        the node is a confirmed backup: a backup sends no DHCP and could never replace
+        it, so it would stay ineligible until the keeper restarts, and the demotion the
+        mismatch asked for has happened."""
+        self._mismatch = (got, want, self._dhcp.acks_taken)
         write_heartbeat(self._cfg.hbfile, mismatch_line(time.time(), got, want))
 
     def _on_changed_address(self, got, rx, phase, release_on_enforce):
@@ -695,9 +719,12 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         """Sleep up to secs while holding a lease, rewriting the heartbeat every
         HB_REFRESH so a healthy keeper never looks stale (leases can be hours and
         the CARP demotion hook only sees heartbeat freshness). Returns False early
-        on stop. The wait runs to a deadline taken once, so neither the time each
-        tick takes nor a sleep that a wake-up cuts short moves it."""
+        on stop, and when the sleep took a lease of its own (a follow): `secs` was
+        the old lease's T1, and the caller's next pass times the new one. The wait
+        runs to a deadline taken once, so neither the time each tick takes nor a
+        sleep that a wake-up cuts short moves it."""
         deadline = time.monotonic() + secs
+        acks = self._dhcp.acks_taken
         while time.monotonic() < deadline and not self._signals.stopping:
             if self._role.take_renew():
                 # Return as if T1 elapsed: the caller renews right away, which
@@ -706,6 +733,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 return not self._signals.stopping
 
             if not self._sleep_interruptible(min(HB_REFRESH, deadline - time.monotonic())):
+                return False
+            if self._dhcp.acks_taken != acks:
                 return False
 
             self._maintenance_tick()
@@ -865,7 +894,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # lost lease, or a dead WAN) do we withdraw, so a node that cannot
             # route stops advertising 0/0. Role-independent, no ifconfig probe.
             #
-            # Before that (possibly long: DORA + backoff) acquire, settle backup egress on
+            # Before that (possibly long: a DORA can take half a minute) acquire, settle backup egress on
             # the REAL CARP role: a routed backup promoted to master while unbound must shed
             # its /1 before it blocks, or that /1 loops the new master's egress for the whole
             # acquire; a still-backup keeps its route. The 0/0 deliberately stays after the
@@ -875,13 +904,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 # Reuse the role the top-of-step gate already probed (this arm only
                 # runs for a master/unknown role; a backup never reaches it).
                 self._backup.reconcile_backup_egress(role)
-            self._acquire_step()
+            wait = self._acquire_step()
             if not binding.yiaddr:
                 # master=False is the fictional role for the role-independent 0/0
                 # withdraw; backup egress needs the true role (a master-without-lease
                 # must not get a backup route), so probe when the feature is enabled.
+                # Before the wait, not after it: a node that cannot route stops
+                # advertising 0/0 as soon as the acquire fails, not 10-45 s later.
                 self._reconcile_default_route(
                     master=False, probe_for_backup=self._backup.enabled)
+            self._unbound_wait(wait)
             return
         # Bound: own the default by CARP role, here at the loop head (reusing the
         # role the top-of-step gate already probed). _maintain_step is re-entered
@@ -964,10 +996,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     def _rebind(self, rebind_deadline, prior, deadlines):
         """REBIND until rebind_deadline, then expire and re-acquire. At least one REBIND
         goes out while the lease is still valid, also when the window closed before the
-        first one (a stalled loop). Returns early on an extended lease, a NAK, a
-        demotion or a stop."""
+        first one (a stalled loop). Returns early on an extended lease, a lease taken
+        during its sleep (a follow), a NAK, a demotion or a stop."""
         rebinds = 0
         progress_at = time.monotonic() + REBIND_PROGRESS_INTERVAL
+        acks = self._dhcp.acks_taken
         while not self._signals.stopping:
             remaining = rebind_deadline - time.monotonic()
             # Jittered: both nodes have identical lease timers and would otherwise
@@ -975,6 +1008,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # step that overshoots it sends no further REBIND.
             if remaining > 0 and not self._sleep_interruptible(_jittered(min(REBIND_POLL_STEP, remaining))):
                 break
+            if self._dhcp.acks_taken != acks:
+                # The sleep took a lease of its own (a follow from the peer's ACK): this
+                # loop's deadlines are the old lease's. The next pass runs the new one.
+                return
             if self._rebind_window_closed(rebind_deadline, rebinds, deadlines):
                 break   # before the tick: no ARP nudge for a lease at its end
             # Still holding the lease, for hours on a long one: the same upkeep as
@@ -1063,13 +1100,14 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         return False
 
     def _acquire_step(self):
-        """The unbound arm of the maintain loop: hold while there is no
-        carrier, otherwise try one acquire with the jittered re-DORA backoff;
-        the link-return fast path cuts either wait short."""
+        """The unbound arm of the maintain loop: hold while there is no carrier,
+        otherwise try one acquire. Returns the wait that should follow before the next
+        attempt (_UNBOUND_HOLD, _UNBOUND_BACKOFF or None); the caller runs it with
+        _unbound_wait after it has withdrawn the default of a node left unbound."""
         self._ensure_sniffer()  # a dead sniffer would silently fail every DORA
         self._hb()  # active but not holding yet -> publish bound=-
-        # (The default-route withdraw for the unbound state is the loop-head
-        # reconcile in _maintain_step, before this arm runs.)
+        # (The default-route withdraw for the unbound state is in _maintain_step,
+        # after this attempt and before its wait.)
 
         # No point broadcasting DISCOVERs on a dead link (native dhclient
         # does not either): wait for the carrier instead of burning DORA
@@ -1082,8 +1120,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 LOG.info("no carrier on %s -- waiting for the link before the DHCP acquire",
                          self._cfg.iface)
             self._link.up = False
-            self._wait_unbound(REDORA_MIN)
-            return
+            return _UNBOUND_HOLD
 
         binding = self._dhcp.binding
         if self._dhcp.acquire(self._follow.target):
@@ -1102,7 +1139,21 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # Owning the default is the loop-head reconcile on the next _maintain_step
             # entry (now bound): _acquire_step returns straight to run(), which
             # re-enters at once, so the install is immediate without a call here.
-        else:
-            LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self.redora_wait)
+            return None
+        # A stop, or a demotion seen before a send (logged by the client), ended the
+        # exchange: no failure and no backoff. The next loop pass exits, or takes the
+        # passive backup path.
+        if self._signals.stopping or self._dhcp.ended_as_backup:
+            return None
+        LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self.redora_wait)
+        return _UNBOUND_BACKOFF
+
+    def _unbound_wait(self, wait):
+        """The wait _acquire_step asked for: the carrier hold (REDORA_MIN), or the jittered
+        re-DORA backoff, doubled up to REDORA_MAX unless the link-return fast path cut it
+        short. Both end early when the carrier comes back."""
+        if wait == _UNBOUND_HOLD:
+            self._wait_unbound(REDORA_MIN)
+        elif wait == _UNBOUND_BACKOFF:
             if not self._wait_unbound(_jittered(self.redora_wait)):
                 self.redora_wait = min(self.redora_wait * 2, REDORA_MAX)

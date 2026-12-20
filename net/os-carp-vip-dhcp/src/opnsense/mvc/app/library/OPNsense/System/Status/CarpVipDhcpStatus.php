@@ -42,7 +42,8 @@ class CarpVipDhcpStatus extends AbstractStatus
     private const RUN_DIR = '/var/run';
     private const STATE_FILE = '/var/run/carpvipdhcp-notice.state';
     // A healthy keeper rewrites its heartbeat every ~30s; the largest legitimate
-    // gap is a re-acquire backoff (~300s). 600s reliably means a stalled daemon.
+    // gap is a failed acquire and its backoff, a few minutes at worst. 600s
+    // reliably means a stalled daemon (the CARP hook uses the same limit).
     private const STALE = 600;
     // Only alert once a problem has persisted this long, to ride out restarts.
     private const GRACE = 300;

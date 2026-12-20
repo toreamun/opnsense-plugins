@@ -37,6 +37,10 @@ from .wire import _parse_reply
 
 LOG = logging.getLogger(LOGGER_NAME)
 
+# What _acquire_step asks _maintain_step to wait for after an attempt that did not bind.
+_UNBOUND_HOLD = "hold"          # no carrier: wait for the link, no backoff growth
+_UNBOUND_BACKOFF = "backoff"    # the acquire failed: jittered, doubling re-DORA backoff
+
 # _UNSET (shared, from util) marks "CARP-master value not supplied": the maintain
 # loop probes the role once per tick and shares it, but None is a valid probe
 # result, so the sentinel means "probe it now".
@@ -865,7 +869,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # lost lease, or a dead WAN) do we withdraw, so a node that cannot
             # route stops advertising 0/0. Role-independent, no ifconfig probe.
             #
-            # Before that (possibly long: DORA + backoff) acquire, settle backup egress on
+            # Before that (possibly long: a DORA can take half a minute) acquire, settle backup egress on
             # the REAL CARP role: a routed backup promoted to master while unbound must shed
             # its /1 before it blocks, or that /1 loops the new master's egress for the whole
             # acquire; a still-backup keeps its route. The 0/0 deliberately stays after the
@@ -875,13 +879,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 # Reuse the role the top-of-step gate already probed (this arm only
                 # runs for a master/unknown role; a backup never reaches it).
                 self._backup.reconcile_backup_egress(role)
-            self._acquire_step()
+            wait = self._acquire_step()
             if not binding.yiaddr:
                 # master=False is the fictional role for the role-independent 0/0
                 # withdraw; backup egress needs the true role (a master-without-lease
                 # must not get a backup route), so probe when the feature is enabled.
+                # Before the wait, not after it: a node that cannot route stops
+                # advertising 0/0 as soon as the acquire fails, not 10-45 s later.
                 self._reconcile_default_route(
                     master=False, probe_for_backup=self._backup.enabled)
+            self._unbound_wait(wait)
             return
         # Bound: own the default by CARP role, here at the loop head (reusing the
         # role the top-of-step gate already probed). _maintain_step is re-entered
@@ -1063,13 +1070,14 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         return False
 
     def _acquire_step(self):
-        """The unbound arm of the maintain loop: hold while there is no
-        carrier, otherwise try one acquire with the jittered re-DORA backoff;
-        the link-return fast path cuts either wait short."""
+        """The unbound arm of the maintain loop: hold while there is no carrier,
+        otherwise try one acquire. Returns the wait that should follow before the next
+        attempt (_UNBOUND_HOLD, _UNBOUND_BACKOFF or None); the caller runs it with
+        _unbound_wait after it has withdrawn the default of a node left unbound."""
         self._ensure_sniffer()  # a dead sniffer would silently fail every DORA
         self._hb()  # active but not holding yet -> publish bound=-
-        # (The default-route withdraw for the unbound state is the loop-head
-        # reconcile in _maintain_step, before this arm runs.)
+        # (The default-route withdraw for the unbound state is in _maintain_step,
+        # after this attempt and before its wait.)
 
         # No point broadcasting DISCOVERs on a dead link (native dhclient
         # does not either): wait for the carrier instead of burning DORA
@@ -1082,8 +1090,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 LOG.info("no carrier on %s -- waiting for the link before the DHCP acquire",
                          self._cfg.iface)
             self._link.up = False
-            self._wait_unbound(REDORA_MIN)
-            return
+            return _UNBOUND_HOLD
 
         binding = self._dhcp.binding
         if self._dhcp.acquire(self._follow.target):
@@ -1102,7 +1109,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # Owning the default is the loop-head reconcile on the next _maintain_step
             # entry (now bound): _acquire_step returns straight to run(), which
             # re-enters at once, so the install is immediate without a call here.
-        else:
-            LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self.redora_wait)
+            return None
+        LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self.redora_wait)
+        return _UNBOUND_BACKOFF
+
+    def _unbound_wait(self, wait):
+        """The wait _acquire_step asked for: the carrier hold (REDORA_MIN), or the jittered
+        re-DORA backoff, doubled up to REDORA_MAX unless the link-return fast path cut it
+        short. Both end early when the carrier comes back."""
+        if wait == _UNBOUND_HOLD:
+            self._wait_unbound(REDORA_MIN)
+        elif wait == _UNBOUND_BACKOFF:
             if not self._wait_unbound(_jittered(self.redora_wait)):
                 self.redora_wait = min(self.redora_wait * 2, REDORA_MAX)

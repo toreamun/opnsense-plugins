@@ -280,6 +280,47 @@ def test_maintain_acquires_with_carrier(lk):
     assert k.acquired == ["100.64.4.7"]
 
 
+def _failing_acquire_keeper(lk, monkeypatch, carrier=True):
+    """Unbound keeper (unknown role, enforce) whose acquire never binds; records the
+    0/0 reconciles and the unbound waits in one ordered event list."""
+    monkeypatch.setattr(sys.modules["leasekeeper.keeper"], "_jittered", lambda base: base)
+    k = _keeper(lk, vhid=254, default_route_mode="enforce")
+    k.events = []
+    rec = _RecordingReconciler()
+    k._defroute = rec
+    rec.reconcile = lambda is_master, bound, gateway: k.events.append(("route", is_master, bound))
+    k._probe_carp_master = lambda: None
+    k._ensure_sniffer = lambda: None
+    k._iface_link_up = lambda: carrier
+    k._dhcp.acquire = lambda rip: False
+    k._wait_unbound = lambda secs: (k.events.append(("wait", secs)), False)[1]
+    k._dhcp.binding.yiaddr = None
+    k._dhcp.binding.lease_router = "100.64.4.1"
+    return k
+
+
+@pytest.mark.parametrize("carrier", [True, False])
+def test_an_acquire_that_does_not_bind_withdraws_the_default_before_it_waits(lk, monkeypatch, carrier):
+    # A master that lost its lease must stop advertising 0/0 as soon as the acquire fails
+    # (or is held for a dead link), not after the 10-45 s wait that follows it.
+    k = _failing_acquire_keeper(lk, monkeypatch, carrier)
+    k._maintain_step()
+    assert k.events == [("route", False, False), ("wait", lk.REDORA_MIN)]
+
+
+def test_the_reacquire_backoff_doubles_to_its_cap_through_the_loop(lk, monkeypatch):
+    # Each failed acquire waits, then doubles the wait up to REDORA_MAX; a bind resets it.
+    k = _failing_acquire_keeper(lk, monkeypatch)
+    for _ in range(6):
+        k._maintain_step()
+    waits = [e[1] for e in k.events if e[0] == "wait"]
+    expect, w = [], lk.REDORA_MIN
+    for _ in range(6):
+        expect.append(w)
+        w = min(w * 2, lk.REDORA_MAX)
+    assert waits == expect and waits[-1] == lk.REDORA_MAX > lk.REDORA_MIN
+
+
 def test_bound_marks_carrier_up(lk):
     # A completed DORA proves carrier: the last-carrier-state invariant stays
     # honest so the next down-episode always logs its hold line.

@@ -1110,6 +1110,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # entry (now bound): _acquire_step returns straight to run(), which
             # re-enters at once, so the install is immediate without a call here.
             return None
+        # A stop, or a demotion seen before a send (logged by the client), ended the
+        # exchange: no failure and no backoff. The next loop pass exits, or takes the
+        # passive backup path.
+        if self._signals.stopping or self._dhcp.ended_as_backup:
+            return None
         LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self.redora_wait)
         return _UNBOUND_BACKOFF
 

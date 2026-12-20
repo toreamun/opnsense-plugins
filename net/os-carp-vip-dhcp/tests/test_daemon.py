@@ -321,6 +321,53 @@ def test_the_reacquire_backoff_doubles_to_its_cap_through_the_loop(lk, monkeypat
     assert waits == expect and waits[-1] == lk.REDORA_MAX > lk.REDORA_MIN
 
 
+def test_a_stop_during_the_acquire_is_no_failure_and_starts_no_backoff(lk, monkeypatch, caplog):
+    k = _failing_acquire_keeper(lk, monkeypatch)
+    k._dhcp.acquire = lambda rip: (k._signals.request_stop(), False)[1]   # SIGTERM mid-DORA
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    assert not [r for r in caplog.records if "failed" in r.getMessage()]
+    assert not [e for e in k.events if e[0] == "wait"]
+
+
+def test_a_demotion_during_the_acquire_is_no_failure_and_starts_no_backoff(lk, monkeypatch, caplog):
+    # The real exchange: the node is a confirmed backup by the time the DISCOVER would go
+    # out, so the exchange ends without a send. That is not a failed acquire: no WARNING,
+    # no backoff, and the next loop pass takes the passive backup path.
+    k = _failing_acquire_keeper(lk, monkeypatch)
+    del k._dhcp.acquire                                   # the real acquire again
+    k._dhcp._tried_reboot = True                          # straight to DORA
+    k._dhcp._is_backup = lambda: True
+    k._dhcp._ensure_sniffer = lambda: None
+    sent = []
+    k._dhcp._send_dhcp = lambda *a, **kw: sent.append(a)
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    assert not sent
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    assert not [e for e in k.events if e[0] == "wait"]
+    assert k.redora_wait == lk.REDORA_MIN
+
+
+def test_a_later_acquire_the_server_leaves_unanswered_is_a_failure_again(lk, monkeypatch, caplog):
+    # The "ended as a backup" mark belongs to one acquire: after a promotion, an
+    # unanswered DORA is a failure again, with its WARNING and backoff.
+    k = _failing_acquire_keeper(lk, monkeypatch)
+    del k._dhcp.acquire
+    k._dhcp._tried_reboot = True
+    k._dhcp._ensure_sniffer = lambda: None
+    k._dhcp._send_dhcp = lambda *a, **kw: None
+    k._dhcp._wait_for_dhcp_reply = lambda *a, **kw: None     # the server stays silent
+    monkeypatch.setattr(time, "sleep", lambda secs: None)    # the DORA's own retry pauses
+    k._dhcp._is_backup = lambda: True
+    k._maintain_step()                                       # ended as a backup
+    k._dhcp._is_backup = lambda: False                       # promoted again
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    assert [r for r in caplog.records if "acquire (DISCOVER/REQUEST) failed" in r.getMessage()]
+    assert [e for e in k.events if e[0] == "wait"] == [("wait", lk.REDORA_MIN)]
+
+
 def test_bound_marks_carrier_up(lk):
     # A completed DORA proves carrier: the last-carrier-state invariant stays
     # honest so the next down-episode always logs its hold line.

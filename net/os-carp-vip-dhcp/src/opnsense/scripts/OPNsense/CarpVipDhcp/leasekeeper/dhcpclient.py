@@ -225,6 +225,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.xid = _new_xid()
         self.binding = Lease()         # the held (or last-held) DHCP binding
         self._tried_reboot = False     # the first acquire tries INIT-REBOOT before a full DISCOVER
+        self.ended_as_backup = False   # the last acquire ended because this node is a backup
 
         self._rx = None                # latest DhcpReply snapshot (set via feed(), sniffer thread)
         self._reply_ready = threading.Event()
@@ -317,6 +318,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         if not self._is_backup():
             return self._should_stop()   # again: the probe takes time too
         LOG.info("CARP backup now -- no further DHCP %s attempts", phase)
+        self.ended_as_backup = True
         return True
 
     def _wait_for_dhcp_reply(self, want, timeout, phase, for_addr=None) -> DhcpReply | None:
@@ -454,7 +456,11 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         Startup-only (the `_tried_reboot` latch): a genuine on-time lease expiry
         re-acquires via DISCOVER (RFC 2131 4.4.5), NOT INIT-REBOOT. We do not track
         lease expiry across a restart -- the server arbitrates the requested address
-        (ACK if still ours, NAK/silence -> fall back to DISCOVER)."""
+        (ACK if still ours, NAK/silence -> fall back to DISCOVER).
+
+        ended_as_backup tells the caller that a False came from a demotion, not from the
+        server: the exchange stopped before a send because this node is a CARP backup."""
+        self.ended_as_backup = False
         if not self._tried_reboot:
             self._tried_reboot = True
             if request_ip:

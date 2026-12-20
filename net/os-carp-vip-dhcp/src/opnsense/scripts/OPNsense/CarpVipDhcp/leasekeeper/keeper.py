@@ -908,7 +908,6 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # came from); with an unknown age (a backup spell, a binding set directly) they
         # count from now, as before.
         t1, t2, src = self._dhcp.timing()
-        deadlines = self._dhcp.deadlines()
         t1_in, t2_in, _expiry_in = self._dhcp.seconds_to()
         # DEBUG: the plan repeats every cycle for a stable lease ("RENEW ok" carries it at INFO).
         LOG.debug("DHCP lease %ds; renew at T1=%ds (~%s), rebind by T2=%ds (~%s) (timing source: %s)",
@@ -922,44 +921,70 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # Demoted during the wait: a renew now would move the shared vMAC; stay passive.
         if self._role.was_master is False:
             return
+        try:
+            self._renew_or_rebind()
+        finally:
+            # However the renewal ended (an ACK, a NAK, a demotion seen at any point, a
+            # stop, the lease given up), its round is over: later replies are not its.
+            self._dhcp.round.active = False
+
+    def _renew_or_rebind(self):
+        """RENEW, or REBIND at once when T2 has already passed, then the REBIND loop.
+        The lease clock is read here, after the T1 wait: a lease adopted during the
+        wait (a follow) has a clock of its own. A lease found past its expiry (a
+        stalled loop) is dropped without a send: nothing more goes out for it."""
+        t1, t2, _src = self._dhcp.timing()
+        deadlines = self._dhcp.deadlines()
+        now = time.monotonic()
+        if deadlines is not None and now >= deadlines[2]:
+            LOG.error("DHCP lease expired before its renewal began (the loop woke %ds after the "
+                      "expiry) -- re-acquiring (back to %s)", now - deadlines[2], Phase.DORA)
+            self._dhcp.expire()
+            return
         rebind_deadline = self._rebind_deadline(deadlines, t2 - t1)
         prior = self._lease_facts()   # snapshot to report what a renew changed
-        if self._dhcp.renew():
-            self._on_lease_extended(Phase.RENEW, prior)
-            return
-        if self._exchange_over(Phase.RENEW):
-            return
-        late = self._past_t2_before_expiry(deadlines, rebind_deadline)
-        LOG.warning("DHCP %s failed %s (%s) -- %s", Phase.RENEW,
-                    "on the early renew" if self._renewed_early else "at T1", self._dhcp.round.summary(),
-                    self._rebind_plan(late, rebind_deadline))
-        self._rebind(rebind_deadline, prior, late)
+        if deadlines is not None and now >= rebind_deadline:
+            # Past T2 (a stalled loop), still valid until the expiry: REBIND at once.
+            # (With an unknown age the window runs from now and cannot have passed.)
+            # RENEW first would spend an exchange the lease may not have left.
+            self._dhcp.begin_renewal()
+            LOG.warning("DHCP lease of %s is past T2 (the loop woke late) -- one %s before it "
+                        "expires (~%s)", self._dhcp.binding.yiaddr, Phase.REBIND, _clock_at(deadlines[2] - now))
+        else:
+            if self._dhcp.renew():
+                self._on_lease_extended(Phase.RENEW, prior)
+                return
+            if self._exchange_over(Phase.RENEW):
+                return
+            LOG.warning("DHCP %s failed %s (%s) -- %s", Phase.RENEW,
+                        "on the early renew" if self._renewed_early else "at T1", self._dhcp.round.summary(),
+                        self._rebind_plan(rebind_deadline, deadlines))
+        self._rebind(rebind_deadline, prior, deadlines)
 
-    def _rebind(self, rebind_deadline, prior, late):
-        """REBIND after a failed RENEW until rebind_deadline, then expire and
-        re-acquire. Returns early on an extended lease, a NAK, a demotion or a stop.
-        late: the window had closed before the RENEW failed while the lease is still
-        valid (see _past_t2_before_expiry); one REBIND is sent before it is given up."""
-        if late and self._late_rebind(prior):
-            return
+    def _rebind(self, rebind_deadline, prior, deadlines):
+        """REBIND until rebind_deadline, then expire and re-acquire. At least one REBIND
+        goes out while the lease is still valid, also when the window closed before the
+        first one (a stalled loop). Returns early on an extended lease, a NAK, a
+        demotion or a stop."""
+        rebinds = 0
         progress_at = time.monotonic() + REBIND_PROGRESS_INTERVAL
-
         while not self._signals.stopping:
             remaining = rebind_deadline - time.monotonic()
             # Jittered: both nodes have identical lease timers and would otherwise
             # REBIND in lockstep. The deadline is re-checked after the sleep, so a
             # step that overshoots it sends no further REBIND.
-            if remaining <= 0 or not self._sleep_interruptible(_jittered(min(REBIND_POLL_STEP, remaining))):
+            if remaining > 0 and not self._sleep_interruptible(_jittered(min(REBIND_POLL_STEP, remaining))):
                 break
-            if time.monotonic() >= rebind_deadline:
+            if self._rebind_window_closed(rebind_deadline, rebinds, deadlines):
                 break   # before the tick: no ARP nudge for a lease at its end
             # Still holding the lease, for hours on a long one: the same upkeep as
             # _hold_lease through the one shared tick, minus the "lease healthy" pulse.
             self._maintenance_tick(pulse=False)
             if self._role.was_master is False:
                 return   # demoted (a failed probe keeps the last known role): stop transmitting
-            if time.monotonic() >= rebind_deadline:
+            if self._rebind_window_closed(rebind_deadline, rebinds, deadlines):
                 break
+            rebinds += 1
             if self._dhcp.renew(rebind=True):
                 self._on_lease_extended(Phase.REBIND, prior)
                 return
@@ -968,32 +993,28 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             progress_at = self._rebind_progress(progress_at, rebind_deadline)
         if self._signals.stopping:
             return   # the lease is still valid: a stop is not an expiry
-        LOG.error("DHCP lease expired (%s since the RENEW) -- re-acquiring (back to %s)",
+        LOG.error("DHCP lease expired (%s since the renewal began) -- re-acquiring (back to %s)",
                   self._dhcp.round.summary(), Phase.DORA)
         self._dhcp.expire()
 
     @staticmethod
-    def _past_t2_before_expiry(deadlines, rebind_deadline):
-        """Whether the REBIND window has already closed while the lease is still valid:
-        a main loop that woke after T2 (a hung command, a paused VM)."""
+    def _rebind_window_closed(rebind_deadline, rebinds, deadlines):
+        """Whether the REBIND loop is done: its deadline has passed, unless no REBIND has
+        gone out yet and the lease is still valid on its clock (one is owed)."""
         now = time.monotonic()
-        return now >= rebind_deadline and deadlines is not None and now < deadlines[2]
+        if now < rebind_deadline:
+            return False
+        return not (rebinds == 0 and deadlines is not None and now < deadlines[2])
 
     @staticmethod
-    def _rebind_plan(late, rebind_deadline):
+    def _rebind_plan(rebind_deadline, deadlines):
         """The REBIND part of the "RENEW failed" line."""
-        if late:
+        now = time.monotonic()
+        if now < rebind_deadline:
+            return f"trying {Phase.REBIND} until ~{_clock_at(rebind_deadline - now)}"
+        if deadlines is not None and now < deadlines[2]:
             return f"T2 has passed: one {Phase.REBIND} before the lease expires"
-        return f"trying {Phase.REBIND} until ~{_clock_at(rebind_deadline - time.monotonic())}"
-
-    def _late_rebind(self, prior):
-        """A lease past T2 but not expired still gets one REBIND before it is given up:
-        the REBIND loop would otherwise end at once. Returns True when the lease was
-        extended or the exchange is over, as _rebind then returns."""
-        if self._dhcp.renew(rebind=True):
-            self._on_lease_extended(Phase.REBIND, prior)
-            return True
-        return self._exchange_over(Phase.REBIND)
+        return "no time left to rebind"
 
     def _rebind_progress(self, due, rebind_deadline):
         """While REBIND goes unanswered, an INFO log otherwise shows nothing between
@@ -1009,13 +1030,14 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _rebind_deadline(self, deadlines, window):
         """When REBIND stops and the lease is given up: the lease's T2 on its clock.
-        After an early renew, or with an unknown age, it is `window` (T2 - T1) of wall
-        time from now, as before: when the lease is given up is not changed here.
-        Never a sum of sleeps: each unanswered exchange takes time too, which
-        stretched the window past expiry."""
+        After an early renew, or with an unknown age, it is `window` (T2 - T1) of time
+        from now, as before, but never past the expiry when that is known: nothing is
+        sent for a lease that has run out. Never a sum of sleeps: each unanswered
+        exchange takes time too, which stretched the window past expiry."""
         if deadlines and not self._renewed_early:
             return deadlines[1]
-        return time.monotonic() + window
+        deadline = time.monotonic() + window
+        return deadline if deadlines is None else min(deadline, deadlines[2])
 
     def _exchange_over(self, phase):
         """After a RENEW or REBIND without an ACK: True on a NAK (the lease is revoked), a

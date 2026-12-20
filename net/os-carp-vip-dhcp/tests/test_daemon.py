@@ -4526,8 +4526,8 @@ def test_the_failure_lines_count_requests_and_replies(lk, monkeypatch, caplog):
     failed = _messages(caplog, "failed at T1", logging.WARNING)
     expired = _messages(caplog, "DHCP lease expired", logging.ERROR)
     assert len(failed) == 1 and len(expired) == 1
-    assert f"{lk.RENEW_ATTEMPTS} REQUEST" in failed[0] and "no reply" in failed[0]
-    assert f"{len(k.requests) - 1} REQUEST" in expired[0] and "no reply" in expired[0]
+    assert re.search(rf"\({lk.RENEW_ATTEMPTS} REQUESTs, no reply\)", failed[0])
+    assert re.search(rf"\({len(k.requests) - 1} REQUESTs, no reply since", expired[0])
 
 
 def test_rebind_reports_progress_at_info_at_most_every_15_minutes(lk, monkeypatch, caplog):
@@ -4560,7 +4560,7 @@ def test_a_reply_for_our_mac_with_another_xid_is_counted_during_a_renewal(lk, mo
     with caplog.at_level("WARNING", logger="lease-keeper"):
         k._maintain_step()
     failed = _messages(caplog, "failed at T1", logging.WARNING)
-    assert len(failed) == 1 and "1 with another xid" in failed[0]
+    assert len(failed) == 1 and re.search(r"; 1 with another xid\)", failed[0])
 
 
 def test_a_steady_renew_stays_out_of_the_info_log(lk, monkeypatch, caplog):
@@ -4579,40 +4579,80 @@ def test_a_steady_renew_stays_out_of_the_info_log(lk, monkeypatch, caplog):
 
 # ---- A renewal that starts late, and the counts of a renewal round ----
 # A main loop that wakes after T2 (a hung ifconfig, a paused VM) still holds a valid
-# lease until it expires: it sends at least one REBIND before it gives the lease up, and
-# none once the lease has expired. The counts of a renewal round are read on the main
+# lease until it expires: it goes straight to REBIND and sends at least one before it
+# gives the lease up, also when the stall comes inside the REBIND loop. Once the lease
+# has expired nothing more is sent for it, and the REBIND window never runs past the
+# expiry. The counts of a renewal round are read on the main
 # thread while the capture thread adds to them, are taken only while the round is open,
 # and count a REQUEST only when it was sent.
+
+def _record_rebinds(k):
+    """k.rebinds: the rebind flag of every renew() call (False: RENEW, True: REBIND)."""
+    k.rebinds = []
+    renew = k._dhcp.renew
+    k._dhcp.renew = lambda rebind=False: k.rebinds.append(rebind) or renew(rebind=rebind)
+
 
 def test_a_late_wake_past_t2_still_sends_one_rebind_before_the_lease_is_given_up(lk, monkeypatch, caplog):
     # Lease 600 s: T2 at 525 s, expiry at 600 s. The loop wakes at 540 s.
     k, clock = _clock_keeper(lk, monkeypatch)
     clock["now"] = k.t0 + 540
+    _record_rebinds(k)
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()
-    assert len(k.exchanges) == 2                     # the RENEW, then one REBIND
-    assert k.exchanges[1] < k.t0 + 600
+    assert k.rebinds == [True]                       # straight to one REBIND, no RENEW first
+    assert k.exchanges[0] < k.t0 + 600
     assert k._dhcp.binding.yiaddr is None
+    assert len(_messages(caplog, "past T2", logging.WARNING)) == 1
     assert _messages(caplog, "DHCP lease expired", logging.ERROR)
+
+
+def test_a_late_wake_on_a_short_lease_still_rebinds_before_the_expiry(lk, monkeypatch):
+    # Lease 60 s: T2 at 52 s. Woken at 55 s, a RENEW first (9 s) would leave no REBIND.
+    k, clock = _clock_keeper(lk, monkeypatch, lease=60)
+    clock["now"] = k.t0 + 55
+    _record_rebinds(k)
+    k._maintain_step()
+    assert k.rebinds == [True] and k.exchanges[0] < k.t0 + 60
+
+
+def test_a_stall_inside_the_rebind_loop_still_gets_one_rebind(lk, monkeypatch):
+    # The RENEW at T1 (300 s) fails; the first REBIND sleep stalls until 560 s, past T2
+    # (525 s) but before the expiry (600 s). One REBIND goes out before the lease is dropped.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    stalled = []
+
+    def stall():
+        if k.exchanges and not stalled:
+            stalled.append(True)
+            clock["now"] = k.t0 + 560
+    k.on_sleep = stall
+    k._maintain_step()
+    assert len(k.exchanges) == 2
+    assert k.t0 + 560 <= k.exchanges[1] < k.t0 + 600
+    assert k._dhcp.binding.yiaddr is None
 
 
 def test_a_late_wake_past_t2_is_extended_by_its_rebind(lk, monkeypatch):
     k, clock = _clock_keeper(lk, monkeypatch)
     clock["now"] = k.t0 + 540
-    k.replies.extend([None, None, None, k.ack])      # the RENEW goes unanswered, the REBIND is answered
+    k.replies.append(k.ack)                          # the REBIND is answered
     k.on_sleep = k._signals.request_stop
+    _record_rebinds(k)
     k._maintain_step()
-    assert len(k.exchanges) == 2 and k._dhcp.binding.yiaddr == "100.64.4.7"
+    assert k.rebinds == [True] and k._dhcp.binding.yiaddr == "100.64.4.7"
+    assert not k._dhcp.round.active
 
 
 def test_a_demotion_during_the_late_rebind_keeps_the_lease_and_sends_nothing(lk, monkeypatch, caplog):
     k, clock = _clock_keeper(lk, monkeypatch)
     clock["now"] = k.t0 + 540
-    k._probe_carp_master = lambda: len(k.exchanges) < 2   # a backup from the REBIND on
+    k._probe_carp_master = lambda: len(k.exchanges) < 1   # a backup from the REBIND on
+    _record_rebinds(k)
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()
-    assert len(k.exchanges) == 2
-    assert len(k.requests) == 1 + lk.RENEW_ATTEMPTS        # the bind, the RENEW; the REBIND sent nothing
+    assert k.rebinds == [True]
+    assert k.requests == [k.t0]                            # the REBIND sent nothing
     assert k._dhcp.binding.yiaddr == "100.64.4.7"          # kept for the next promotion
     assert not _messages(caplog, "DHCP lease expired", logging.ERROR)
 
@@ -4627,12 +4667,53 @@ def test_a_renewal_cut_short_ends_its_round(lk, monkeypatch):
     assert not c.round.active
 
 
-def test_a_wake_after_the_expiry_sends_no_rebind(lk, monkeypatch):
-    # guard: passes today. A lease past its expiry is not rebound.
+def test_a_wake_after_the_expiry_sends_nothing_for_the_dead_lease(lk, monkeypatch, caplog):
     k, clock = _clock_keeper(lk, monkeypatch)
     clock["now"] = k.t0 + 610
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        k._maintain_step()
+    assert k.exchanges == [] and k.requests == [k.t0]
+    assert k._dhcp.binding.yiaddr is None
+    assert len(_messages(caplog, "DHCP lease expired", logging.ERROR)) == 1
+
+
+def test_an_early_renew_never_rebinds_past_the_expiry(lk, monkeypatch):
+    # A known lease clock and an armed early renew at 560 s: the old window (T2 - T1 =
+    # 225 s from the renew) would run to 785 s; it ends at the expiry, 600 s.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    clock["now"] = k.t0 + 560
+    k._role.request_renew()
     k._maintain_step()
-    assert len(k.exchanges) == 1 and k._dhcp.binding.yiaddr is None
+    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT
+    assert len(k.exchanges) >= 2
+    assert all(at < k.t0 + 600 for at in k.exchanges)
+    assert k._dhcp.binding.yiaddr is None and clock["now"] < k.t0 + 600 + exchange + _TICK
+
+
+def test_a_rebind_window_follows_a_lease_adopted_during_the_t1_wait(lk, monkeypatch):
+    # A follow adopts a new lease 100 s into the T1 wait: the REBIND window ends at the
+    # new lease's T2 (625 s), not the old one's (525 s).
+    k, clock = _clock_keeper(lk, monkeypatch)
+    moved = []
+
+    def adopt():
+        if clock["now"] >= k.t0 + 100 and not moved:
+            moved.append(True)
+            k._dhcp.binding.acquired_at = k.t0 + 100
+    k.on_sleep = adopt
+    k._maintain_step()
+    assert k._dhcp.binding.yiaddr is None
+    assert clock["now"] >= k.t0 + 625
+
+
+def test_a_demotion_seen_after_the_renew_ends_its_round(lk, monkeypatch):
+    # All three REQUESTs go out as master; the demotion is seen after the exchange.
+    k, _clock = _clock_keeper(lk, monkeypatch)
+    k._probe_carp_master = lambda: len(k.requests) < 1 + lk.RENEW_ATTEMPTS
+    k._maintain_step()
+    assert len(k.requests) == 1 + lk.RENEW_ATTEMPTS
+    assert k._dhcp.binding.yiaddr == "100.64.4.7"
+    assert not k._dhcp.round.active
 
 
 def test_a_stop_is_not_answered_with_a_pending_early_renew(lk, monkeypatch):
@@ -4691,7 +4772,7 @@ def test_round_summary_is_safe_while_the_capture_thread_counts(lk):
     try:
         deadline = time.monotonic() + 0.5
         while time.monotonic() < deadline:
-            c.round.summary()
+            assert re.match(r"\d+ REQUESTs?, ", c.round.summary())
     finally:
         stop.set()
         t.join()

@@ -621,8 +621,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             return False   # nothing bound -> nothing to renew
         phase = Phase.REBIND if rebind else Phase.RENEW
         if not rebind:
-            self._exchange_started = None   # a renewal round starts at T1 and runs on through rebinding
-            self.round = RenewalRound(active=True)
+            self.begin_renewal()
 
         sent_at = None
         for attempt in range(1, RENEW_ATTEMPTS + 1):
@@ -664,6 +663,13 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             LOG.debug("no DHCP ACK to %s of %s (attempt %d, xid 0x%08x)",
                       phase, yiaddr, attempt, self.xid)
         return False
+
+    def begin_renewal(self):
+        """Start a renewal round: its BOOTP 'secs' count from here, on through rebinding,
+        and its counts start at zero. renew() starts one for a RENEW; a caller that goes
+        straight to REBIND (a lease already past T2) starts it first."""
+        self._exchange_started = None
+        self.round = RenewalRound(active=True)
 
     def release(self, yiaddr=None, server=None):
         """RELEASE a lease -- the held one by default, or an explicit

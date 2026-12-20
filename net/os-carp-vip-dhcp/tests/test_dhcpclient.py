@@ -509,9 +509,9 @@ def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
     del c._send_dhcp                       # _client's recorder; the class's method is back
     send = c._send_dhcp
 
-    def send_dhcp(mtype, extra, ciaddr="0.0.0.0"):
+    def send_dhcp(mtype, extra, ciaddr="0.0.0.0", **kwargs):
         c.kinds.append(mtype)
-        send(mtype, extra, ciaddr)
+        send(mtype, extra, ciaddr, **kwargs)
 
     def wait(_want, timeout, *_a):
         rx = c.replies.pop(0) if c.replies else None

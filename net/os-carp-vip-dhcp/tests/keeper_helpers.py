@@ -26,7 +26,7 @@ def _client(lk, id_opts=None, on_changed=None, min_lease_time=0, is_backup=None)
                           ensure_sniffer=lambda: None,
                           on_changed_address=on_changed or (lambda *a: False)))
     c.sent = []
-    c._send_dhcp = lambda mtype, extra, ciaddr="0.0.0.0": c.sent.append((mtype, extra, ciaddr))
+    c._send_dhcp = lambda mtype, extra, ciaddr="0.0.0.0", **_kw: c.sent.append((mtype, extra, ciaddr))
     return c
 
 
@@ -198,7 +198,7 @@ def _answering_client(lk, monkeypatch, answers, **kw):
     c = _client(lk, **kw)
     replies = iter(answers)
 
-    def send(mtype, extra, ciaddr="0.0.0.0"):
+    def send(mtype, extra, ciaddr="0.0.0.0", **_kw):
         c.sent.append((mtype, extra, ciaddr))
         rx = next(replies, None)
         if rx is not None:

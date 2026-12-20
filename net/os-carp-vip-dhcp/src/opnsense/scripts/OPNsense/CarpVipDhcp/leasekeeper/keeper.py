@@ -719,9 +719,12 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         """Sleep up to secs while holding a lease, rewriting the heartbeat every
         HB_REFRESH so a healthy keeper never looks stale (leases can be hours and
         the CARP demotion hook only sees heartbeat freshness). Returns False early
-        on stop. The wait runs to a deadline taken once, so neither the time each
-        tick takes nor a sleep that a wake-up cuts short moves it."""
+        on stop, and when the sleep took a lease of its own (a follow): `secs` was
+        the old lease's T1, and the caller's next pass times the new one. The wait
+        runs to a deadline taken once, so neither the time each tick takes nor a
+        sleep that a wake-up cuts short moves it."""
         deadline = time.monotonic() + secs
+        acks = self._dhcp.acks_taken
         while time.monotonic() < deadline and not self._signals.stopping:
             if self._role.take_renew():
                 # Return as if T1 elapsed: the caller renews right away, which
@@ -730,6 +733,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 return not self._signals.stopping
 
             if not self._sleep_interruptible(min(HB_REFRESH, deadline - time.monotonic())):
+                return False
+            if self._dhcp.acks_taken != acks:
                 return False
 
             self._maintenance_tick()
@@ -991,10 +996,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     def _rebind(self, rebind_deadline, prior, deadlines):
         """REBIND until rebind_deadline, then expire and re-acquire. At least one REBIND
         goes out while the lease is still valid, also when the window closed before the
-        first one (a stalled loop). Returns early on an extended lease, a NAK, a
-        demotion or a stop."""
+        first one (a stalled loop). Returns early on an extended lease, a lease taken
+        during its sleep (a follow), a NAK, a demotion or a stop."""
         rebinds = 0
         progress_at = time.monotonic() + REBIND_PROGRESS_INTERVAL
+        acks = self._dhcp.acks_taken
         while not self._signals.stopping:
             remaining = rebind_deadline - time.monotonic()
             # Jittered: both nodes have identical lease timers and would otherwise
@@ -1002,6 +1008,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # step that overshoots it sends no further REBIND.
             if remaining > 0 and not self._sleep_interruptible(_jittered(min(REBIND_POLL_STEP, remaining))):
                 break
+            if self._dhcp.acks_taken != acks:
+                # The sleep took a lease of its own (a follow from the peer's ACK): this
+                # loop's deadlines are the old lease's. The next pass runs the new one.
+                return
             if self._rebind_window_closed(rebind_deadline, rebinds, deadlines):
                 break   # before the tick: no ARP nudge for a lease at its end
             # Still holding the lease, for hours on a long one: the same upkeep as

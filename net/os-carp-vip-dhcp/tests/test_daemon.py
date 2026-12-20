@@ -3228,6 +3228,26 @@ def test_rebind_loop_runs_the_follow_watchdog_but_no_healthy_pulse(lk, monkeypat
     assert not pulses
 
 
+def test_a_lease_taken_during_the_rebind_ends_the_rebind_of_the_old_one(lk, monkeypatch):
+    # The REBIND loop's sleep can adopt a lease of its own (follow mode: the peer's ACK,
+    # observed, FollowPolicy.check_observed). The loop must not then give that new lease
+    # up at the old lease's deadline, nor keep rebinding as if the old one were running out.
+    k, clock, _sends, rebinds = _rebind_window_keeper(lk, monkeypatch, window=60)
+    adopted = []
+
+    def sleep(secs, **_kw):          # as _sleep_interruptible: the observation is taken in it
+        clock["now"] += secs
+        if not adopted:
+            adopted.append(1)
+            k._dhcp.adopt(_reply(lk, lk.ACK, "100.64.4.60", lease=3600))
+        return True
+    monkeypatch.setattr(k, "_sleep_interruptible", sleep)
+    k._maintain_step()
+    assert adopted
+    assert k._dhcp.binding.yiaddr == "100.64.4.60"          # kept, not expired
+    assert not rebinds                                       # no REBIND after the new lease
+
+
 def test_rebind_loop_sends_no_nudge_after_a_demotion(lk, monkeypatch):
     # A demotion seen by the REBIND tick stops the loop, and that tick's nudge is
     # gated on the role it just read: a backup never sends from the shared MAC.
@@ -4404,6 +4424,24 @@ def test_t1_is_counted_from_the_request_that_obtained_the_lease(lk, monkeypatch)
     k.replies.append(k.ack)
     k._maintain_step()
     assert k.t0 + 300 <= k.requests[1] <= k.t0 + 300 + _TICK
+
+
+def test_a_lease_taken_during_the_t1_wait_is_timed_on_its_own_clock(lk, monkeypatch):
+    # The T1 wait can adopt a lease of its own (follow mode: the peer's ACK, observed in
+    # the sleep). The wait must not run on to the old lease's T1: a shorter new lease
+    # would have run out by then and be given up without a single RENEW.
+    k, clock = _clock_keeper(lk, monkeypatch)              # lease 600 s: old T1 at 300 s
+    adopted = []
+
+    def adopt_once():
+        if not adopted:
+            adopted.append(clock["now"])
+            k._dhcp.adopt(_reply(lk, lk.ACK, "100.64.4.60", lease=120))   # runs out at +120 s
+    k.on_sleep = adopt_once
+    k._maintain_step()
+    assert adopted
+    assert k._dhcp.binding.yiaddr == "100.64.4.60"          # kept, not given up
+    assert clock["now"] < adopted[0] + 60                    # back before the new lease's T1
 
 
 def test_the_lease_is_given_up_at_t2_counted_from_the_request(lk, monkeypatch):

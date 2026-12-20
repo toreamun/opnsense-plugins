@@ -10,6 +10,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import threading
 import time
 import types
 
@@ -102,6 +103,21 @@ def _close_keepers(monkeypatch):
     for keeper in built:
         if hasattr(keeper, "_wake_w"):     # an __init__ that raised early has nothing open
             keeper.close()
+
+
+@pytest.fixture(autouse=True)
+def _no_leaked_threads():
+    """A thread a test started must be gone when it ends: a capture thread or timer left
+    running keeps feeding, sleeping or logging into the tests that follow, which then fail
+    or pass for a reason that is not theirs. A thread winding down gets a second."""
+    before = set(threading.enumerate())
+    yield
+    left = [t for t in threading.enumerate() if t not in before]
+    for thread in left:
+        thread.join(timeout=1.0)
+    alive = [t.name for t in left if t.is_alive()]
+    if alive:
+        pytest.fail(f"the test left threads running: {', '.join(alive)}", pytrace=False)
 
 
 def no_jitter(monkeypatch):

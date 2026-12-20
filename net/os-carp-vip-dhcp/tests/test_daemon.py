@@ -4503,6 +4503,21 @@ def test_late_reply_lines_are_rate_limited(lk, monkeypatch, caplog):
     assert len(late) == 2 and "49 more suppressed" in late[1]
 
 
+def test_a_late_reply_does_not_silence_the_reply_after_a_retry(lk, monkeypatch, caplog):
+    # The two INFO reply lines are throttled apart: a stray late reply must not hide,
+    # for ten minutes, the reply that answers a renewal only after a retry.
+    c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    ack = _reply(lk, lk.ACK, "100.64.4.7", lease=900)
+    with caplog.at_level("INFO", logger="lease-keeper"):
+        c.feed(_reply(lk, lk.ACK, "100.64.4.7"))     # late: nothing outstanding
+        c._reply_ready.on_wait = lambda: len(c.frames) == 2 and c._rx is None and c.feed(ack)
+        assert c.renew() is True
+    assert len(_messages(caplog, "no request waiting")) == 1
+    after_retry = [m for m in _messages(caplog, "DHCP reply") if "no request waiting" not in m]
+    assert len(after_retry) == 1 and "lease=900" in after_retry[0]
+
+
 def test_the_failure_lines_count_requests_and_replies(lk, monkeypatch, caplog):
     # Nothing answers from T1 to T2. Both lines say how much was sent into the silence.
     k, _clock = _clock_keeper(lk, monkeypatch)
@@ -4745,3 +4760,38 @@ def test_replies_outside_a_renewal_round_are_not_counted(lk, monkeypatch):
     k._dhcp.feed(_reply(lk, lk.OFFER, "100.64.4.7"))
     k._on_dhcp_reply(_peer_ack(lk, "100.64.4.7", xid=k._dhcp.xid ^ 1))
     assert k._dhcp.round.summary() == before
+
+
+# ---- Clocks: the reply wait and the interruptible sleep count real time ----
+
+def test_the_reply_wait_runs_on_the_monotonic_clock(lk, monkeypatch):
+    # A wall clock stepped back (an NTP step after boot) must not stretch the 3 s wait.
+    c, clock = _wire_client(lk, monkeypatch, real_wait=True)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    monkeypatch.setattr(time, "time", lambda: 1_000_000.0 - 3600)   # frozen, an hour back
+    waits = []
+
+    def count():
+        waits.append(1)
+        if len(waits) > 100:
+            raise AssertionError("the reply wait did not end")
+    c._reply_ready.on_wait = count
+    started = clock["now"]
+    assert c.renew() is False
+    assert clock["now"] - started <= lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT + 1
+
+
+def test_wake_ups_do_not_shorten_an_interruptible_sleep(lk, monkeypatch):
+    # Each wake-up (a peer-ACK observation, a signal) ends one select() early; a flood of
+    # them must not count as seconds, or the hold loop's tick runs once per 30 wake-ups.
+    k = _nudge_keeper(lk, arp_nudge=30, vhid=254, default_route_mode="off")
+    clock = _fake_clock(monkeypatch)
+    keeper_mod = sys.modules["leasekeeper.keeper"]
+
+    def woken(_r, _w, _x, _timeout):   # every select() ends after 10 ms, as a wake-up ends it
+        clock["now"] += 0.01
+        return [], [], []
+    monkeypatch.setattr(keeper_mod.select, "select", woken)
+    start = clock["now"]
+    assert k._sleep_interruptible(30) is True
+    assert clock["now"] - start >= 30

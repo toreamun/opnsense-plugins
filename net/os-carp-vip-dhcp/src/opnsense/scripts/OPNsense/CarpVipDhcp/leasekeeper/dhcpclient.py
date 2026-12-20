@@ -212,7 +212,10 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.round = RenewalRound()      # the current renewal round (see renew())
         self._awaiting = False           # a request is out and its reply wait has not ended
         self._answered = False           # the last request sent got its reply
-        self._reply_log = _RateLimit(REPLY_LOG_INTERVAL)   # capture thread only
+        # The two INFO reply lines (see feed) are throttled apart, so one cannot hide the
+        # other; capture thread only.
+        self._late_log = _RateLimit(REPLY_LOG_INTERVAL)
+        self._retry_log = _RateLimit(REPLY_LOG_INTERVAL)
         # BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): monotonic start of the exchange,
         # the value the last DISCOVER carried, and a value pinned for REQUESTING.
         self._exchange_started = None
@@ -255,7 +258,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         renewal = self.round
         late = not self._awaiting and not self._answered
         if late or (self._awaiting and renewal.active and renewal.unanswered):
-            ok, suppressed = self._reply_log.ready()
+            ok, suppressed = (self._late_log if late else self._retry_log).ready()
             if ok:
                 more = f" ({suppressed} more suppressed)" if suppressed else ""
                 LOG.info("DHCP reply%s: %s%s", " with no request waiting (late?)" if late else "",
@@ -334,11 +337,12 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             self._awaiting = False
 
     def _wait_for_reply(self, want, timeout, phase, for_addr):
-        """The body of _wait_for_dhcp_reply."""
-        end = time.time() + timeout
-        while time.time() < end and not self._should_stop():
+        """The body of _wait_for_dhcp_reply. On the monotonic clock: a wall clock that
+        steps (an NTP step after boot) must not stretch or cut the wait."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and not self._should_stop():
             self._reply_ready.clear()
-            self._reply_ready.wait(min(1.0, max(0.05, end - time.time())))
+            self._reply_ready.wait(min(1.0, max(0.05, end - time.monotonic())))
 
             rx = self._rx
             if rx and rx.mtype == want:
@@ -398,8 +402,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         if rx.server_id and _sane_ipv4(rx.server_id):
             self.binding.server = rx.server_id
         # An ACK without a usable option 51 (missing, or shorter than its 4 octets and
-        # so skipped by the decoder) gets the default, as in dhclient; a lease time of
-        # 0 is a value, not a missing one, and goes to the floor like any short one.
+        # so skipped by the decoder) gets a default lease, as dhclient does (its default
+        # is 43200 s, ours DEFAULT_LEASE; a renewal keeps the held length); a lease time
+        # of 0 is a value, not a missing one, and goes to the floor like any short one.
         if rx.lease is None:
             if not self._no_lease_logged:
                 self._no_lease_logged = True

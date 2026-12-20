@@ -615,9 +615,15 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         operator-requested immediate nudge (SIGUSR1) and a CARP-transition re-check
         (SIGUSR2) so both act within a second instead of at the next heartbeat tick.
         poll_link=False skips the unbound carrier poll for the passive-backup hold,
-        which cannot act on a link-return (it never acquires while backup)."""
-        slept = 0
-        while slept < secs and not self._signals.stopping:
+        which cannot act on a link-return (it never acquires while backup).
+
+        Counted in seconds on the monotonic clock, not in passes: a wake-up ends one
+        pass early, and a flood of them (a neighbour on the WAN segment can send
+        peer-ACK-shaped frames) must neither cut the sleep short nor, through the
+        callers' loops, run their maintenance tick once per handful of wake-ups."""
+        end = time.monotonic() + secs
+        next_link_poll = time.monotonic()
+        while time.monotonic() < end and not self._signals.stopping:
             if self._signals.take_recheck_role():
                 # A CARP transition just fired (kernel -> devd -> rc.syshook.d/carp
                 # -> SIGUSR2); re-check the role now so a backup->master keeper
@@ -648,21 +654,21 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # hold, which cannot act on it), poll carrier every few seconds; a
             # down->up edge means the WAN just came back, so stop waiting and let
             # _maintain_step re-DORA immediately (the bound path skips this).
-            if (poll_link and self._dhcp.binding.yiaddr is None
-                    and slept % LINK_POLL_STEP == 0 and self._check_link_returned()):
-                self._link.returned = True
-                return not self._signals.stopping
+            if poll_link and self._dhcp.binding.yiaddr is None and time.monotonic() >= next_link_poll:
+                next_link_poll = time.monotonic() + LINK_POLL_STEP
+                if self._check_link_returned():
+                    self._link.returned = True
+                    return not self._signals.stopping
 
             # Event-driven sleep: return at once when the wake socket is written
             # (a fresh observation or an operator signal), otherwise time out
             # after ~1s to run the periodic checks.
-            ready, _, _ = select.select([self._wake_r], [], [], 1.0)
+            ready, _, _ = select.select([self._wake_r], [], [], max(0.0, min(1.0, end - time.monotonic())))
             if ready:
                 try:
                     self._wake_r.recv(4096)   # drain the wake byte(s)
                 except (BlockingIOError, OSError):
                     pass
-            slept += 1
         return not self._signals.stopping
 
     def _maintenance_tick(self, master=_UNSET, pulse=True):

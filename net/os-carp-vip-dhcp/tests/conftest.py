@@ -44,16 +44,19 @@ def pytest_configure(config):
     config.addinivalue_line("filterwarnings", "error")
 
 
-@pytest.hookimpl(hookwrapper=True)
+@pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item):
-    """Fail a test that waited longer than _REAL_TIME_LIMIT in real time, unless marked."""
+    """Fail a test that waited longer than _REAL_TIME_LIMIT in real time, unless marked.
+    Only a test that would otherwise pass: a failing test re-raises at the yield, so its
+    own failure is the one reported."""
     start = _real_clock()
-    yield
+    result = yield
     took = _real_clock() - start
     if took > _REAL_TIME_LIMIT and item.get_closest_marker("real_time") is None:
         pytest.fail(f"took {took:.1f} s of real time (limit {_REAL_TIME_LIMIT} s): a real wait "
                     "in a unit test; use the fake clock, or mark it real_time if it waits on purpose",
                     pytrace=False)
+    return result
 
 
 @pytest.fixture(autouse=True)
@@ -121,9 +124,11 @@ def _no_leaked_threads():
 
 
 def no_jitter(monkeypatch):
-    """Turn the retransmit/backoff jitter off for the test, wherever _jittered is called:
-    at its one source (util._jittered draws random.uniform), not per importing module,
-    so a function that moves to another module stays without jitter."""
+    """Turn the retransmit/backoff jitter off for the test, wherever _jittered is called,
+    by making random.uniform return 1.0 for the test's duration. util._jittered is the
+    plugin's only user of random.uniform (its xids use randint), so nothing else is made
+    deterministic; patching the draw rather than each module's _jittered name means a
+    function that moves to another module stays without jitter."""
     monkeypatch.setattr(importlib.import_module("leasekeeper.util").random, "uniform",
                         lambda low, high: 1.0)
 
@@ -134,7 +139,7 @@ def no_jitter(monkeypatch):
 # testing anything. The tests' own scratch attributes have no leading underscore.
 _GUARDED = (("leasekeeper.keeper", "Keeper"), ("leasekeeper.dhcpclient", "DhcpClient"),
             ("leasekeeper.policy", "FollowPolicy"), ("leasekeeper.policy", "ArpNudge"),
-            ("leasekeeper.carp", "RoleWatcher"))
+            ("leasekeeper.carp", "RoleWatcher"), ("leasekeeper.renewal", "BoundLeasePass"))
 _ARMED = "_tripwire_armed"
 
 

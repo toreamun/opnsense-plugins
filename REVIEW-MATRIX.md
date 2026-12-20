@@ -90,7 +90,7 @@ real loop; every other cell is read only and still needs a test or a bench run.
 | R2 | yes, tick | yes, tick | yes, tick | yes, tick **T** | yes, tick **T** | yes, sleep | yes, tick; never after the T2 deadline, which is checked before the tick **T** | no, on purpose: the lease is not healthy; instead a REBIND progress line with the REQUEST and reply counts, at most every 15 minutes **T** | yes during the sleep and between the attempts of a REBIND exchange; its reply wait checks for a stop at least every second | REBIND each step until T2 on the lease clock (after an early renew or a backup spell: T2 - T1 from the early renew, never past a known expiry), at least one while the lease is valid, no REQUEST and no reply wait past a known expiry, an exchange's retries included, while the role is not backup, also between the attempts of one exchange; an unreadable probe keeps the last known role **T** | n/a, bound |
 | R3 | yes, tick | yes, tick and loop head | yes, loop head | yes, tick | yes, tick | yes, sleep | no, on purpose: backup (gated in the nudge) **T** | silent: no held lease | yes, sleep | never **T** | no, on purpose: a backup cannot act on it |
 | R4 | yes, tick | yes, tick and loop head | yes, loop head | yes, tick | yes, tick | yes, sleep | gated in the nudge: needs a lease and master | silent unless a lease is held | yes, sleep | never | no, on purpose |
-| R5 | yes, each acquire step | yes, loop head | yes, loop head **T** | backup egress before the acquire, default withdrawn after a failed one and before its wait **T** | gap, see Q1 | yes, backoff sleep | n/a until bound; one forced nudge on BOUND | n/a | yes during backoff; not during a DORA exchange | DORA while master or role unknown (fail-safe), checked before every send **T**; an exchange ended by a stop or a demotion is no failure and starts no backoff **T** | yes **T** |
+| R5 | yes, each acquire step | yes, loop head | yes, loop head **T** | backup egress before the acquire, default withdrawn after a failed one and before its wait **T** | no, on purpose: runs again once bound, see Q1 | yes, backoff sleep | n/a until bound; one forced nudge on BOUND | n/a | yes during backoff; not during a DORA exchange | DORA while master or role unknown (fail-safe), checked before every send **T**; an exchange ended by a stop or a demotion is no failure and starts no backoff **T** | yes **T** |
 | R6 | yes, once | no | no | no | no | no | no | no | stop only | no | no |
 | R7 | no, see Q2 | no | no | no | no | no | no | no | stop only | no | no |
 
@@ -98,9 +98,11 @@ real loop; every other cell is read only and still needs a test or a bench run.
 
 Cells marked gap, or rows not yet checked end to end. Each is a question, not a known bug.
 
-- **Q1 (R5, D5):** the follow watchdog does not run while unbound. A follow fires only from a
-  bound lease, and a successful follow restarts the keeper; check whether a lease lost after a
-  follow fired, but before it applied, can leave the follow never re-driven.
+- **Q1 (R5, D5): answered, no change.** The follow watchdog does not run while unbound. A
+  follow adopts the new lease at once (`FollowPolicy.on_changed_address`), so the keeper is
+  bound and the watchdog runs in its tick. Only a lease lost after the follow fired and before
+  the restart applied pauses it, and it resumes once the keeper is bound again; re-driving a
+  follow to an address the keeper does not hold would not be wanted.
 - **Q2 (R7, D1):** no heartbeat is written while the capture cannot open. The CARP hook demotes
   a node with a missing heartbeat (see the hook below) **T**; check what the status banner shows
   for a keeper that never wrote one, on a master.

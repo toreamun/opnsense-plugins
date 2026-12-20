@@ -24,6 +24,49 @@ CHADDR_STR = "00:00:5e:00:01:fe"
 CHADDR = bytes.fromhex(CHADDR_STR.replace(":", ""))
 
 
+def no_jitter(monkeypatch):
+    """Turn the retransmit/backoff jitter off for the test, wherever _jittered is called:
+    at its one source (util._jittered draws random.uniform), not per importing module,
+    so a function that moves to another module stays without jitter."""
+    monkeypatch.setattr(importlib.import_module("leasekeeper.util").random, "uniform",
+                        lambda low, high: 1.0)
+
+
+# The components whose private names the tests stub. After __init__, setting an
+# underscore name the object does not already have is an error: a stub of a name that
+# was renamed or moved would otherwise be a dead write and its test would pass without
+# testing anything. The tests' own scratch attributes have no leading underscore.
+_GUARDED = (("leasekeeper.keeper", "Keeper"), ("leasekeeper.dhcpclient", "DhcpClient"),
+            ("leasekeeper.policy", "FollowPolicy"), ("leasekeeper.policy", "ArpNudge"),
+            ("leasekeeper.carp", "RoleWatcher"))
+_ARMED = "_tripwire_armed"
+
+
+@pytest.fixture(autouse=True)
+def _stub_tripwire(monkeypatch):
+    """Arm the private-name tripwire on every guarded class for the test's duration."""
+    for modname, clsname in _GUARDED:
+        cls = getattr(importlib.import_module(modname), clsname)
+        monkeypatch.setattr(cls, "__init__", _armed_init(cls.__init__))
+        monkeypatch.setattr(cls, "__setattr__", _guarded_setattr(cls.__setattr__, clsname))
+
+
+def _armed_init(init):
+    def wrapped(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        object.__setattr__(self, _ARMED, True)
+    return wrapped
+
+
+def _guarded_setattr(setattr_, clsname):
+    def guarded(self, name, value):
+        if name.startswith("_") and self.__dict__.get(_ARMED) and not hasattr(self, name):
+            raise AttributeError(f"{clsname} has no attribute {name!r}: a stub of a name "
+                                 "that does not exist would test nothing")
+        setattr_(self, name, value)
+    return guarded
+
+
 def _load(filename, modname):
     path = os.path.join(SCRIPT_DIR, filename)
     spec = importlib.util.spec_from_file_location(modname, path)

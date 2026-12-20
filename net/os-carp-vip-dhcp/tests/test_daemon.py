@@ -16,7 +16,7 @@ import types
 
 import pytest
 
-from conftest import CHADDR, CHADDR_STR
+from conftest import CHADDR, CHADDR_STR, no_jitter
 from fakes import FakeRoute, GW as RGW
 
 
@@ -283,7 +283,7 @@ def test_maintain_acquires_with_carrier(lk):
 def _failing_acquire_keeper(lk, monkeypatch, carrier=True):
     """Unbound keeper (unknown role, enforce) whose acquire never binds; records the
     0/0 reconciles and the unbound waits in one ordered event list."""
-    monkeypatch.setattr(sys.modules["leasekeeper.keeper"], "_jittered", lambda base: base)
+    no_jitter(monkeypatch)
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     k.events = []
     rec = _RecordingReconciler()
@@ -3158,7 +3158,7 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
     clock = {"now": 1_000_000.0}
     monkeypatch.setattr(time, "time", lambda: clock["now"])
     monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
-    monkeypatch.setattr(sys.modules["leasekeeper.keeper"], "_jittered", lambda base: base)
+    no_jitter(monkeypatch)
     sends, rebinds = [], []
     monkeypatch.setattr(k._nudge._capture, "send_arp_request",
                         lambda *a, **kw: sends.append(clock["now"]))
@@ -4263,7 +4263,7 @@ def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
     timeout on the fake clock. real_wait: the client's own reply wait runs instead, on a
     _ScriptedEvent (c._reply_ready)."""
     clock = _fake_clock(monkeypatch)
-    monkeypatch.setattr(sys.modules["leasekeeper.dhcpclient"], "_jittered", lambda base: base)
+    no_jitter(monkeypatch)
     c = _client(lk)
     capture = lk.BpfCapture("eth0", False, lambda _f: None, lambda _f: None)
     c.frames, c.kinds, c.replies = [], [], list(replies)
@@ -4371,8 +4371,7 @@ def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
     real node."""
     k = _nudge_keeper(lk, arp_nudge=30, vhid=254, default_route_mode="off")
     clock = _fake_clock(monkeypatch)
-    monkeypatch.setattr(sys.modules["leasekeeper.keeper"], "_jittered", lambda base: base)
-    monkeypatch.setattr(sys.modules["leasekeeper.dhcpclient"], "_jittered", lambda base: base)
+    no_jitter(monkeypatch)
     dhcp = k._dhcp
     k.requests, k.exchanges, k.replies, k.on_sleep = [], [], [], lambda: None
     k.ack = _reply(lk, lk.ACK, "100.64.4.7", lease=lease)

@@ -36,8 +36,11 @@ _real_clock = time.perf_counter   # taken at import: the tests replace time.mono
 
 
 def pytest_configure(config):
-    """Register the real_time marker."""
+    """Register the real_time marker, and make every warning an error: a ResourceWarning
+    is a socket or file left open, a DeprecationWarning is a break on a later Python.
+    Here and not in an ini file, so it holds whichever directory pytest starts from."""
     config.addinivalue_line("markers", "real_time: the test waits in real time on purpose")
+    config.addinivalue_line("filterwarnings", "error")
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -80,6 +83,25 @@ def _guarded_command(real, name, caught):
             pytest.fail(f"the plugin ran a real command the test did not stub: {caught[-1]}", pytrace=False)
         return real(cmd, *args, **kwargs)
     return guarded
+
+
+@pytest.fixture(autouse=True)
+def _close_keepers(monkeypatch):
+    """Close every Keeper a test built: each opens a wake socketpair in __init__, which
+    main() closes in production and a test usually does not. Left to the garbage
+    collector they surface as ResourceWarnings in whichever later test it runs in."""
+    keeper_cls = importlib.import_module("leasekeeper.keeper").Keeper
+    built = []
+    init = keeper_cls.__init__
+
+    def recording(self, *args, **kwargs):
+        built.append(self)
+        init(self, *args, **kwargs)
+    monkeypatch.setattr(keeper_cls, "__init__", recording)
+    yield
+    for keeper in built:
+        if hasattr(keeper, "_wake_w"):     # an __init__ that raised early has nothing open
+            keeper.close()
 
 
 def no_jitter(monkeypatch):

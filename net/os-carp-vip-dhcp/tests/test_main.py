@@ -7,15 +7,19 @@ import sys
 
 import pytest
 
+import lease_keeper
+import status
 from conftest import CHADDR_STR
+from leasekeeper.codec import option_problem
+from leasekeeper.constants import DhcpOpt, DhcpOptName
+from leasekeeper.dhcpclient import _fmt_client_id, _identity_options
 
 
 def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):
     """Wire lease_keeper.main() for a spy test on a non-FreeBSD host: a fake Keeper,
     a runnable capture backend, no-op signal wiring (with the POSIX-only SIGUSR
     numbers faked in), and a synthetic argv (with --iface/--chaddr unless iface_args is
-    False). Returns the module so the caller can also spy set_wakeup_fd."""
-    import lease_keeper  # noqa: E402  # pylint: disable=import-outside-toplevel
+    False)."""
     monkeypatch.setattr(lease_keeper, "_setup_logging", lambda _logfile: None)
     monkeypatch.setattr(lease_keeper, "Keeper", keeper_cls)
     monkeypatch.setattr(lease_keeper.BpfCapture, "unavailable_reason", staticmethod(lambda: None))
@@ -27,7 +31,6 @@ def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):
     ident = ["--iface", "eth0", "--chaddr", CHADDR_STR] if iface_args else []
     monkeypatch.setattr("sys.argv", [
         "lease_keeper", *ident, "--pidfile", "", "--hbfile", "", "--logfile", "", *argv_extra])
-    return lease_keeper
 
 
 def test_main_run_unregisters_wakeup_fd_before_close(monkeypatch):
@@ -50,7 +53,7 @@ def test_main_run_unregisters_wakeup_fd_before_close(monkeypatch):
         def close(self):
             events.append("close")
 
-    lease_keeper = _stub_main(monkeypatch, _FakeKeeper)
+    _stub_main(monkeypatch, _FakeKeeper)
     monkeypatch.setattr(lease_keeper.signal, "set_wakeup_fd", lambda fd: events.append(f"wakeupfd={fd}"))
     assert lease_keeper.main() == 0
     assert events == ["wakeupfd=7", "run", "wakeupfd=-1", "close"]
@@ -74,7 +77,7 @@ def test_main_once_closes_keeper_without_arming_wakeup_fd(monkeypatch):
         def close(self):
             events.append("close")
 
-    lease_keeper = _stub_main(monkeypatch, _FakeKeeper, "--once")
+    _stub_main(monkeypatch, _FakeKeeper, "--once")
     monkeypatch.setattr(lease_keeper.signal, "set_wakeup_fd", armed.append)
     assert lease_keeper.main() == 0
     assert events == ["claim_once", "close"]   # closed after the one-shot claim
@@ -89,7 +92,7 @@ _CONF_LINE = ("request=100.64.4.7|iface=vtnet0|chaddr=00:00:5e:00:01:fe|demote=0
 
 def _spy_main(monkeypatch, *argv, iface_args=False):
     """lease_keeper wired by _stub_main with a spy Keeper and no route(8) or wakeup-fd
-    side effects; returns (module, built) where built receives the Keeper's args and
+    side effects; returns `built`, which receives the Keeper's args and
     kwargs (stays empty when it was never built)."""
     built = {}
 
@@ -116,11 +119,11 @@ def _spy_main(monkeypatch, *argv, iface_args=False):
         def status(self):
             return None
 
-    lease_keeper = _stub_main(monkeypatch, _SpyKeeper, *argv, iface_args=iface_args)
+    _stub_main(monkeypatch, _SpyKeeper, *argv, iface_args=iface_args)
     monkeypatch.setattr(lease_keeper, "withdraw_unless_master", lambda *_a: None)   # no route(8)
     monkeypatch.setattr(lease_keeper, "VmacEgress", _SpyVmac)
     monkeypatch.setattr(lease_keeper.signal, "set_wakeup_fd", lambda _fd: None)
-    return lease_keeper, built
+    return built
 
 
 def _conf_main(monkeypatch, tmp_path, conf_text, *argv):
@@ -128,7 +131,7 @@ def _conf_main(monkeypatch, tmp_path, conf_text, *argv):
     command line) with a spy Keeper; returns (exit code, built as in _spy_main)."""
     conf = tmp_path / "keeper.conf"
     conf.write_text(conf_text)
-    lease_keeper, built = _spy_main(monkeypatch, "--conf", str(conf), *argv)
+    built = _spy_main(monkeypatch, "--conf", str(conf), *argv)
     return lease_keeper.main(), built
 
 
@@ -240,7 +243,6 @@ def test_daemon_reads_every_keeper_conf_key():
     # The daemon's key map is the only place a keeper.conf field becomes a setting: a
     # key the template emits but the map lacks would be ignored silently. "demote" is
     # read only by the CARP status hook.
-    import lease_keeper  # noqa: E402  # pylint: disable=import-outside-toplevel
     template = os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "service",
                             "templates", "OPNsense", "CarpVipDhcp", "keeper.conf")
     with open(template, encoding="utf-8") as f:
@@ -258,7 +260,7 @@ def test_main_missing_record_exits_for_a_retry(monkeypatch, tmp_path, conf_text)
     conf = tmp_path / "keeper.conf"
     if conf_text is not None:
         conf.write_text(conf_text)
-    lease_keeper, built = _spy_main(monkeypatch, "--conf", str(conf), "--keeper-id", "100_64_4_7")
+    built = _spy_main(monkeypatch, "--conf", str(conf), "--keeper-id", "100_64_4_7")
     with pytest.raises(SystemExit) as exc:
         lease_keeper.main()
     assert exc.value.code == lease_keeper.EXIT_NO_RECORD
@@ -267,7 +269,7 @@ def test_main_missing_record_exits_for_a_retry(monkeypatch, tmp_path, conf_text)
 
 @pytest.mark.parametrize("argv", [("--conf", "keeper.conf"), ("--keeper-id", "100_64_4_7")])
 def test_main_conf_and_keeper_id_go_together(monkeypatch, argv):
-    lease_keeper, built = _spy_main(monkeypatch, *argv)
+    built = _spy_main(monkeypatch, *argv)
     with pytest.raises(SystemExit) as exc:
         lease_keeper.main()
     assert exc.value.code == 2 and not built
@@ -288,7 +290,7 @@ def test_main_runs_with_an_older_supervisors_full_command_line(monkeypatch):
     # A daemon(8) supervisor started by an older version respawns this script with
     # every setting on its command line (and --capture-backend); until the upgrade
     # restarts it, that must still run with the same settings.
-    lease_keeper, built = _spy_main(
+    built = _spy_main(
         monkeypatch, "--request", "100.64.4.7", "--vhid", "254", "--follow",
         "--client-id=user@isp", "--arp-nudge", "120", "--default-route-mode=enforce",
         "--backup-egress", "--backup-egress-form=prefixes", "--backup-egress-prefixes", "1.0.0.0/8",
@@ -312,7 +314,7 @@ def test_main_invalid_arp_nudge_in_conf_turns_the_nudge_off(monkeypatch, tmp_pat
 def test_main_without_conf_still_needs_iface_and_chaddr(monkeypatch):
     # Manual runs without --conf keep the old CLI; with no interface/chaddr at all the
     # daemon refuses to start.
-    lease_keeper, built = _spy_main(monkeypatch)
+    built = _spy_main(monkeypatch)
     with pytest.raises(SystemExit) as exc:
         lease_keeper.main()
     assert exc.value.code == 2 and not built
@@ -322,7 +324,6 @@ def test_model_client_identifier_choices_match_the_daemon():
     # The model's Client identifier choices (and its default for new keepers) must be
     # exactly the cidmode values the daemon knows, or a keeper would start with a
     # configuration error instead of its identity.
-    import lease_keeper  # noqa: E402  # pylint: disable=import-outside-toplevel
     model = os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "mvc", "app",
                          "models", "OPNsense", "CarpVipDhcp", "CarpVipDhcp.xml")
     with open(model, encoding="utf-8") as f:
@@ -380,10 +381,6 @@ def _daemon_identity(kwargs):
     built: its own configuration error, else the option check it runs at start
     (keeper.dhcp_options_check), and the 61 it then sends (as DhcpClient.client_id:
     the identity field's, else the one in Send Options)."""
-    # pylint: disable=import-outside-toplevel
-    from leasekeeper.codec import option_problem
-    from leasekeeper.constants import DhcpOpt, DhcpOptName
-    from leasekeeper.dhcpclient import _identity_options
     id_opts = _identity_options(kwargs["vendor_class"], kwargs["client_id"], kwargs["hostname"],
                                 "00:00:5e:00:01:fe")
     problem = kwargs["config_error"] or option_problem(id_opts, kwargs["send_opts"])
@@ -396,8 +393,6 @@ def _daemon_identity(kwargs):
 def test_status_page_agrees_with_the_daemon(monkeypatch, tmp_path, fields):
     # The status page shows "invalid" for exactly what the daemon refuses, "none"
     # when it sends no option 61, and otherwise the option 61 it sends.
-    import status  # noqa: E402  # pylint: disable=import-outside-toplevel
-    from leasekeeper.dhcpclient import _fmt_client_id  # pylint: disable=import-outside-toplevel
     base = "request=100.64.4.7|iface=vtnet0|chaddr=00:00:5e:00:01:fe|vhid=254|hostname=fw1"
     line = f"{base}|{fields}" if fields else base
     rc, built = _conf_main(monkeypatch, tmp_path, line, "--keeper-id", "100_64_4_7")
@@ -423,7 +418,6 @@ def test_enum_args_accept_unknown_value_without_argparse_rejection():
     # PARSE (main() coerces it to a safe default), not exit 2 -- which daemon(8) -r
     # would turn into a crash loop. This pins the contract the coerce tests assume,
     # so a future re-add of choices= (which those tests would not catch) fails here.
-    import lease_keeper  # pylint: disable=import-outside-toplevel
     a = lease_keeper._build_arg_parser().parse_args(
         ["--iface", "eth0", "--chaddr", CHADDR_STR, "--request", "100.64.4.7",
          "--default-route-mode", "bogus", "--backup-egress-form", "bogus"])
@@ -434,7 +428,6 @@ def test_enum_args_accept_unknown_value_without_argparse_rejection():
 def test_split_prefixes_accepts_commas_and_whitespace():
     # the model mask and docs allow both separators; a space-separated list must not
     # collapse into one invalid token (which would install neither route).
-    import lease_keeper  # noqa: E402  # pylint: disable=import-outside-toplevel
     both = ("192.0.2.0/24", "198.51.100.0/24")
     assert lease_keeper._split_prefixes("192.0.2.0/24 198.51.100.0/24") == both   # spaces
     assert lease_keeper._split_prefixes("192.0.2.0/24,198.51.100.0/24") == both   # commas
@@ -447,7 +440,6 @@ def test_duplicate_start_guards_before_any_withdraw(monkeypatch):
     # guard, so a duplicate start (pidfile held by the live owner) exits "already
     # running" WITHOUT deleting the owner's live default. Assert the guard fires and
     # no withdraw happens before it.
-    import lease_keeper  # noqa: E402  # pylint: disable=import-outside-toplevel
     calls = []
 
     def fake_guard(_path):

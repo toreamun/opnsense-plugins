@@ -7,6 +7,7 @@ import pytest
 
 from keeper_helpers import (
     _RecordingReconciler, _RecordingVmac, _ifc, _keeper, _nudge_keeper, _reply, _unanswered_client)
+from leasekeeper.carp import RoleWatcher
 
 
 def test_probe_carp_master_true_without_vhid(lk, monkeypatch):
@@ -21,7 +22,6 @@ def test_probe_carp_master_true_without_vhid(lk, monkeypatch):
 def test_role_watcher_retries_a_failed_promotion_and_reports_changes():
     # A promotion whose side effects raise is not committed, so the next poll fires it
     # again; on_change runs once per committed transition, never on the first role.
-    from leasekeeper.carp import RoleWatcher  # pylint: disable=import-outside-toplevel
     calls = []
 
     def promote():

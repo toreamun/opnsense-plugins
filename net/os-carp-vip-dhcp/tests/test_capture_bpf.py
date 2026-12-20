@@ -7,6 +7,7 @@ import struct
 import types
 
 from keeper_helpers import _keeper
+from leasekeeper import capture_bpf
 
 
 def test_read_loop_uses_its_own_buflen_arg(lk, monkeypatch):
@@ -30,7 +31,6 @@ def test_read_loop_uses_its_own_buflen_arg(lk, monkeypatch):
 def _bpf_ioctls(lk, monkeypatch, fail_req=None):
     """Patch capture_bpf's fcntl with an ioctl recorder; returns the list of
     (request, argument) calls. fail_req raises EINVAL for that request."""
-    from leasekeeper import capture_bpf  # pylint: disable=import-outside-toplevel
     calls = []
 
     def _ioctl(_fd, req, arg=None):

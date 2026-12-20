@@ -381,7 +381,7 @@ def test_confirm_renew_makes_the_hold_loop_renew_at_once(lk, monkeypatch, tmp_pa
     slept = []
     monkeypatch.setattr(k, "_sleep_interruptible", lambda secs: slept.append(secs) or True)
     k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())   # first sighting: renew asked
-    assert not calls and k._hold_lease(3600) is True and not slept
+    assert not calls and k._bound_lease_pass().hold_lease(3600) is True and not slept
     k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())   # the early renew's answer
     assert calls == [("100.64.4.7", "100.64.4.7", ["-", "-", "21"])]
 

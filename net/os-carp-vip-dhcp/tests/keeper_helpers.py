@@ -166,7 +166,7 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
         clock["now"] += lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT   # no answer to any attempt
         return False
     monkeypatch.setattr(k, "_sleep_interruptible", sleep)
-    monkeypatch.setattr(k, "_hold_lease", lambda _secs: True)   # T1 reached
+    monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", lambda _pass, _secs: True)   # T1 reached
     monkeypatch.setattr(k._dhcp, "timing", lambda: (0, window, "test"))
     monkeypatch.setattr(k._dhcp, "renew", renew)
     return k, clock, sends, rebinds

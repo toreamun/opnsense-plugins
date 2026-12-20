@@ -49,7 +49,8 @@ Row R2 of the matrix below would have shown the empty cells.
 
 ## Keeper (`leasekeeper/keeper.py`)
 
-State of the code in 1.19.3, filled by reading the code. Rows are the places the
+State of the code in 1.19.3, filled by reading the code (the names are the current ones: the
+bound-lease pass has since moved to `renewal.py` unchanged). Rows are the places the
 daemon waits; the loop head is `_maintain_step`, which every row except R6 and R7 returns to
 after each transition. **T** marks a cell a test under `net/os-carp-vip-dhcp/tests/` drives through the
 real loop; every other cell is read only and still needs a test or a bench run.
@@ -58,8 +59,8 @@ real loop; every other cell is read only and still needs a test or a bench run.
 
 | Row | State | Where time passes |
 |---|---|---|
-| R1 | Bound master, waiting for T1 | `_hold_lease`: `_sleep_interruptible` (up to 30 s, to a deadline taken once), then `_maintenance_tick()`; at T1 on the lease clock the RENEW exchange (`renew`, up to 3 x 3 s) |
-| R2 | Bound master, RENEW failed, REBIND until T2 | `_rebind` loop: `_sleep_interruptible` (~10 s, jittered), then `_maintenance_tick(pulse=False)`, then the REBIND exchange (`renew`, up to 3 x 3 s); a loop that wakes past T2 goes straight to one REBIND, one past the expiry drops the lease without a send (`_renew_or_rebind`) |
+| R1 | Bound master, waiting for T1 | `BoundLeasePass.hold_lease` (`renewal.py`): `_sleep_interruptible` (up to 30 s, to a deadline taken once), then `_maintenance_tick()`; at T1 on the lease clock the RENEW exchange (`renew`, up to 3 x 3 s) |
+| R2 | Bound master, RENEW failed, REBIND until T2 | `BoundLeasePass._rebind` loop: `_sleep_interruptible` (~10 s, jittered), then `_maintenance_tick(pulse=False)`, then the REBIND exchange (`renew`, up to 3 x 3 s); a loop that wakes past T2 goes straight to one REBIND, one past the expiry drops the lease without a send (`_renew_or_rebind`) |
 | R3 | Passive backup | `_passive_backup_step`: forgets the lease's age, `_maintenance_tick(master=False)`, then `_sleep_interruptible(30, poll_link=False)` |
 | R4 | Configuration error (any role) | `_config_error_step`: `_maintenance_tick(master=role)`, then `_sleep_interruptible(30, poll_link=False)` |
 | R5 | Unbound master or unknown role: acquire and backoff | loop head: `_acquire_step` (one DORA, or the hold while there is no carrier), the default withdrawn if it did not bind, then `_unbound_wait` (`_wait_unbound`: the hold, 10 s, or the backoff, 10 to 45 s) |

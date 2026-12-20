@@ -70,6 +70,7 @@ class DhcpSend(NamedTuple):
     ciaddr: str
     flags: int
     options: list
+    secs: int = 0      # BOOTP 'secs': seconds since the exchange began (0 in a RELEASE)
 
 
 # Static BPF capture filter: DHCP (broadcast OFFER/ACK) + ARP replies to our nudge

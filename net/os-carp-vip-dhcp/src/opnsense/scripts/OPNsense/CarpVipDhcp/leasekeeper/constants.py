@@ -156,6 +156,8 @@ RENEW_TIMEOUT = 3          # wait for an ACK during renew
 ATTEMPT_BACKOFF_CAP = 8    # max wait between acquire attempts
 SEND_RETRY_DELAY = 2       # wait after a failed packet send before retrying
 REBIND_POLL_STEP = 10      # how often to re-try RENEW during the REBIND window
+REBIND_PROGRESS_INTERVAL = 900   # at most one INFO line per this many seconds while REBIND goes unanswered
+REPLY_LOG_INTERVAL = 600   # at most one INFO line per this many seconds about an out-of-turn reply
 REDORA_MIN = 10            # initial wait after a failed acquire; also the hold-poll cadence while no carrier
 # Caps worst-case re-acquire lag at ~45s even if the link-return fast path (below)
 # is missed; the backoff doubles 10 -> 20 -> 40 -> 45.

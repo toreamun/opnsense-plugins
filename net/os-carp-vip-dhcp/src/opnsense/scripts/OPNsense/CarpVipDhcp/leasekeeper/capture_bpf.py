@@ -277,7 +277,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
 
     def send_dhcp(self, msg):
         """Broadcast one DHCP client message (a DhcpSend) as raw encoded frames."""
-        payload = _encode_bootp_request(msg.chaddr, msg.xid, msg.ciaddr, msg.flags, msg.options)
+        payload = _encode_bootp_request(msg.chaddr, msg.xid, msg.ciaddr, msg.flags, msg.options, secs=msg.secs)
         dgram = _encode_ipv4_udp(msg.ip_src, msg.ip_dst, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, payload)
         self._write(_encode_ether(ETHER_BROADCAST, msg.eth_src, ETHERTYPE_IPV4, dgram))
 

@@ -407,3 +407,37 @@ def test_bpf_filter_drops_other_vlans_and_other_traffic(lk):
         assert _run_bpf(lk._BPF_FILTER, _tagged(frame, vid=1)) == 0        # a real VLAN's traffic
         assert _run_bpf(lk._BPF_FILTER, _tagged(frame, vid=4095, pcp=7)) == 0
         assert _run_bpf(lk._BPF_FILTER, _tagged(frame)[:17]) == 0          # cut inside the tag
+
+
+# ---- BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): carried, and clamped to 16 bits ----
+
+def _secs_field(payload):
+    return struct.unpack("!H", payload[8:10])[0]
+
+
+def test_bootp_request_carries_secs(lk):
+    assert _secs_field(lk._encode_bootp_request(CHADDR, 1, "0.0.0.0", 0, [], secs=7)) == 7
+    assert _secs_field(lk._encode_bootp_request(CHADDR, 1, "0.0.0.0", 0, [])) == 0
+
+
+def test_bootp_request_secs_is_capped_and_never_overflows(lk):
+    # A renewal round of a 72 hour lease runs past the 18.2 hours the field holds; the
+    # encoder must clamp, or struct.pack raises and the keeper stops sending.
+    for secs, want in ((65535, 65535), (65536, 65535), (200000, 65535), (-5, 0)):
+        assert _secs_field(lk._encode_bootp_request(CHADDR, 1, "0.0.0.0", 0, [], secs=secs)) == want
+
+
+# ---- option 51 (RFC 2132 9.2: length 4): a short one is absent, a long one is cut ----
+
+def test_a_short_lease_time_option_is_read_as_absent(lk):
+    # guard: passes today, as dhclient (dhclient.c:806-810): the ACK is used without it.
+    for length in (1, 2, 3):
+        raw = bytes([53, 1, 5, 51, length]) + b"\x00\x01\x51"[:length] + bytes([255])
+        names = [n for n, _ in lk._decode_dhcp_options(raw)]
+        assert lk.DhcpOptName.LEASE_TIME not in names and lk.DhcpOptName.MESSAGE_TYPE in names
+
+
+def test_a_long_lease_time_option_is_read_by_its_first_four_bytes(lk):
+    # guard: passes today.
+    raw = bytes([53, 1, 5, 51, 5, 0, 0, 1, 0x2C, 9, 255])
+    assert (lk.DhcpOptName.LEASE_TIME, 300) in lk._decode_dhcp_options(raw)

@@ -532,6 +532,63 @@ def test_enforce_mismatch_refused(lk, caplog):
     assert "IP mismatch" in msg and "another client identity" in msg
 
 
+def _mismatched_keeper(lk, tmp_path, master=True):
+    """An enforce keeper whose DORA was just handed another address (refused)."""
+    hb = tmp_path / "hb"
+    keeper = _keeper(lk, follow=False, hbfile=str(hb))
+    keeper._role.was_master = master
+    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.release = lambda *a: None
+    keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True)
+    return keeper, hb
+
+
+@pytest.mark.parametrize("master", [True, None])
+def test_a_refused_address_stays_in_the_heartbeat_until_an_ack_replaces_it(lk, tmp_path, master):
+    # The CARP hook and the status banner read MISMATCH from the heartbeat file. Every
+    # later heartbeat (the next acquire step, the tick) must keep it there, not only the
+    # one written at the refusal, on a master and while the role is not yet known.
+    keeper, hb = _mismatched_keeper(lk, tmp_path, master)
+    for _ in range(3):
+        keeper._hb()
+        assert hb.read_text().split()[1:] == ["MISMATCH", "got=100.64.4.60", "want=100.64.4.7"]
+
+
+def test_a_mismatch_ends_when_the_node_is_a_confirmed_backup(lk, tmp_path):
+    # An enforce backup sends no DHCP and does not act on the peer's ACKs, so it could
+    # never replace the mark: kept, it would leave the node ineligible until the keeper
+    # restarts, and a later real loss on the master would find no eligible peer. The
+    # demotion the mismatch asked for has happened; the master's keeper reports the rest.
+    keeper, hb = _mismatched_keeper(lk, tmp_path)
+    keeper._role.was_master = False
+    keeper._hb()
+    assert "MISMATCH" not in hb.read_text()
+    keeper._role.was_master = True                  # promoted again: not marked until refused again
+    keeper._hb()
+    assert "MISMATCH" not in hb.read_text()
+
+
+def test_an_ack_for_the_requested_address_clears_the_mismatch(lk, tmp_path):
+    keeper, hb = _mismatched_keeper(lk, tmp_path)
+    keeper._dhcp.adopt(_ack(lk, "100.64.4.7"))      # the reservation is right again
+    keeper._hb()
+    assert "MISMATCH" not in hb.read_text()
+    assert "bound=100.64.4.7" in hb.read_text()
+
+
+def test_a_renewal_handed_another_address_keeps_the_mismatch_while_the_lease_is_held(lk, tmp_path):
+    # A RENEW answered with another address keeps the held lease (no release): holding
+    # the requested address is no proof the server is right again; only a later ACK is.
+    hb = tmp_path / "hb"
+    keeper = _keeper(lk, follow=False, hbfile=str(hb))
+    keeper._role.was_master = True
+    keeper._dhcp.adopt(_ack(lk, "100.64.4.7"))
+    keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "RENEW", False)
+    assert keeper._dhcp.binding.yiaddr == "100.64.4.7"
+    keeper._hb()
+    assert "MISMATCH" in hb.read_text()
+
+
 # ---- observed peer ACK: converge follow from the peer's exchange (single-ip s.3) ----
 
 def _observe_keeper(lk, tmp_path):

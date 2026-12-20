@@ -157,6 +157,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # A configuration error stops all DHCP (_config_error_step); logged here.
         problem, size = dhcp_options_check(id_opts, send_opts, request_codes)
         self._config_error = config_error or problem
+        # (got, want, acks_taken) of a refused address, kept in the heartbeat (_hb_mismatch).
+        self._mismatch = None
         if self._config_error is not None:
             LOG.error("configuration error: %s -- the keeper sends no DHCP until the keeper "
                       "settings are fixed", self._config_error)
@@ -284,7 +286,15 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     # ---- heartbeat / status file ----
 
     def _hb(self):
-        """Rewrite the heartbeat file from the current state (format: heartbeat.py)."""
+        """Rewrite the heartbeat file from the current state (format: heartbeat.py).
+        A refused address (enforce) stays as the MISMATCH line until a later ACK is
+        adopted or the node is a confirmed backup; see _hb_mismatch."""
+        if self._mismatch is not None:
+            got, want, acks = self._mismatch
+            if self._dhcp.acks_taken == acks and self._role.was_master is not False:
+                write_heartbeat(self._cfg.hbfile, mismatch_line(time.time(), got, want))
+                return
+            self._mismatch = None
         t1, t2, src = self._dhcp.timing()
         now = time.time()
         nudge = None
@@ -354,7 +364,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         return self._dhcp.binding.yiaddr
 
     def _hb_mismatch(self, got, want):
-        # Write a clear marker into the heartbeat file so a supervisor/human sees the mismatch.
+        """The server handed another address than the reservation (enforce): the CARP
+        hook and the status banner read MISMATCH from the heartbeat file, so it stays
+        there through every later heartbeat until an ACK is adopted. In enforce mode an
+        adopted ACK is one for the requested address (another goes through here), so
+        that ACK is the proof the server is right again; holding the requested address
+        is not (a RENEW handed another address keeps the held lease). It also ends when
+        the node is a confirmed backup: a backup sends no DHCP and could never replace
+        it, so it would stay ineligible until the keeper restarts, and the demotion the
+        mismatch asked for has happened."""
+        self._mismatch = (got, want, self._dhcp.acks_taken)
         write_heartbeat(self._cfg.hbfile, mismatch_line(time.time(), got, want))
 
     def _on_changed_address(self, got, rx, phase, release_on_enforce):

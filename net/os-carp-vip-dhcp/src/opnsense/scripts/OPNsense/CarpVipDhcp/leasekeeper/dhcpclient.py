@@ -226,6 +226,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.binding = Lease()         # the held (or last-held) DHCP binding
         self._tried_reboot = False     # the first acquire tries INIT-REBOOT before a full DISCOVER
         self.ended_as_backup = False   # the last acquire ended because this node is a backup
+        self.acks_taken = 0            # ACKs adopted as lease state (a refused address is not)
 
         self._rx = None                # latest DhcpReply snapshot (set via feed(), sniffer thread)
         self._reply_ready = threading.Event()
@@ -401,6 +402,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.binding.acquired_at = time.monotonic() if sent_at is None else sent_at
         self.round.active = False   # an ACK taken ends a renewal round
         self._temporary_logged = False   # a real lease: log the next temporary one again
+        self.acks_taken += 1
         if rx.server_id and _sane_ipv4(rx.server_id):
             self.binding.server = rx.server_id
         # An ACK without a usable option 51 (missing, or shorter than its 4 octets and

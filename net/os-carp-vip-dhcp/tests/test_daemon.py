@@ -1445,7 +1445,7 @@ def test_watchdog_redrives_stalled_follow(lk, tmp_path, monkeypatch):
     att = keeper._follow._attempt
     att.follow_from = "100.64.4.7"
     att.followed_ip = "100.64.4.60"
-    att.fired_at = 0.0                                     # long past the retry deadline
+    att.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1   # past the retry deadline
     keeper._follow.watchdog()
     assert calls and calls[0][:4] == ["/usr/local/sbin/configctl", "-d", "carpvipdhcp", "follow_update"]
     assert calls[0][4:6] == ["100.64.4.7", "100.64.4.60"]   # re-driven old -> new
@@ -1462,7 +1462,7 @@ def test_watchdog_waits_within_deadline(lk, tmp_path, monkeypatch):
     att = keeper._follow._attempt
     att.follow_from = "100.64.4.7"
     att.followed_ip = "100.64.4.60"
-    att.fired_at = time.time()                             # just fired -> inside the deadline
+    att.fired_at = time.monotonic()                        # just fired -> inside the deadline
     keeper._follow.watchdog()
     assert not calls                                       # no premature re-drive
 
@@ -1794,7 +1794,7 @@ def test_maintain_step_demotion_publishes_backup_role_not_stale_demote_ok(lk, tm
     keeper = _keeper(lk, vhid=199, hbfile=str(hb))
     keeper._was_master = True
     keeper._dhcp.binding.yiaddr = None
-    keeper._unbound_master_since = time.time() - (lk.DEMOTE_GRACE + 5)   # was demote-worthy as master
+    keeper._unbound_master_since = time.monotonic() - (lk.DEMOTE_GRACE + 5)   # was demote-worthy as master
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: False)     # CARP just demoted us
     monkeypatch.setattr(keeper, "_sleep_interruptible", lambda *a, **kw: True)
     keeper._maintain_step()
@@ -5089,3 +5089,71 @@ def test_wake_ups_do_not_shorten_an_interruptible_sleep(lk, monkeypatch):
     start = clock["now"]
     assert k._sleep_interruptible(30) is True
     assert clock["now"] - start >= 30
+
+
+# ---- a step of the wall clock (NTP, an RTC set at boot) moves no internal deadline ----
+
+def _wall_clock(monkeypatch):
+    """Put time.time under the test's control: the wall clock is `.now`, stepped by the
+    test; the monotonic clock keeps running as it does."""
+    wall = types.SimpleNamespace(now=1_800_000_000.0)
+    monkeypatch.setattr(time, "time", lambda: wall.now)
+    return wall
+
+
+def test_a_wall_clock_step_forward_does_not_end_the_demote_grace(lk, tmp_path, monkeypatch):
+    # A master that has just lost its lease (or was just promoted) is inside the acquire
+    # grace. The wall clock stepping forward (NTP after boot) must not end that grace: the
+    # hook would demote a master in the middle of a normal acquire.
+    wall = _wall_clock(monkeypatch)
+    hb = tmp_path / "hb"
+    keeper = _keeper(lk, vhid=199, hbfile=str(hb))
+    keeper._was_master = True
+    keeper._dhcp.binding.yiaddr = None
+    keeper._hb()
+    wall.now += 3600
+    keeper._hb()
+    assert " demote_ok=0" in hb.read_text()
+
+
+def test_a_wall_clock_step_back_does_not_extend_the_demote_grace(lk, tmp_path, monkeypatch):
+    wall = _wall_clock(monkeypatch)
+    hb = tmp_path / "hb"
+    keeper = _keeper(lk, vhid=199, hbfile=str(hb))
+    keeper._was_master = True
+    keeper._dhcp.binding.yiaddr = None
+    keeper._hb()
+    keeper._unbound_master_since -= lk.DEMOTE_GRACE + 5   # the grace has passed...
+    wall.now -= 3600                                      # ...and the clock was set back
+    keeper._hb()
+    assert " demote_ok=1" in hb.read_text()
+
+
+def test_a_wall_clock_step_forward_does_not_redrive_a_follow_early(lk, tmp_path, monkeypatch):
+    # The watchdog re-drives a follow whose restart has not come FOLLOW_RETRY_DEADLINE after
+    # it was fired; a clock step is no time passing.
+    wall = _wall_clock(monkeypatch)
+    keeper = _keeper(lk, follow=True)
+    keeper._follow._state_file = str(tmp_path / "follow_state")
+    calls = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+    keeper._follow._attempt.gw_args = []
+    keeper._follow._attempt.follow_from = "100.64.4.7"
+    keeper._follow._attempt.followed_ip = "100.64.4.60"
+    keeper._follow._fire_follow_update("100.64.4.7", "100.64.4.60")
+    fired = len(calls)
+    wall.now += 3600
+    keeper._follow.watchdog()
+    assert len(calls) == fired                            # not re-driven
+
+
+def test_a_wall_clock_set_back_does_not_hold_the_follow_throttle(lk, tmp_path, monkeypatch):
+    # The throttle's stamp is wall-clock time in a file, so it survives the restart a
+    # follow causes. Set back by a day, the clock would throttle every follow for that
+    # day; a stamp in the future reads as the interval having passed (one follow, which
+    # stamps the file again).
+    wall = _wall_clock(monkeypatch)
+    keeper = _follow_keeper(lk, tmp_path)
+    keeper._follow._record_follow()
+    wall.now -= 86400
+    assert keeper._follow._throttled("RENEW", "follow") is False

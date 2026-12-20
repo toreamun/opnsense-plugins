@@ -302,7 +302,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             nudge = (self._nudge.last_nudge, self._nudge.last_reply, self._nudge_target())
         write_heartbeat(self._cfg.hbfile, heartbeat_line(Heartbeat(
             now=now, bound=self._held_address(), lease=self._dhcp.binding.lease_secs,
-            t1=t1, t2=t2, src=src, master=self._role.was_master, demote_ok=self._demote_ok(now),
+            t1=t1, t2=t2, src=src, master=self._role.was_master, demote_ok=self._demote_ok(time.monotonic()),
             nudge=nudge, pcperr=self._capture.vlan_pcp_error,
             config_error=self._config_error is not None, vmac=self._vmac.status())))
 
@@ -343,7 +343,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _demote_ok(self, now):
         """The demote_ok heartbeat token: bridges the current binding (a lease is held)
-        to the RoleWatcher, which owns the master-and-lease-less grace."""
+        to the RoleWatcher, which owns the master-and-lease-less grace. `now` is the
+        monotonic clock: a step of the wall clock neither ends nor extends the grace."""
         return self._role.demote_ok(now, self._dhcp.binding.yiaddr is not None)
 
     def _on_carp_promote(self):

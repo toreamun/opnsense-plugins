@@ -366,7 +366,11 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         """True (and say so) while the last follow is under MIN_FOLLOW_INTERVAL old:
         the spoof/flap-storm damper shared by a follow and a network update."""
         waited = time.time() - self._last_follow_time()
-        if waited < MIN_FOLLOW_INTERVAL:
+        # The stamp is wall-clock time (it must survive the restart a follow causes). A
+        # stamp in the future means the clock was set back since: read it as the interval
+        # having passed, or every follow would wait until the clock caught up with it.
+        # That lets one follow through, and the follow stamps the file again.
+        if 0 <= waited < MIN_FOLLOW_INTERVAL:
             LOG.warning("%s: %s throttled (%.0fs < %ds) -- deferring", phase, what, waited, MIN_FOLLOW_INTERVAL)
             return True
         return False
@@ -450,7 +454,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         stalled follow without tripping the followed_ip equality guard."""
         # gw_args: see _FollowAttempt and NO_CHANGE.
         self._dispatch(old_ip, new_ip, self._attempt.gw_args)
-        self._attempt.fired_at = time.time()
+        self._attempt.fired_at = time.monotonic()   # a wall-clock step is no time passing
 
     def watchdog(self):
         """Re-drive a follow that never took effect. After a successful follow,
@@ -461,7 +465,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         att = self._attempt
         if not (self.follow and att.followed_ip and att.follow_from):
             return
-        if time.time() - att.fired_at < FOLLOW_RETRY_DEADLINE:
+        if time.monotonic() - att.fired_at < FOLLOW_RETRY_DEADLINE:
             return
         if att.follow_from == att.followed_ip:
             # A network-only update that keeps failing (e.g. the gateway is not in

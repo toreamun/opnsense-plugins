@@ -121,3 +121,10 @@ def test_one_failed_keeper_among_several_demotes(tmp_path):
 def test_a_daemon_older_than_demote_ok_is_judged_by_its_role_and_lease(tmp_path, hb, code):
     # During an upgrade a pre-1.14 daemon may still write the heartbeat.
     assert _run(tmp_path, _record(), hb) == code
+
+
+@pytest.mark.parametrize("hb", ["", "\n", "   \n"])
+def test_an_empty_heartbeat_demotes_as_a_missing_one_does(tmp_path, hb):
+    # The keeper writes the file atomically, so an empty one is damage from outside (a
+    # full disk, a truncation): it says nothing about the lease and must not read as fine.
+    assert _run(tmp_path, _record(), hb) == 1

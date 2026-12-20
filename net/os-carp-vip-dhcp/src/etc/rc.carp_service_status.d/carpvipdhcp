@@ -46,6 +46,10 @@ while IFS= read -r line || [ -n "${line}" ]; do
     age=$(( now - mtime ))
     [ "${age}" -le "${MAX_AGE}" ] || exit 1
     content=$(cat "${hb}" 2>/dev/null)
+    # An empty or unreadable heartbeat says nothing about the lease. The keeper writes it
+    # atomically, so this is damage from outside (a full disk, a truncation): fail closed,
+    # as for a missing file.
+    case "${content}" in *[![:space:]]*) : ;; *) exit 1 ;; esac
     # A lease MISMATCH (ISP handed a different IP than the reserved VIP) is a fault
     # on either role, so judge it before the demote logic (as the status page does).
     # Its heartbeat carries no master= token, and the fail-stop is wanted on both.

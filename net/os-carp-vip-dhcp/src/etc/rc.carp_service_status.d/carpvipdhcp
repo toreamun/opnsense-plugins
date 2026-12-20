@@ -56,6 +56,9 @@ while IFS= read -r line || [ -n "${line}" ]; do
     # on either role, so judge it before the demote logic (as the status page does).
     # Its heartbeat carries no master= token, and the fail-stop is wanted on both.
     case "${content}" in *MISMATCH*) exit 1 ;; esac
+    # A configuration error stops all DHCP: a master cannot hold the lease, and a backup
+    # could not take it if promoted, so neither is eligible.
+    case "${content}" in *" cfgerr=1"*) exit 1 ;; esac
     # A 1.14+ daemon owns the demote timing (the acquire grace) and publishes
     # demote_ok: the hook just obeys it. demote_ok=1 means this node is the CARP
     # master AND has been unable to hold the requested lease past the grace, so a

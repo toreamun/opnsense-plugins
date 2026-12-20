@@ -136,3 +136,10 @@ def test_a_stopped_or_hung_keeper_demotes_after_ten_minutes(tmp_path, age, code)
     # its backoff, a few minutes at worst. 600 s, the age the status banner calls stalled,
     # means the keeper is stopped or hung; an hour left a dead keeper's node eligible.
     assert _run(tmp_path, _record(), BOUND_MASTER, age=age) == code
+
+
+@pytest.mark.parametrize("hb", [BACKUP, BACKUP.replace("master=0", "master=1")])
+def test_a_configuration_error_demotes_on_either_role(tmp_path, hb):
+    # A keeper with a configuration error sends no DHCP, so a backup in that state could
+    # not take the lease if it were promoted: it must not be eligible for the master role.
+    assert _run(tmp_path, _record(), hb.replace("\n", " cfgerr=1\n")) == 1

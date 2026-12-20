@@ -674,7 +674,7 @@ def test_maintain_gate_reconciles_on_the_raw_probe_before_a_blocking_acquire(lk,
     # A probe glitch (None) substitutes the last known role for the transmit gate, but
     # the rewrite gets the RAW None: an unknown role must never build.
     keeper = _keeper(lk, vhid=254)
-    keeper._was_master = True
+    keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
     order = []
     keeper._vmac = _RecordingVmac(order)

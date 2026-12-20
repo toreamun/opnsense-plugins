@@ -130,10 +130,10 @@ def test_hb_master_token_reflects_carp_role(lk, tmp_path):
     # heartbeat must carry the current CARP role.
     hb = tmp_path / "hb"
     keeper = _nudge_keeper(lk, vhid=199, hbfile=str(hb))
-    keeper._was_master = True
+    keeper._role.was_master = True
     keeper._hb()
     assert " master=1" in hb.read_text()
-    keeper._was_master = False
+    keeper._role.was_master = False
     keeper._hb()
     assert " master=0" in hb.read_text()
 
@@ -151,7 +151,7 @@ def test_hb_bound_only_off_a_backup(lk, tmp_path, was_master, bound):
     hb = tmp_path / "hb"
     keeper = _keeper(lk, vhid=254, hbfile=str(hb))
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
-    keeper._was_master = was_master
+    keeper._role.was_master = was_master
     keeper._hb()
     assert _hb_fields(hb)["bound"] == bound
     assert keeper._dhcp.binding.yiaddr == "100.64.4.7"       # the hint itself is kept
@@ -179,7 +179,7 @@ def test_hb_no_master_token_before_first_probe(lk, tmp_path):
     # omitted and the banner reads that as "not confirmed master", not judging arpok.
     hb = tmp_path / "hb"
     keeper = _nudge_keeper(lk, vhid=199, hbfile=str(hb))
-    assert keeper._was_master is None
+    assert keeper._role.was_master is None
     keeper._hb()
     assert "master=" not in hb.read_text()
 
@@ -189,7 +189,7 @@ def test_hb_master_token_true_without_vhid(lk, tmp_path):
     # is a real signal the banner must judge: the role is seeded True and emitted.
     hb = tmp_path / "hb"
     keeper = _nudge_keeper(lk, hbfile=str(hb))   # _keeper builds with no vhid
-    assert keeper._was_master is True
+    assert keeper._role.was_master is True
     keeper._hb()
     assert " master=1" in hb.read_text()
 
@@ -202,20 +202,20 @@ def test_hb_demote_ok_only_for_lease_less_master_past_grace(lk, tmp_path):
     keeper = _keeper(lk, vhid=199, hbfile=str(hb))
 
     # A passive backup that holds no lease is never demote-worthy.
-    keeper._was_master = False
+    keeper._role.was_master = False
     keeper._dhcp.binding.yiaddr = None
     keeper._hb()
     assert " demote_ok=0" in hb.read_text()
-    assert keeper._unbound_master_since is None
+    assert keeper._role._unbound_master_since is None
 
     # A just-promoted, still-acquiring master: lease-less but inside the grace.
-    keeper._was_master = True
+    keeper._role.was_master = True
     keeper._hb()
     assert " demote_ok=0" in hb.read_text()
-    assert keeper._unbound_master_since is not None
+    assert keeper._role._unbound_master_since is not None
 
     # Still a lease-less master, now past the grace -> demote-worthy.
-    keeper._unbound_master_since -= lk.DEMOTE_GRACE + 5
+    keeper._role._unbound_master_since -= lk.DEMOTE_GRACE + 5
     keeper._hb()
     assert " demote_ok=1" in hb.read_text()
 
@@ -223,7 +223,7 @@ def test_hb_demote_ok_only_for_lease_less_master_past_grace(lk, tmp_path):
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     keeper._hb()
     assert " demote_ok=0" in hb.read_text()
-    assert keeper._unbound_master_since is None
+    assert keeper._role._unbound_master_since is None
 
 
 def test_hb_demote_ok_resets_when_master_lost_within_grace(lk, tmp_path):
@@ -231,14 +231,14 @@ def test_hb_demote_ok_resets_when_master_lost_within_grace(lk, tmp_path):
     # not demote-worthy even though its unbound-master episode was already past grace.
     hb = tmp_path / "hb"
     keeper = _keeper(lk, vhid=199, hbfile=str(hb))
-    keeper._was_master = True
+    keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
     keeper._hb()
-    keeper._unbound_master_since -= lk.DEMOTE_GRACE + 5   # would demote as master...
-    keeper._was_master = False                            # ...but it lost master first
+    keeper._role._unbound_master_since -= lk.DEMOTE_GRACE + 5   # would demote as master...
+    keeper._role.was_master = False                            # ...but it lost master first
     keeper._hb()
     assert " demote_ok=0" in hb.read_text()
-    assert keeper._unbound_master_since is None
+    assert keeper._role._unbound_master_since is None
 
 
 def test_hb_demote_ok_zero_for_unknown_role(lk, tmp_path):
@@ -246,11 +246,11 @@ def test_hb_demote_ok_zero_for_unknown_role(lk, tmp_path):
     # an unknown role must never be judged demote-worthy (fail-safe direction).
     hb = tmp_path / "hb"
     keeper = _keeper(lk, vhid=199, hbfile=str(hb))
-    assert keeper._was_master is None
+    assert keeper._role.was_master is None
     keeper._dhcp.binding.yiaddr = None
     keeper._hb()
     assert " demote_ok=0" in hb.read_text()
-    assert keeper._unbound_master_since is None
+    assert keeper._role._unbound_master_since is None
 
 
 def test_demote_ok_grace_boundary_is_exclusive(lk):
@@ -258,7 +258,7 @@ def test_demote_ok_grace_boundary_is_exclusive(lk):
     # demote-worthy, one instant past it is. Drives _demote_ok directly so the clock
     # is controlled rather than racing real time across two _hb calls.
     keeper = _keeper(lk, vhid=199)
-    keeper._was_master = True
+    keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
     t0 = 1000.0
     assert keeper._demote_ok(t0) is False                          # episode opens, within grace
@@ -273,17 +273,17 @@ def test_maintain_step_demotion_publishes_backup_role_not_stale_demote_ok(lk, tm
     # a backup asking the CARP hook to demote it). The gate commits the role first.
     hb = tmp_path / "hb"
     keeper = _keeper(lk, vhid=199, hbfile=str(hb))
-    keeper._was_master = True
+    keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
-    keeper._unbound_master_since = time.monotonic() - (lk.DEMOTE_GRACE + 5)   # was demote-worthy as master
+    keeper._role._unbound_master_since = time.monotonic() - (lk.DEMOTE_GRACE + 5)   # was demote-worthy as master
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: False)     # CARP just demoted us
     monkeypatch.setattr(keeper, "_sleep_interruptible", lambda *a, **kw: True)
     keeper._maintain_step()
     content = hb.read_text()
     assert " master=0" in content
     assert " demote_ok=0" in content
-    assert keeper._was_master is False
-    assert keeper._unbound_master_since is None
+    assert keeper._role.was_master is False
+    assert keeper._role._unbound_master_since is None
 
 
 def test_rebind_loop_runs_the_follow_watchdog_but_no_healthy_pulse(lk, monkeypatch):
@@ -326,7 +326,7 @@ def test_lease_healthy_pulse_silent_on_a_backup(lk, monkeypatch, caplog, was_mas
     # A backup's binding is only the takeover hint, so it logs no "lease healthy".
     k = _keeper(lk, vhid=254)
     k._dhcp.binding.yiaddr = "100.64.4.7"
-    k._was_master = was_master
+    k._role.was_master = was_master
     monkeypatch.setattr(lk.time, "monotonic", lambda: 5000.0)
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maybe_pulse()
@@ -361,7 +361,7 @@ def test_a_wall_clock_step_forward_does_not_end_the_demote_grace(lk, tmp_path, m
     wall = _wall_clock(monkeypatch)
     hb = tmp_path / "hb"
     keeper = _keeper(lk, vhid=199, hbfile=str(hb))
-    keeper._was_master = True
+    keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
     keeper._hb()
     wall.now += 3600
@@ -373,10 +373,10 @@ def test_a_wall_clock_step_back_does_not_extend_the_demote_grace(lk, tmp_path, m
     wall = _wall_clock(monkeypatch)
     hb = tmp_path / "hb"
     keeper = _keeper(lk, vhid=199, hbfile=str(hb))
-    keeper._was_master = True
+    keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
     keeper._hb()
-    keeper._unbound_master_since -= lk.DEMOTE_GRACE + 5   # the grace has passed...
+    keeper._role._unbound_master_since -= lk.DEMOTE_GRACE + 5   # the grace has passed...
     wall.now -= 3600                                      # ...and the clock was set back
     keeper._hb()
     assert " demote_ok=1" in hb.read_text()

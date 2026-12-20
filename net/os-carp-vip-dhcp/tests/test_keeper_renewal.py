@@ -16,11 +16,11 @@ from keeper_helpers import (
 
 def test_hold_returns_early_for_asap_renew(lk):
     keeper = _nudge_keeper(lk)
-    keeper._renew_asap = True
+    keeper._role._renew_asap = True
     start = time.time()
     assert keeper._hold_lease(60) is True   # returns as if T1 elapsed -> caller renews
     assert time.time() - start < 2
-    assert keeper._renew_asap is False
+    assert keeper._role._renew_asap is False
 
 
 def test_demotion_during_t1_wait_skips_renew(lk, monkeypatch):
@@ -31,7 +31,7 @@ def test_demotion_during_t1_wait_skips_renew(lk, monkeypatch):
     monkeypatch.setattr(k, "_probe_carp_master", lambda: True)    # master at the top gate
 
     def hold(_secs):
-        k._was_master = False                      # demoted during the wait
+        k._role.was_master = False                      # demoted during the wait
         return True
 
     monkeypatch.setattr(k, "_hold_lease", hold)
@@ -47,7 +47,7 @@ def test_demotion_during_rebind_stops_transmit(lk, monkeypatch):
     # rebind renew.
     k = _keeper(lk, vhid=254, default_route_mode="off")
     k._dhcp.binding.yiaddr = "100.64.4.7"
-    k._was_master = True
+    k._role.was_master = True
     monkeypatch.setattr(k, "_probe_carp_master", lambda: True)
     monkeypatch.setattr(k, "_hold_lease", lambda _secs: True)     # T1 elapsed, still master
     monkeypatch.setattr(k._dhcp, "timing", lambda: (1, 4, "server"))
@@ -67,13 +67,13 @@ def test_acquire_clears_renew_asap(lk, monkeypatch):
     # landed while unbound), so _acquire_step clears it; otherwise the bound path
     # would immediately renew the just-acquired lease -- a redundant vMAC transmit.
     k = _keeper(lk, vhid=254)
-    k._renew_asap = True
+    k._role._renew_asap = True
     monkeypatch.setattr(k, "_ensure_sniffer", lambda: None)
     monkeypatch.setattr(k, "_iface_link_up", lambda: True)
     monkeypatch.setattr(k._dhcp, "acquire", lambda *a, **kw: True)   # DORA succeeds
     monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
     k._acquire_step()
-    assert k._renew_asap is False
+    assert k._role._renew_asap is False
 
 
 def test_demotion_makes_renew_asap_inert(lk):
@@ -82,11 +82,11 @@ def test_demotion_makes_renew_asap_inert(lk):
     # not-pending (and the hold loop will not consume it), so it cannot wake the passive
     # sleep or renew from the shared vMAC; a later promotion re-arms it.
     k = _keeper(lk, vhid=254)
-    k._was_master = True                # currently master
-    k._renew_asap = True                # a renew was pending
+    k._role.was_master = True                # currently master
+    k._role._renew_asap = True                # a renew was pending
     k._role.poll(False)            # CARP demotes us to backup
-    assert k._was_master is False
-    assert k._renew_asap is True        # deliberately LEFT set (not hand-cleared)...
+    assert k._role.was_master is False
+    assert k._role._renew_asap is True        # deliberately LEFT set (not hand-cleared)...
     assert k._role.renew_pending() is False  # ...but role-gated inert while backup...
     assert k._role.take_renew() is False     # ...and the hold loop will not consume it
 

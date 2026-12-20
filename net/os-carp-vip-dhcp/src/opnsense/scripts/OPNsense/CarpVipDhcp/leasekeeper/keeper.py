@@ -306,41 +306,6 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             nudge=nudge, pcperr=self._capture.vlan_pcp_error,
             config_error=self._config_error is not None, vmac=self._vmac.status())))
 
-    # -- RoleWatcher compatibility surface ---------------------------------------
-    # The maintain loop reaches the role state through self._role directly; these
-    # properties keep the keeper's old vocabulary (_was_master / _renew_asap /
-    # _unbound_master_since) working for the white-box tests that read/write it,
-    # delegating to the RoleWatcher that now owns it. _demote_ok bridges the current
-    # binding to RoleWatcher.demote_ok(now, bound) and is used in production (_hb).
-    @property
-    def _was_master(self):
-        return self._role.was_master
-
-    @_was_master.setter
-    def _was_master(self, value):
-        self._role.was_master = value
-
-    # _renew_asap / _unbound_master_since are private on RoleWatcher (managed through
-    # its latch/grace methods); this test-compat bridge is the one place that reaches
-    # them by name, hence the protected-access here.
-    # pylint: disable=protected-access
-    @property
-    def _renew_asap(self):
-        return self._role._renew_asap
-
-    @_renew_asap.setter
-    def _renew_asap(self, value):
-        self._role._renew_asap = value
-
-    @property
-    def _unbound_master_since(self):
-        return self._role._unbound_master_since
-
-    @_unbound_master_since.setter
-    def _unbound_master_since(self, value):
-        self._role._unbound_master_since = value
-    # pylint: enable=protected-access
-
     def _demote_ok(self, now):
         """The demote_ok heartbeat token: bridges the current binding (a lease is held)
         to the RoleWatcher, which owns the master-and-lease-less grace. `now` is the

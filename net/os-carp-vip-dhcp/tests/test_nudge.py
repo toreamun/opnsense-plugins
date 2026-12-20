@@ -114,7 +114,7 @@ def test_master_transition_renews_even_with_nudge_off(lk):
     keeper._probe_carp_master = lambda: next(states)
     keeper._role.poll()
     keeper._role.poll()
-    assert keeper._renew_asap is True    # the early renew is not tied to the nudge
+    assert keeper._role._renew_asap is True    # the early renew is not tied to the nudge
     assert keeper._nudge.last_nudge == 0.0     # but no nudge was sent
 
 

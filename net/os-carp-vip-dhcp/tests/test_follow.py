@@ -350,7 +350,7 @@ def test_acquire_with_a_changed_network_keeps_the_confirm_renew(lk, monkeypatch,
     # two lines would silently drop the confirmation).
     k = _keeper(lk, vhid=254, follow=True, vip_bits=24, wan_gateway="100.64.4.1")
     k._follow._state_file = str(tmp_path / "follow_state")
-    k._renew_asap = True
+    k._role._renew_asap = True
     monkeypatch.setattr(k, "_ensure_sniffer", lambda: None)
     monkeypatch.setattr(k, "_iface_link_up", lambda: True)
     monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
@@ -362,7 +362,7 @@ def test_acquire_with_a_changed_network_keeps_the_confirm_renew(lk, monkeypatch,
         return True
     monkeypatch.setattr(k._dhcp, "acquire", _acquire)
     k._acquire_step()
-    assert k._renew_asap is True
+    assert k._role._renew_asap is True
     assert k._follow._net_candidate == ("100.64.4.7", 21, "100.64.4.1")
 
 

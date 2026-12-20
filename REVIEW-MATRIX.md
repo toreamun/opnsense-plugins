@@ -101,8 +101,9 @@ Cells marked gap, or rows not yet checked end to end. Each is a question, not a 
 - **Q1 (R5, D5):** the follow watchdog does not run while unbound. A follow fires only from a
   bound lease, and a successful follow restarts the keeper; check whether a lease lost after a
   follow fired, but before it applied, can leave the follow never re-driven.
-- **Q2 (R7, D1):** no heartbeat is written while the capture cannot open. Check what the CARP
-  hook and the status banner do with a keeper that never wrote one, on a master.
+- **Q2 (R7, D1):** no heartbeat is written while the capture cannot open. The CARP hook demotes
+  a node with a missing heartbeat (see the hook below) **T**; check what the status banner shows
+  for a keeper that never wrote one, on a master.
 - **Q3 (R2, D10):** REBIND runs from T1 and the lease is given up at T2, where RFC 2131 renews
   (unicast) from T1, rebinds (broadcast) from T2 and keeps the lease until it expires. An early
   RENEW after a promotion that fails also enters REBIND at once and gives the lease up T2 - T1
@@ -118,6 +119,29 @@ Cells marked gap, or rows not yet checked end to end. Each is a question, not a 
   policies) is not gated on the role.
 - **Q6 (R1, R2): closed in 1.19.2.** A stop during RENEW or REBIND was logged and handled as an
   expired lease.
+
+## CARP service-status hook
+
+`src/etc/rc.carp_service_status.d/carpvipdhcp`: OPNsense asks it whether this node may hold the
+CARP master role. Only keepers with "fail over on loss" (`demote=1` in `keeper.conf`) count; one
+failed keeper makes the node ineligible. Tests: `tests/test_carp_status_hook.py`, under a POSIX
+sh. **T** marks a verdict a test drives.
+
+| Heartbeat of a `demote=1` keeper | Verdict | Why |
+|---|---|---|
+| No `keeper.conf`, or no `demote=1` keeper | eligible **T** | nothing to judge |
+| Missing | demote **T** | the keeper never ran, or does not run |
+| Older than 600 s (file mtime) | demote **T** | the keeper is stopped or hung; a working one leaves a few minutes at most |
+| Empty or blank | demote **T** | damage from outside: the keeper writes it atomically |
+| `MISMATCH` (enforce: the server handed another address) | demote, either role **T** | the line stays until an ACK is adopted or the node is a confirmed backup **T** |
+| `cfgerr=1` | demote, either role **T** | no DHCP at all: a backup could not take the lease |
+| `demote_ok=1` | demote **T** | a master past its acquire grace (monotonic clock **T**) |
+| `demote_ok=0` | eligible **T** | bound master, backup, or a master inside its grace |
+| No `demote_ok` (daemon older than 1.14) | demote only for a master without a lease **T** | upgrade window |
+
+Open: whether a demoted node can flap back (backup, `demote_ok=0`, eligible, preempt) needs two
+nodes with `demote=1` on the bench; the banner and the status page still judge age by the epoch
+in the file, not the mtime.
 
 ## Other components to give a matrix
 

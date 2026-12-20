@@ -607,7 +607,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     def renew(self, rebind=False):  # pylint: disable=too-many-return-statements
         """REQUEST an extension of the held lease. Returns True on a fresh ACK,
         False on NAK/timeout/unbound (the caller escalates: RENEW -> REBIND ->
-        re-acquire)."""
+        re-acquire). When the lease's expiry is known, no REQUEST goes out and no
+        reply is waited for past it: its ciaddr would name a lease that has run out."""
         # RENEWING/REBINDING (RFC 2131 4.3.2): ciaddr identifies the lease, so
         # server_id AND requested_addr MUST NOT be set in either state. We always
         # broadcast (the co-resident non-promiscuous sniffer needs the reply
@@ -623,11 +624,16 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         if not rebind:
             self.begin_renewal()
 
+        deadlines = self.deadlines()
+        expiry_at = deadlines[2] if deadlines is not None else None
         sent_at = None
         for attempt in range(1, RENEW_ATTEMPTS + 1):
             self._ensure_sniffer()
             if self._cut_short(phase):
                 self.round.active = False   # a stop or a backup spell ends the round
+                return False
+            if expiry_at is not None and time.monotonic() >= expiry_at:
+                LOG.debug("DHCP %s of %s: the lease has expired -- no further REQUEST", phase, yiaddr)
                 return False
             self._rx = None
             sent_at = time.monotonic() if sent_at is None else sent_at
@@ -640,7 +646,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 LOG.warning("DHCP %s send failed (xid 0x%08x, ciaddr %s): %s",
                             phase, self.xid, yiaddr, e)
                 return False
-            rx = self._wait_for_dhcp_reply(ACK, RENEW_TIMEOUT, phase, yiaddr)
+            wait = RENEW_TIMEOUT if expiry_at is None else min(RENEW_TIMEOUT, expiry_at - time.monotonic())
+            rx = self._wait_for_dhcp_reply(ACK, max(0.0, wait), phase, yiaddr)
             if rx and rx.mtype == NAK:
                 # DHCPNAK: the server revoked the lease. RFC 2131 4.4.5 says go back
                 # to INIT (re-DISCOVER), not keep REBINDing an address it refused, so

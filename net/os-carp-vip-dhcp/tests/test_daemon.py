@@ -4161,7 +4161,7 @@ def test_secs_is_capped_at_65535_late_in_a_long_rebind(lk, monkeypatch, caplog):
     # T1..T2 of a 72 hour lease is 27 hours, and the field holds 18.2 hours. A value
     # that no longer fits must not stop the REQUESTs from going out.
     c, clock = _wire_client(lk, monkeypatch)
-    c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=72 * 3600))
     assert c.renew() is False
     clock["now"] += 70000
     with caplog.at_level("WARNING", logger="lease-keeper"):
@@ -4690,6 +4690,74 @@ def test_an_early_renew_never_rebinds_past_the_expiry(lk, monkeypatch):
     assert k._dhcp.binding.yiaddr is None and clock["now"] < k.t0 + 600 + exchange + _TICK
 
 
+def _record_expire(k, clock):
+    """k.expired_at: the clock at every expire() of the binding."""
+    k.expired_at = []
+    expire = k._dhcp.expire
+    k._dhcp.expire = lambda: k.expired_at.append(clock["now"]) or expire()
+
+
+def test_no_request_and_no_reply_wait_runs_past_the_expiry_on_a_late_wake(lk, monkeypatch):
+    # Lease 60 s, woken at 57 s: after the 2 s tick the owed REBIND starts at 59 s, but its
+    # retries (3 s apart) would carry the ciaddr of a lease that ran out at 60 s.
+    k, clock = _clock_keeper(lk, monkeypatch, lease=60)
+    clock["now"] = k.t0 + 57
+    _record_expire(k, clock)
+    k._maintain_step()
+    assert len(k.exchanges) == 1 and len(k.requests) == 2   # the one REBIND, one REQUEST
+    assert all(at < k.t0 + 60 for at in k.requests)
+    assert k.expired_at and k.expired_at[0] <= k.t0 + 60 + _TICK   # its reply wait ended at the expiry
+
+
+def test_no_request_of_an_early_renew_goes_out_past_the_expiry(lk, monkeypatch):
+    # Lease 600 s, an early renew armed at 595 s: three REQUESTs 3 s apart would reach 601 s.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    clock["now"] = k.t0 + 595
+    k._role.request_renew()
+    k._maintain_step()
+    assert len(k.requests) >= 2
+    assert all(at < k.t0 + 600 for at in k.requests)
+    assert k._dhcp.binding.yiaddr is None
+
+
+def test_a_renewal_of_a_lease_of_unknown_age_sends_all_its_attempts(lk, monkeypatch):
+    # After a backup spell the lease's age is unknown: no expiry to stop at, so the
+    # exchange runs its full RENEW_ATTEMPTS as before.
+    k, _clock = _clock_keeper(lk, monkeypatch)
+    k._dhcp.binding.acquired_at = None
+    assert k._dhcp.renew() is False
+    assert len(k.requests) == 1 + lk.RENEW_ATTEMPTS
+
+
+def test_an_unbound_sleep_ends_when_the_link_returns(lk, monkeypatch):
+    # Unbound, the sleep polls the carrier every LINK_POLL_STEP seconds and ends at a
+    # down->up edge so the keeper re-acquires at once; the passive-backup hold does not poll.
+    k = _nudge_keeper(lk, arp_nudge=30, vhid=254, default_route_mode="off")
+    clock = _fake_clock(monkeypatch)
+    keeper_mod = sys.modules["leasekeeper.keeper"]
+
+    def one_second(_r, _w, _x, timeout):
+        clock["now"] += timeout
+        return [], [], []
+    monkeypatch.setattr(keeper_mod.select, "select", one_second)
+    k._dhcp.binding.yiaddr = None
+    polls = []
+
+    def returned():
+        polls.append(clock["now"])
+        return len(polls) == 3
+    monkeypatch.setattr(k, "_check_link_returned", returned)
+    start = clock["now"]
+    assert k._sleep_interruptible(60) is True
+    assert k._link.returned is True
+    assert [round(at - start) for at in polls] == [0, lk.LINK_POLL_STEP, 2 * lk.LINK_POLL_STEP]
+
+    polls.clear()
+    k._link.returned = False
+    assert k._sleep_interruptible(10, poll_link=False) is True
+    assert not polls and k._link.returned is False
+
+
 def test_a_rebind_window_follows_a_lease_adopted_during_the_t1_wait(lk, monkeypatch):
     # A follow adopts a new lease 100 s into the T1 wait: the REBIND window ends at the
     # new lease's T2 (625 s), not the old one's (525 s).
@@ -4813,7 +4881,7 @@ def test_a_second_reply_to_an_answered_request_stays_at_debug(lk, monkeypatch, c
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
     ack = _reply(lk, lk.ACK, "100.64.4.7")
     c._reply_ready.on_wait = lambda: c._rx is None and c.feed(ack)
-    c._reply_log = lk._RateLimit(0)                  # every line the throttle would let through
+    c._late_log = c._retry_log = lk._RateLimit(0)   # every line the throttles would let through
     with caplog.at_level("INFO", logger="lease-keeper"):
         assert c.renew() is True
         c.feed(ack)
@@ -4828,7 +4896,7 @@ def test_replies_after_a_round_that_needed_a_retry_stay_at_debug(lk, monkeypatch
     c._reply_ready.on_wait = lambda: len(c.frames) == 2 and c._rx is None and c.feed(ack)
     assert c.renew() is True
     c._reply_ready.on_wait = lambda: c._rx is None and c.feed(ack)
-    c._reply_log = lk._RateLimit(0)                  # every line the throttle would let through
+    c._late_log = c._retry_log = lk._RateLimit(0)   # every line the throttles would let through
     with caplog.at_level("INFO", logger="lease-keeper"):
         c.feed(ack)                                  # a duplicate of the round's ACK
         assert c.renew() is True                     # the next round, answered at once

@@ -9,6 +9,7 @@ import importlib
 import importlib.util
 import os
 import sys
+import time
 import types
 
 import pytest
@@ -22,6 +23,32 @@ sys.path.insert(0, SCRIPT_DIR)
 # modules so the fixture MAC lives in exactly one place.
 CHADDR_STR = "00:00:5e:00:01:fe"
 CHADDR = bytes.fromhex(CHADDR_STR.replace(":", ""))
+
+
+# A test that waits in real time for longer than this fails: a unit test runs on a fake
+# clock, and a real wait almost always means it went around that clock (a stub of a sleep
+# that no longer matches, a reply wait that runs its whole timeout) and is not testing
+# what it says. Tests that wait on purpose (the shell scripts, a wake-up within a second
+# under a real thread) carry the real_time marker.
+_REAL_TIME_LIMIT = 1.5
+_real_clock = time.perf_counter   # taken at import: the tests replace time.monotonic and time.time
+
+
+def pytest_configure(config):
+    """Register the real_time marker."""
+    config.addinivalue_line("markers", "real_time: the test waits in real time on purpose")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item):
+    """Fail a test that waited longer than _REAL_TIME_LIMIT in real time, unless marked."""
+    start = _real_clock()
+    yield
+    took = _real_clock() - start
+    if took > _REAL_TIME_LIMIT and item.get_closest_marker("real_time") is None:
+        pytest.fail(f"took {took:.1f} s of real time (limit {_REAL_TIME_LIMIT} s): a real wait "
+                    "in a unit test; use the fake clock, or mark it real_time if it waits on purpose",
+                    pytrace=False)
 
 
 def no_jitter(monkeypatch):
@@ -88,7 +115,6 @@ def lk():
     # Imported lazily (inside the fixture) so the package loads only when a test
     # needs it, after SCRIPT_DIR is on sys.path -- hence import-outside-toplevel.
     import subprocess  # pylint: disable=import-outside-toplevel
-    import time  # pylint: disable=import-outside-toplevel
 
     ns = types.SimpleNamespace()
     # In flatten order (a later module's re-export of an earlier one's name is fine).

@@ -22,7 +22,9 @@ _PLUGIN = os.path.join(_HERE, "..")
 _SCRIPTS = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
 _HAS_SH = shutil.which("sh") is not None
 _UNDER_CI = os.environ.get("CI") == "true"
-pytestmark = pytest.mark.skipif(not _HAS_SH and not _UNDER_CI, reason="needs a POSIX sh")
+# The shell scripts run for real (a POSIX sh, the fake ngctl as a subprocess): seconds each.
+pytestmark = [pytest.mark.skipif(not _HAS_SH and not _UNDER_CI, reason="needs a POSIX sh"),
+              pytest.mark.real_time]
 
 WANTED = (2, 0, 0, ((6, 4, 1, 0x00005e00), (10, 2, 1, 0x0195)))
 NODE = "vmac_vtnet0"

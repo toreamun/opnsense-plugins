@@ -690,6 +690,7 @@ def test_check_observed_rejects_wrong_server(lk, tmp_path):
     assert keeper.fired == []          # same hardening as a first-party ACK
 
 
+@pytest.mark.real_time   # waits for a real wake-up, within a second
 def test_observed_serviced_by_maintain_loop(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
     keeper._follow._observed = _ack(lk, "100.64.4.60")
@@ -699,6 +700,7 @@ def test_observed_serviced_by_maintain_loop(lk, tmp_path):
     assert not _woken(keeper)   # the wake byte was drained -> the loop paces at 1s again
 
 
+@pytest.mark.real_time   # waits for a real wake-up, within a second
 def test_peer_ack_wakes_and_is_serviced_end_to_end(lk, tmp_path):
     """The whole self-pipe chain in one go: a peer ACK arriving on the capture
     thread records the observation AND wakes the loop, the next
@@ -1884,6 +1886,7 @@ def test_hold_returns_early_for_asap_renew(lk):
     assert keeper._renew_asap is False
 
 
+@pytest.mark.real_time   # waits for a real wake-up, within a second
 def test_sigusr1_flag_services_nudge_within_a_second(lk, caplog):
     keeper = _nudge_keeper(lk)
     keeper._signals.request_nudge()   # what the SIGUSR1 handler sets
@@ -2851,6 +2854,7 @@ def test_default_route_needs_vhid(lk):
 # ---- the reconcile is driven from every call-site (startup, bound tick, unbound
 # acquire arm, SIGUSR2 edge, post-acquire, and shutdown) ----
 
+@pytest.mark.real_time   # waits for a real wake-up, within a second
 def test_sigusr2_edge_drives_default_route_reconcile(lk):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
@@ -2869,6 +2873,7 @@ def test_sigusr2_edge_drives_default_route_reconcile(lk):
     assert probes["n"] == 1                             # one shared probe feeds poll + reconcile
 
 
+@pytest.mark.real_time   # waits for a real wake-up, within a second
 def test_hold_lease_tick_drives_default_route_reconcile(lk):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
@@ -4132,6 +4137,7 @@ def test_changed_address_from_the_server_that_last_renewed_is_followed(lk, tmp_p
     keeper = _follow_keeper(lk, tmp_path)
     dhcp = keeper._dhcp
     dhcp._send_dhcp = lambda *a, **k: None
+    dhcp._ensure_sniffer = lambda: None   # no real capture: its failed start waits in real time
     assert _renewed_by(lk, dhcp, "100.64.4.2")            # the ISP moved the lease to .2
     _renewed_by(lk, dhcp, "100.64.4.2", yiaddr="100.64.4.8")
     assert keeper.fired == ["100.64.4.8"]

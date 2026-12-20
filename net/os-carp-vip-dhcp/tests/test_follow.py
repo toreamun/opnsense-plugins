@@ -1,0 +1,463 @@
+"""Following an address change: the peer's observed ACK, a changed address or
+gateway, the network check, the throttle and the watchdog."""
+# pylint: disable=protected-access, missing-function-docstring
+import os
+import re
+import time
+
+import pytest
+
+from keeper_helpers import (
+    _REAL, _ack, _ack_gw, _answering_client, _dhcp_frame, _follow_keeper, _keeper, _peer_ack, _renewed_by, _reply,
+    _temp_ack, _wall_clock, _woken)
+
+
+def test_follow_accepts_same_class(lk, tmp_path):
+    keeper = _follow_keeper(lk, tmp_path)
+    assert keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True
+    assert keeper.fired == ["100.64.4.60"]
+    assert keeper._follow.target == "100.64.4.60"
+
+
+def test_follow_rejects_wrong_server(lk, tmp_path):
+    keeper = _follow_keeper(lk, tmp_path)
+    reply = _ack(lk, "100.64.4.60", server="100.64.4.9")
+    assert keeper._follow.on_changed_address("100.64.4.60", reply, "DORA", True) is False
+    assert keeper.fired == []
+
+
+def test_follow_rejects_cross_class(lk, tmp_path):
+    keeper = _follow_keeper(lk, tmp_path)
+    assert keeper._follow.on_changed_address("8.8.8.8", _ack(lk, "8.8.8.8"), "DORA", True) is False
+    assert keeper.fired == []
+
+
+def test_follow_throttled_within_interval(lk, tmp_path):
+    keeper = _follow_keeper(lk, tmp_path)
+    assert keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True
+    # A second follow inside MIN_FOLLOW_INTERVAL is deferred.
+    assert keeper._follow.on_changed_address("100.64.4.61", _ack(lk, "100.64.4.61"), "DORA", True) is False
+
+
+def _observe_keeper(lk, tmp_path):
+    # Same fixture as _follow_keeper (server / yiaddr / _state_file / fired +
+    # _follow_update stubs), plus a known in-flight xid so a peer ACK (different
+    # xid) takes the observed path.
+    keeper = _follow_keeper(lk, tmp_path)
+    keeper._dhcp.xid = 0x11111111
+    return keeper
+
+
+# ---- observed peer ACK: converge follow from the peer's exchange (single-ip s.3) ----
+
+
+def test_observed_peer_ack_records_change_and_wakes(lk, tmp_path):
+    keeper = _observe_keeper(lk, tmp_path)
+    assert not _woken(keeper)
+    keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
+    assert keeper._follow._observed is not None
+    assert keeper._follow._observed.yiaddr == "100.64.4.60"
+    assert keeper._dhcp._rx is None          # the first-party slot is untouched
+    assert _woken(keeper)       # ...and the maintain-loop sleep is woken at once
+
+
+@pytest.mark.parametrize("frame_factory", [
+    lambda lk: _peer_ack(lk, "100.64.4.7"),                                       # same address -> no change
+    lambda lk: _peer_ack(lk, "100.64.4.60", chaddr=b"\xaa\xbb\xcc\xdd\xee\xff"),  # not our chaddr
+    lambda lk: _dhcp_frame(lk, 0x22222222,
+                           [("message-type", lk.OFFER), ("server_id", "100.64.4.1"), "end"],
+                           yiaddr="100.64.4.60"),                                 # not an ACK
+], ids=["same-address", "wrong-chaddr", "non-ack"])
+def test_observed_peer_ack_ignored(lk, tmp_path, frame_factory):
+    # A peer ACK carrying no follow-worthy change (same address / not our chaddr / not an
+    # ACK) is dropped: no observation recorded and the maintain loop is not woken.
+    keeper = _observe_keeper(lk, tmp_path)
+    keeper._on_dhcp_reply(frame_factory(lk))
+    assert keeper._follow._observed is None and not _woken(keeper)
+
+
+def test_observed_ignored_when_not_follow(lk):
+    keeper = _keeper(lk, follow=False)
+    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.yiaddr = "100.64.4.7"
+    keeper._dhcp.xid = 0x11111111
+    keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
+    assert keeper._follow._observed is None
+
+
+def test_own_xid_reply_uses_first_party_path(lk, tmp_path):
+    keeper = _observe_keeper(lk, tmp_path)
+    keeper._on_dhcp_reply(_dhcp_frame(lk, keeper._dhcp.xid,
+                                      [("message-type", lk.ACK), ("server_id", "100.64.4.1"), "end"],
+                                      yiaddr="100.64.4.60"))
+    assert keeper._follow._observed is None   # not the observed path
+    assert keeper._dhcp._rx is not None and keeper._dhcp._rx.yiaddr == "100.64.4.60"
+
+
+def test_observed_latest_wins(lk, tmp_path):
+    # Two peer ACKs in quick succession (the sniffer overwrites _observed):
+    # the handler acts on the LATEST address -- the older one is superseded (the
+    # shared lease is now the newer address), so dropping it is correct.
+    keeper = _observe_keeper(lk, tmp_path)
+    keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
+    keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.61"))
+    assert keeper._follow._observed.yiaddr == "100.64.4.61"
+    keeper._follow.check_observed()
+    assert keeper.fired == ["100.64.4.61"]
+    assert keeper._follow._observed is None
+
+
+def test_observed_same_address_after_follow_is_dropped(lk, tmp_path):
+    # After we've followed to the new address, a lingering observation for that
+    # same address is a no-op (the == binding.yiaddr guard), never a double-follow.
+    keeper = _observe_keeper(lk, tmp_path)
+    keeper._dhcp.binding.yiaddr = "100.64.4.61"   # we already hold the new address
+    keeper._follow._observed = _ack(lk, "100.64.4.61")
+    keeper._follow.check_observed()
+    assert keeper.fired == []   # no redundant follow
+    assert keeper._follow._observed is None
+
+
+def test_check_observed_drives_hardened_follow(lk, tmp_path):
+    keeper = _observe_keeper(lk, tmp_path)
+    keeper._follow._observed = _ack(lk, "100.64.4.60")
+    keeper._follow.check_observed()
+    assert keeper.fired == ["100.64.4.60"]
+    assert keeper._follow.target == "100.64.4.60"
+    assert keeper._follow._observed is None
+
+
+def test_check_observed_rejects_wrong_server(lk, tmp_path):
+    keeper = _observe_keeper(lk, tmp_path)
+    keeper._follow._observed = _ack(lk, "100.64.4.60", server="100.64.4.9")  # not our server
+    keeper._follow.check_observed()
+    assert keeper.fired == []          # same hardening as a first-party ACK
+
+
+@pytest.mark.real_time   # waits for a real wake-up, within a second
+def test_observed_serviced_by_maintain_loop(lk, tmp_path):
+    keeper = _observe_keeper(lk, tmp_path)
+    keeper._follow._observed = _ack(lk, "100.64.4.60")
+    keeper._wake_loop()   # as the sniffer would -> loop returns at once
+    keeper._sleep_interruptible(1)
+    assert keeper.fired == ["100.64.4.60"]
+    assert not _woken(keeper)   # the wake byte was drained -> the loop paces at 1s again
+
+
+@pytest.mark.real_time   # waits for a real wake-up, within a second
+def test_peer_ack_wakes_and_is_serviced_end_to_end(lk, tmp_path):
+    """The whole self-pipe chain in one go: a peer ACK arriving on the capture
+    thread records the observation AND wakes the loop, the next
+    _sleep_interruptible services the follow, and the wake byte is drained so
+    the loop does not then busy-spin (a leftover byte would make every
+    subsequent select return at once)."""
+    keeper = _observe_keeper(lk, tmp_path)
+    keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))   # real observe + real _wake_loop
+    assert _woken(keeper)                    # the capture thread woke the loop
+    keeper._sleep_interruptible(1)
+    assert keeper.fired == ["100.64.4.60"]   # ...and the loop serviced the follow
+    assert not _woken(keeper)                # ...and drained the wake byte
+
+
+def test_keeper_hands_the_vip_network_to_the_follow_policy(lk):
+    # An empty wangw reaches the policy as "no configured gateway".
+    assert _keeper(lk, follow=True, vip_bits=24, wan_gateway="")._follow._net == lk.NetConfig(24, None)
+    assert _keeper(lk, follow=True)._follow._net == lk.NetConfig()
+
+
+def test_dispatch_follow_update_builds_configctl_command(lk, monkeypatch):
+    # The injected follow dispatch (moved out of FollowPolicy into the keeper)
+    # builds the configd command: old + new, plus the cross-subnet gw args.
+    calls = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+    keeper = _keeper(lk)
+    keeper._dispatch_follow_update("100.64.4.7", "100.64.4.60", [])
+    keeper._dispatch_follow_update("100.64.4.7", "203.0.113.9", ["100.64.4.1", "203.0.113.1", "24"])
+    assert calls[0] == ["/usr/local/sbin/configctl", "-d", "carpvipdhcp", "follow_update",
+                        "100.64.4.7", "100.64.4.60"]
+    assert calls[1][-3:] == ["100.64.4.1", "203.0.113.1", "24"]   # gw args appended
+
+
+def test_follow_deferred_when_dispatch_launch_fails(lk, tmp_path, monkeypatch):
+    # END-TO-END through the REAL seam (keeper._dispatch_follow_update ->
+    # syscmd.spawn -> subprocess.Popen): if configctl cannot even be launched, the
+    # follow must be DEFERRED, not lost. The daemon must not advance the target or
+    # adopt the binding, or it would strand itself on the new address with the CARP
+    # VIP config still on the old one and no way to re-fire. The next renewal (with
+    # a working launch) then completes the follow. This is the outcome the whole
+    # spawn-raises contract exists for -- not just that _dispatch_follow_update
+    # propagates the OSError, but that FollowPolicy turns it into a retry.
+    keeper = _keeper(lk, follow=True)
+    keeper._follow._state_file = str(tmp_path / "follow_state")   # REAL throttle, tmp-backed
+    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.yiaddr = "100.64.4.7"
+
+    launched = []
+
+    def boom(cmd, *_a, **_k):
+        launched.append(cmd)
+        raise OSError("fork/exec failed")
+    monkeypatch.setattr(lk.subprocess, "Popen", boom)
+
+    assert keeper._follow.on_changed_address(
+        "100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is False   # deferred
+    assert launched                                        # the real Popen seam was reached
+    assert keeper._follow.target == "100.64.4.7"           # target NOT advanced
+    assert keeper._dhcp.binding.yiaddr == "100.64.4.7"     # binding NOT adopted
+    assert keeper._follow._attempt.followed_ip is None     # not latched -> watchdog stays inert
+    # The failed dispatch must NOT arm the follow throttle, or it would delay its
+    # own retry by MIN_FOLLOW_INTERVAL. With the real throttle in place, the
+    # immediate retry below only completes if the throttle was left disarmed.
+    assert keeper._follow._last_follow_time() == 0.0
+
+    ok = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: ok.append(cmd))
+    assert keeper._follow.on_changed_address(
+        "100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True    # prompt retry completes it
+    assert ok and ok[0][4:6] == ["100.64.4.7", "100.64.4.60"]   # dispatched old -> new
+    assert keeper._follow.target == "100.64.4.60"          # now advanced
+    assert keeper._dhcp.binding.yiaddr == "100.64.4.60"
+    assert keeper._follow._last_follow_time() > 0.0        # a real follow DID arm the throttle
+
+
+def test_watchdog_redrives_stalled_follow(lk, tmp_path, monkeypatch):
+    # The second re-drive mechanism: a follow that WAS dispatched but whose service
+    # restart never replaced us (still alive past FOLLOW_RETRY_DEADLINE) is
+    # re-dispatched through the real seam. Guarded by followed_ip + follow_from.
+    keeper = _keeper(lk, follow=True)
+    keeper._follow._state_file = str(tmp_path / "follow_state")
+    calls = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+    att = keeper._follow._attempt
+    att.follow_from = "100.64.4.7"
+    att.followed_ip = "100.64.4.60"
+    att.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1   # past the retry deadline
+    keeper._follow.watchdog()
+    assert calls and calls[0][:4] == ["/usr/local/sbin/configctl", "-d", "carpvipdhcp", "follow_update"]
+    assert calls[0][4:6] == ["100.64.4.7", "100.64.4.60"]   # re-driven old -> new
+
+
+def test_watchdog_waits_within_deadline(lk, tmp_path, monkeypatch):
+    # A dispatched follow that is still WITHIN FOLLOW_RETRY_DEADLINE must be left
+    # alone: re-driving early would restart the daemon every maintain tick. This is
+    # the negative of test_watchdog_redrives_stalled_follow.
+    keeper = _keeper(lk, follow=True)
+    keeper._follow._state_file = str(tmp_path / "follow_state")
+    calls = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+    att = keeper._follow._attempt
+    att.follow_from = "100.64.4.7"
+    att.followed_ip = "100.64.4.60"
+    att.fired_at = time.monotonic()                        # just fired -> inside the deadline
+    keeper._follow.watchdog()
+    assert not calls                                       # no premature re-drive
+
+
+def test_watchdog_inert_without_dispatched_follow(lk, tmp_path, monkeypatch):
+    # The guard: with no dispatched follow in flight (fresh _attempt, followed_ip
+    # None -- e.g. after a launch failure), the watchdog must not fire anything.
+    keeper = _keeper(lk, follow=True)
+    keeper._follow._state_file = str(tmp_path / "follow_state")
+    calls = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+    keeper._follow.watchdog()                              # fresh _attempt
+    assert not calls
+
+
+def test_follow_update_idempotent_for_same_address(lk, tmp_path, monkeypatch):
+    # _follow_update's guard: once we have asked configd for an address, asking
+    # again returns True WITHOUT a second dispatch/restart (the watchdog owns retry
+    # via _fire_follow_update, which bypasses this guard).
+    keeper = _keeper(lk, follow=True)
+    keeper._follow._state_file = str(tmp_path / "follow_state")
+    keeper._follow.target = "100.64.4.7"
+    calls = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+    assert keeper._follow._follow_update("100.64.4.60") is True   # dispatched once
+    assert len(calls) == 1
+    assert keeper._follow._follow_update("100.64.4.60") is True   # already asked -> no 2nd dispatch
+    assert len(calls) == 1
+
+
+# ---- follow across a changed gateway (cross-subnet renumber) ----
+
+
+def test_follow_across_subnet_with_mask(lk, tmp_path, caplog):
+    keeper = _follow_keeper(lk, tmp_path)
+    keeper._dhcp.binding.router = "100.64.4.1"
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        assert keeper._follow.on_changed_address(
+            "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1", mask="255.255.255.0"),
+            "DORA", True) is True
+    # gateway + prefix are handed to follow_update so outbound follows the new subnet
+    assert keeper._follow._attempt.gw_args == ["100.64.4.1", "100.64.5.1", "24"]
+    assert any("following across the subnet" in r.getMessage() for r in caplog.records)
+
+
+def test_follow_gateway_change_without_mask_warns(lk, tmp_path, caplog):
+    keeper = _follow_keeper(lk, tmp_path)
+    keeper._dhcp.binding.router = "100.64.4.1"
+    with caplog.at_level("ERROR", logger="lease-keeper"):   # no mask in the ACK
+        keeper._follow.on_changed_address(
+            "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1"), "DORA", True)
+    # without a mask we can't set the prefix: address-only follow + a fix-by-hand warning
+    assert keeper._follow._attempt.gw_args == []
+    assert any("carried no subnet mask" in r.getMessage() for r in caplog.records)
+
+
+def test_follow_no_gateway_change_no_extra_args(lk, tmp_path):
+    keeper = _follow_keeper(lk, tmp_path)
+    keeper._dhcp.binding.router = "100.64.4.1"
+    keeper._follow.on_changed_address(          # same gateway -> no cross-subnet extras
+        "100.64.4.60", _ack_gw(lk, "100.64.4.60", "100.64.4.1"), "DORA", True)
+    assert keeper._follow._attempt.gw_args == []
+
+
+def test_follow_update_repoints_the_gateway_in_the_gateways_model():
+    """OPNsense 24.x and later keep the gateways in the Gateways model
+    (OPNsense/Gateways/gateway_item), not in the legacy gateways/gateway_item list:
+    a cross-subnet follow must repoint the gateway there (it did not, so the move was
+    only a warning in the configd log), and still handle a legacy configuration."""
+    php = os.path.join(
+        os.path.dirname(__file__), "..", "src", "opnsense", "scripts",
+        "OPNsense", "CarpVipDhcp", "follow_update.php")
+    with open(php, encoding="utf-8") as fh:
+        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", fh.read(), flags=re.S)
+    assert "$repoint($config['OPNsense']['Gateways']['gateway_item'])" in code
+    assert "$repoint($config['gateways']['gateway_item'])" in code
+    # an explicit monitor address on the old gateway moves with it, and a gateway that
+    # is already on the new address (a retry, HA sync) still gets routing reapplied
+    assert code.count("['monitor'] = $new_gw") == 2   # on a repoint, and on an already-moved gateway
+    assert "if ($gw_changed || $gw_current) {" in code
+
+
+def test_unchanged_marker_agrees_between_daemon_and_follow_update(lk):
+    """The daemon marks an unchanged part of the gateway/prefix tail with NO_CHANGE
+    and follow_update.php must read it (and an empty string) as unchanged: the two
+    sides have no common source, and a mismatch would turn "-" into a bad gateway."""
+    php = os.path.join(
+        os.path.dirname(__file__), "..", "src", "opnsense", "scripts",
+        "OPNsense", "CarpVipDhcp", "follow_update.php")
+    with open(php, encoding="utf-8") as fh:
+        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", fh.read(), flags=re.S)
+    assert lk.NO_CHANGE == "-"
+    assert "$argv[$i] !== '' && $argv[$i] !== '-'" in code
+
+
+def test_acquire_with_a_changed_network_keeps_the_confirm_renew(lk, monkeypatch, tmp_path):
+    # The DORA path clears a pending renew first and only then checks the network, so a
+    # lease whose network differs leaves the confirming early renew armed (swapping the
+    # two lines would silently drop the confirmation).
+    k = _keeper(lk, vhid=254, follow=True, vip_bits=24, wan_gateway="100.64.4.1")
+    k._follow._state_file = str(tmp_path / "follow_state")
+    k._renew_asap = True
+    monkeypatch.setattr(k, "_ensure_sniffer", lambda: None)
+    monkeypatch.setattr(k, "_iface_link_up", lambda: True)
+    monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
+
+    def _acquire(*_a, **_kw):
+        k._dhcp.binding.yiaddr, k._dhcp.binding.mask_bits = "100.64.4.7", 21
+        k._dhcp.binding.lease_router = "100.64.4.1"
+        k._dhcp.binding.ack_bits, k._dhcp.binding.ack_router = 21, "100.64.4.1"
+        return True
+    monkeypatch.setattr(k._dhcp, "acquire", _acquire)
+    k._acquire_step()
+    assert k._renew_asap is True
+    assert k._follow._net_candidate == ("100.64.4.7", 21, "100.64.4.1")
+
+
+def test_confirm_renew_makes_the_hold_loop_renew_at_once(lk, monkeypatch, tmp_path):
+    # End to end through the keeper: a renew that shows a new mask arms the early renew,
+    # the hold loop returns at once (no wait for T1), and the next lease confirms.
+    k = _keeper(lk, vhid=254, follow=True, vip_bits=24, wan_gateway="100.64.4.1")
+    k._follow._state_file = str(tmp_path / "follow_state")
+    k._role.was_master = True
+    k._dhcp.binding.yiaddr, k._dhcp.binding.mask_bits = "100.64.4.7", 21
+    k._dhcp.binding.lease_router = "100.64.4.1"
+    k._dhcp.binding.ack_bits, k._dhcp.binding.ack_router = 21, "100.64.4.1"
+    calls = []
+    k._follow._dispatch = lambda old, new, args: calls.append((old, new, list(args)))
+    monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
+    slept = []
+    monkeypatch.setattr(k, "_sleep_interruptible", lambda secs: slept.append(secs) or True)
+    k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())   # first sighting: renew asked
+    assert not calls and k._hold_lease(3600) is True and not slept
+    k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())   # the early renew's answer
+    assert calls == [("100.64.4.7", "100.64.4.7", ["-", "-", "21"])]
+
+
+def test_a_temporary_ack_to_the_request_is_never_followed(lk, monkeypatch):
+    # A real OFFER, then the modem ACKs the REQUEST with its own lease: without the rule
+    # that different address goes to on_changed_address (the #132 follow).
+    changed = []
+    c = _answering_client(lk, monkeypatch,
+                          [_reply(lk, lk.OFFER, "100.64.4.7", **_REAL)] + [_temp_ack(lk)] * 20,
+                          min_lease_time=60, on_changed=lambda *a: changed.append(a) or True)
+    assert c.dora("100.64.4.7") is False
+    assert not changed
+    assert c.binding.yiaddr is None and c.binding.server == "100.64.4.1"   # the offerer, not the modem
+
+
+@pytest.mark.parametrize("rebind", [False, True])
+def test_a_temporary_ack_for_another_address_at_renewal_is_never_followed(lk, monkeypatch, rebind):
+    changed = []
+    c = _answering_client(lk, monkeypatch, [_temp_ack(lk)] * 5, min_lease_time=60,
+                          on_changed=lambda *a: changed.append(a) or True)
+    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", **_REAL))
+    assert c.renew(rebind=rebind) is False
+    assert not changed
+    assert c.binding.yiaddr == "100.64.4.7" and c.binding.lease_secs == 1800
+    assert c.binding.server == "100.64.4.1"
+
+
+@pytest.mark.parametrize("minimum, observed", [(60, False), (0, True)])
+def test_a_temporary_peer_ack_is_no_observation(lk, tmp_path, minimum, observed):
+    # The peer's exchange on our shared chaddr: the modem's lease is not recorded for a
+    # follow (0 = rule off: it is, as before).
+    keeper = _follow_keeper(lk, tmp_path, min_lease_time=minimum)
+    keeper._dhcp.xid = 0x11111111
+    keeper._on_dhcp_reply(_dhcp_frame(lk, 0x22222222, [
+        ("message-type", lk.ACK), ("server_id", "192.168.100.1"), ("lease_time", 30), "end"],
+        yiaddr="192.168.100.10"))
+    assert (keeper._follow._observed is not None) is observed
+    assert _woken(keeper) is observed
+
+
+def test_changed_address_from_the_server_that_last_renewed_is_followed(lk, tmp_path):
+    keeper = _follow_keeper(lk, tmp_path)
+    dhcp = keeper._dhcp
+    dhcp._send_dhcp = lambda *a, **k: None
+    dhcp._ensure_sniffer = lambda: None   # no real capture: its failed start waits in real time
+    assert _renewed_by(lk, dhcp, "100.64.4.2")            # the ISP moved the lease to .2
+    _renewed_by(lk, dhcp, "100.64.4.2", yiaddr="100.64.4.8")
+    assert keeper.fired == ["100.64.4.8"]
+
+
+def test_a_wall_clock_step_forward_does_not_redrive_a_follow_early(lk, tmp_path, monkeypatch):
+    # The watchdog re-drives a follow whose restart has not come FOLLOW_RETRY_DEADLINE after
+    # it was fired; a clock step is no time passing.
+    wall = _wall_clock(monkeypatch)
+    keeper = _keeper(lk, follow=True)
+    keeper._follow._state_file = str(tmp_path / "follow_state")
+    calls = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+    keeper._follow._attempt.gw_args = []
+    keeper._follow._attempt.follow_from = "100.64.4.7"
+    keeper._follow._attempt.followed_ip = "100.64.4.60"
+    keeper._follow._fire_follow_update("100.64.4.7", "100.64.4.60")
+    fired = len(calls)
+    wall.now += 3600
+    keeper._follow.watchdog()
+    assert len(calls) == fired                            # not re-driven
+
+
+def test_a_wall_clock_set_back_does_not_hold_the_follow_throttle(lk, tmp_path, monkeypatch):
+    # The throttle's stamp is wall-clock time in a file, so it survives the restart a
+    # follow causes. Set back by a day, the clock would throttle every follow for that
+    # day; a stamp in the future reads as the interval having passed (one follow, which
+    # stamps the file again).
+    wall = _wall_clock(monkeypatch)
+    keeper = _follow_keeper(lk, tmp_path)
+    keeper._follow._record_follow()
+    wall.now -= 86400
+    assert keeper._follow._throttled("RENEW", "follow") is False

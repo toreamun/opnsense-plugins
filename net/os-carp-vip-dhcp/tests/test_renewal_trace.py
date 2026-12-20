@@ -21,7 +21,7 @@ import os
 import re
 import sys
 
-from test_daemon import _TICK, _clock_keeper, _reply
+from keeper_helpers import _TICK, _clock_keeper, _reply
 
 _RECORD = bool(os.environ.get("TRACE_RECORD"))
 _ADDR = "100.64.4.7"

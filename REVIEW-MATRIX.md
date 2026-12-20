@@ -51,7 +51,7 @@ Row R2 of the matrix below would have shown the empty cells.
 
 State of the code in 1.19.3, filled by reading the code. Rows are the places the
 daemon waits; the loop head is `_maintain_step`, which every row except R6 and R7 returns to
-after each transition. **T** marks a cell a test in `tests/test_daemon.py` drives through the
+after each transition. **T** marks a cell a test under `net/os-carp-vip-dhcp/tests/` drives through the
 real loop; every other cell is read only and still needs a test or a bench run.
 
 ### Rows

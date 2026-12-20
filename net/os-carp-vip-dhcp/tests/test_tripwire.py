@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from test_daemon import _keeper
+from keeper_helpers import _keeper
 
 
 def test_a_stub_of_a_missing_private_name_raises(lk):

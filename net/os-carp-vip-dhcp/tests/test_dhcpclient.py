@@ -575,6 +575,45 @@ def test_init_reboot_secs_counts_from_its_first_request(lk, monkeypatch):
     assert _secs(c.frames) == [0, lk.REPLY_TIMEOUT + 2]
 
 
+def test_a_later_init_reboot_counts_secs_from_its_own_first_request(lk, monkeypatch):
+    c, clock = _wire_client(lk, monkeypatch)
+    assert c.reboot("100.64.4.7") is False
+    clock["now"] += 100
+    assert c.reboot("100.64.4.7") is False
+    assert _secs(c.frames[2:]) == [0, lk.REPLY_TIMEOUT + 2]
+
+
+def _xid(frame):
+    return struct.unpack("!I", frame[_BOOTP_AT + 4:_BOOTP_AT + 8])[0]
+
+
+def test_each_init_reboot_draws_a_new_xid_and_keeps_it_for_its_retransmission(lk, monkeypatch):
+    # A late ACK to an earlier exchange must not match the next one (RFC 2131 4.1:
+    # the xid ties a reply to its request).
+    c, _clock = _wire_client(lk, monkeypatch)
+    xids = iter([0x11111111, 0x22222222])
+    monkeypatch.setattr("leasekeeper.dhcpclient.new_xid", lambda: next(xids))
+    assert c.reboot("100.64.4.7") is False
+    assert c.reboot("100.64.4.7") is False
+    assert [_xid(f) for f in c.frames] == [0x11111111] * 2 + [0x22222222] * 2
+
+
+def test_an_init_reboot_lease_counts_from_its_first_request(lk, monkeypatch):
+    # RFC 2131 4.4.1: the lease and its T1/T2 run from when the request was sent,
+    # here the first of two; the ACK answers the retransmission.
+    c, clock = _wire_client(lk, monkeypatch, [None, _reply(lk, lk.ACK, "100.64.4.7")])
+    start = clock["now"]
+    assert c.reboot("100.64.4.7") is True
+    assert c.binding.acquired_at == start
+
+
+def test_an_init_reboot_does_not_take_a_reply_left_from_before(lk, monkeypatch):
+    c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
+    c._rx = _reply(lk, lk.ACK, "100.64.4.7")     # the answer to an earlier exchange
+    assert c.reboot("100.64.4.7") is False
+    assert not c.binding.yiaddr
+
+
 def test_release_carries_secs_zero(lk, monkeypatch):
     # guard: passes today. RFC 2131 table 5 (matrix row REL-5): 'secs' is 0 in a
     # RELEASE, also one sent in the middle of a renewal round.

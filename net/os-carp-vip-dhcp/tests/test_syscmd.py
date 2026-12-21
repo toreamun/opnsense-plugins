@@ -192,7 +192,7 @@ def test_the_program_path_rule_sees_what_it_should():
 _STILL_BUILDING_COMMANDS = {
     "leasekeeper/backup_egress.py": {"IFCONFIG", "NETSTAT", "ROUTE", "run"},
     "leasekeeper/route.py": {"ROUTE", "run"},
-    "leasekeeper/vmac.py": {"IFCONFIG", "KLDLOAD", "KLDSTAT", "NGCTL", "run"},
+    "leasekeeper/vmac.py": {"IFCONFIG", "NGCTL", "run"},
 }
 _PROGRAMS = {name for name, value in vars(syscmd).items()
              if name.isupper() and isinstance(value, str) and value.startswith("/")}

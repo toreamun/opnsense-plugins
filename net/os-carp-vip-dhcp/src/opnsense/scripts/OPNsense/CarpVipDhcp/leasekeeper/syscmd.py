@@ -88,3 +88,15 @@ def configctl_follow_update(old_ip, new_ip, gw_args):
     The action restarts the service, replacing this daemon, so nothing waits for it;
     a launch failure RAISES (spawn's contract), for the follow policy to retry."""
     spawn([CONFIGCTL, "-d", "carpvipdhcp", "follow_update", old_ip, new_ip, *gw_args])
+
+
+def kmod_loaded(name):
+    """`kldstat -q -m <name>`: the CompletedProcess (exit 0 when the kernel module is
+    loaded), or None if it could not run. Quiet: the caller reads a failure as not loaded."""
+    return run([KLDSTAT, "-q", "-m", name], quiet=True)
+
+
+def kmod_load(name):
+    """`kldload -n <name>` (no error when already loaded): the CompletedProcess, or None
+    if it could not run. Quiet: the caller reports a module that will not load itself."""
+    return run([KLDLOAD, "-n", name], quiet=True)

@@ -47,7 +47,7 @@ from typing import NamedTuple
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import carp_roles
 from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, _UnreadableRole, _log_at
-from .syscmd import IFCONFIG, KLDLOAD, KLDSTAT, NGCTL, run
+from .syscmd import IFCONFIG, NGCTL, kmod_load, kmod_loaded, run
 from .util import MAC_RE, _RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -246,7 +246,7 @@ def _enoent(res):
 def _patch_module_loaded():
     """True when ng_patch is in the kernel, so a patch node of ours can exist at all.
     Asked with kldstat, which changes nothing (an ngctl call can load ng_socket)."""
-    res = run([KLDSTAT, "-q", "-m", "ng_patch"], quiet=True)
+    res = kmod_loaded("ng_patch")
     return res is not None and res.returncode == 0
 
 
@@ -542,7 +542,7 @@ class VmacEgress:
     def _load_modules(self):
         """Load ng_ether and ng_patch once (latched); KLDLOAD while they do not load."""
         if not self._run.modules_loaded:
-            loaded = [run([KLDLOAD, "-n", m], quiet=True) for m in _MODULES]
+            loaded = [kmod_load(m) for m in _MODULES]
             if any(r is None or r.returncode != 0 for r in loaded):
                 return VmacState.KLDLOAD
             self._run.modules_loaded = True

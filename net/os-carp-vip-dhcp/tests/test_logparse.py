@@ -60,11 +60,48 @@ def test_main_parses_tags_and_orders(tmp_path, monkeypatch, capsys):
     logparse.main()
     records = json.loads(capsys.readouterr().out)
 
-    # newest-first: 12:34 WARNING, then 12:00 INFO, then the bare line (empty ts) last.
-    assert [r["timestamp"] for r in records] == ["2026-07-06 12:34:56", "2026-07-06 12:00:00", ""]
+    # newest-first: 12:34 WARNING with the line that continues it, then 12:00 INFO.
+    assert [r["timestamp"] for r in records] == ["2026-07-06 12:34:56"] * 2 + ["2026-07-06 12:00:00"]
     assert records[0]["level"] == "WARNING" and records[0]["message"] == "newer line"
     assert records[0]["keeper"] == "100.64.4.7" and records[0]["vhid"] == "254"
-    assert records[2]["level"] == "" and "bare continuation" in records[2]["message"]
+    assert records[1]["level"] == "WARNING" and "bare continuation" in records[1]["message"]
+
+
+def _parsed(tmp_path, monkeypatch, capsys, text):
+    (tmp_path / "carpvipdhcp-100_64_4_7.log").write_text(text)
+    monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
+    monkeypatch.setattr(logparse, "keeper_meta", dict)
+    logparse.main()
+    return [(r["timestamp"][-8:], r["level"], r["message"]) for r in json.loads(capsys.readouterr().out)]
+
+
+def test_a_traceback_stays_with_its_line_under_a_level_filter_and_the_sort(tmp_path, monkeypatch, capsys):
+    # The lines of a traceback carry no timestamp or level of their own: they take
+    # those of the line they continue, so a level filter keeps them and the
+    # newest-first sort leaves them under it, in their order.
+    records = _parsed(tmp_path, monkeypatch, capsys,
+                      "2026-07-06 12:00:00,100 INFO before\n"
+                      "2026-07-06 12:34:56,789 ERROR follow_update retry failed: boom\n"
+                      "Traceback (most recent call last):\n"
+                      '  File "policy.py", line 1, in watchdog\n'
+                      "TypeError: boom\n"
+                      "2026-07-06 12:40:00,000 INFO after\n")
+    assert records == [
+        ("12:40:00", "INFO", "after"),
+        ("12:34:56", "ERROR", "follow_update retry failed: boom"),
+        ("12:34:56", "ERROR", "Traceback (most recent call last):"),
+        ("12:34:56", "ERROR", '  File "policy.py", line 1, in watchdog'),
+        ("12:34:56", "ERROR", "TypeError: boom"),
+        ("12:00:00", "INFO", "before"),
+    ]
+
+
+def test_a_line_with_no_line_before_it_to_continue_stays_bare(tmp_path, monkeypatch, capsys):
+    # The first line of the oldest file kept can be the tail of a cut-off traceback.
+    records = _parsed(tmp_path, monkeypatch, capsys,
+                      "TypeError: boom\n"
+                      "2026-07-06 12:00:00,100 INFO first\n")
+    assert records == [("12:00:00", "INFO", "first"), ("", "", "TypeError: boom")]
 
 
 def test_main_unknown_keeper_falls_back_to_id(tmp_path, monkeypatch, capsys):
@@ -136,3 +173,18 @@ def test_clear_log_truncates_the_current_file_and_removes_rotations(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "carpvipdhcp-1_2_3_4.log", "carpvipdhcp-1_2_3_4.log.1.bak"]
     assert (tmp_path / "carpvipdhcp-1_2_3_4.log").read_text() == ""
+
+
+def test_a_traceback_continues_across_a_rotation_but_not_into_another_keeper(tmp_path, monkeypatch, capsys):
+    # The ERROR line can be the last of the rotated file and its traceback the start of
+    # the current one; the next keeper's log starts afresh.
+    (tmp_path / "carpvipdhcp-a.log.1").write_text("2026-07-06 12:00:00,100 ERROR boom\n")
+    (tmp_path / "carpvipdhcp-a.log").write_text("TypeError: boom\n")
+    (tmp_path / "carpvipdhcp-b.log").write_text("ValueError: cut off\n2026-07-06 11:00:00,000 INFO b\n")
+    monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
+    monkeypatch.setattr(logparse, "keeper_meta", dict)
+    logparse.main()
+
+    records = [(r["keeper"], r["level"], r["message"]) for r in json.loads(capsys.readouterr().out)]
+    assert records == [("a", "ERROR", "boom"), ("a", "ERROR", "TypeError: boom"),
+                       ("b", "INFO", "b"), ("b", "", "ValueError: cut off")]

@@ -5,7 +5,9 @@ Each lease_keeper.py log line looks like:
     2026-07-06 12:34:56,789 INFO some message
 Output: a JSON array of {timestamp, keeper, vhid, level, message}, newest first,
 which the Diagnostics API feeds to a searchable/sortable bootgrid. A keeper's log
-includes the files its rotation moved out (see keeper_lines).
+includes the files its rotation moved out (see keeper_lines). A line without a
+timestamp (a traceback, say) continues the line before it and takes its timestamp
+and level, so a level filter keeps it and the sort leaves it in place.
 """
 import glob
 import json
@@ -60,23 +62,23 @@ def main():
         label = info.get("request", kid)
         vhid = info.get("vhid", "")
 
+        timestamp, level = "", ""   # of the line a bare line continues; none before the first
         for line in keeper_lines(path):
             parsed = LINE_RE.match(line)
             if parsed:
-                records.append({
-                    "timestamp": parsed.group(1),
-                    "keeper": label,
-                    "vhid": vhid,
-                    "level": parsed.group(2),
-                    "message": parsed.group(3),
-                })
+                timestamp, level, message = parsed.groups()
             elif line.strip():
-                records.append({
-                    "timestamp": "", "keeper": label, "vhid": vhid, "level": "", "message": line,
-                })
+                message = line
+            else:
+                continue
+
+            records.append({
+                "timestamp": timestamp, "keeper": label, "vhid": vhid, "level": level, "message": message,
+            })
 
     # Newest first: the grid shows this order by default (the user can still
-    # re-sort any column).
+    # re-sort any column). The sort is stable, so the lines of one second, and a
+    # traceback under its line, keep the order they were written in.
     records.sort(key=lambda record: record["timestamp"], reverse=True)
     print(json.dumps(records))
 

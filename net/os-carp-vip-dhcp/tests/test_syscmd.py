@@ -215,6 +215,7 @@ def test_the_program_path_rule_sees_what_it_should():
 
 _PROGRAMS = {name for name, value in vars(syscmd).items()
              if name.isupper() and isinstance(value, str) and value.startswith("/")}
+_MODULES = {name for name, value in vars(syscmd).items() if isinstance(value, types.ModuleType)}
 _CMD_ROOT = _SRC / "opnsense/scripts/OPNsense/CarpVipDhcp"
 
 
@@ -224,11 +225,13 @@ def _is_syscmd(module):
 
 def command_building_imports(src):
     """The names `src` imports from syscmd that let it build a command line itself:
-    run, spawn and the program paths; "*" for a star import, "syscmd" for the module."""
+    run, spawn, the program paths and any module syscmd holds (subprocess); "*" for a
+    star import, "syscmd" for the module."""
     names = set()
     for node in ast.walk(ast.parse(src)):
         if isinstance(node, ast.ImportFrom) and _is_syscmd(node.module):
-            names.update(a.name for a in node.names if a.name in ("run", "spawn", "*") or a.name in _PROGRAMS)
+            names.update(a.name for a in node.names
+                         if a.name in ("run", "spawn", "*") or a.name in _PROGRAMS or a.name in _MODULES)
         elif isinstance(node, ast.ImportFrom) and any(a.name == "syscmd" for a in node.names):
             names.add("syscmd")   # the whole module: everything in it is reachable
         elif isinstance(node, ast.Import) and any(_is_syscmd(a.name) for a in node.names):
@@ -259,6 +262,7 @@ def test_the_command_building_rule_sees_what_it_should():
     assert command_building_imports("from . import syscmd\n") == {"syscmd"}
     assert command_building_imports("import leasekeeper.syscmd\n") == {"syscmd"}
     assert command_building_imports("from .syscmd import *\n") == {"*"}
+    assert command_building_imports("from .syscmd import subprocess\n") == {"subprocess"}   # a module: raw access
 
 
 _PROCESS_STARTERS = re.compile(

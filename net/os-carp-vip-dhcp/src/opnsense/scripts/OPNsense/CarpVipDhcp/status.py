@@ -18,8 +18,8 @@ import os
 import time
 import xml.etree.ElementTree as ET
 
-from keeperconf import (CONFFILE, identity_settings, keeper_id, keeper_records, parse_request_codes,
-                        parse_send_options)
+from keeperconf import (CONFFILE, RUN_DIR, identity_settings, keeper_id, keeper_records, parse_request_codes,
+                        parse_send_options, run_file)
 from leasekeeper.codec import option_problem
 from leasekeeper.constants import DhcpOpt, DhcpOptName
 from leasekeeper.dhcpclient import _fmt_client_id, _fmt_send_option, _identity_options
@@ -27,7 +27,6 @@ from leasekeeper.ifprobe import carp_roles
 from leasekeeper.syscmd import ifconfig, sysctl
 
 CONFIG_XML = "/conf/config.xml"
-RUN_DIR = "/var/run"
 
 # A gateway ARP reply counts as reachability confirmation only while fresh: within
 # this many nudge intervals, but never less than the floor (guards very short
@@ -233,7 +232,7 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
         vhid = rec.get("vhid", "")
         arp_nudge = _int_token(rec.get("arpnudge", "")) or 0
         kid = keeper_id(request)
-        pid = pid_alive(f"{run_dir}/carpvipdhcp-{kid}.pid")
+        pid = pid_alive(run_file(kid, "pid", run_dir))
         entry = {
             "request": request,
             "iface": iface,
@@ -255,7 +254,7 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
             "pid": pid,
         }
 
-        entry.update(parse_heartbeat(f"{run_dir}/carpvipdhcp-{kid}.hb"))
+        entry.update(parse_heartbeat(run_file(kid, "hb", run_dir)))
         age = entry.get("arp_reply_age")
         entry["arp_confirmed"] = (
             age is not None and age <= max(ARP_CONFIRM_FLOOR, arp_nudge * ARP_CONFIRM_INTERVALS))

@@ -67,14 +67,15 @@ def _run(tmp_path, conf=None, hb=None, age=0):
     with open(_HOOK, encoding="utf-8") as f:
         text = f.read()
     for real, fake in (("/usr/local/etc/carpvipdhcp/keeper.conf", f"{d}/keeper.conf"),
-                       ("/var/run", f"{d}/run"),
                        ("/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/keeperconf.sh",
                         _posix(_KEEPERCONF_SH))):
         assert real in text
         text = text.replace(real, fake)
     assert "/usr/local/etc" not in text and "/var/" not in text      # nothing real is read
 
-    env = dict(os.environ, PATH=f"{_posix(bindir)}{os.pathsep}{os.environ.get('PATH', '')}")
+    # keeperconf.sh names the run directory and lets the caller point it elsewhere.
+    env = dict(os.environ, PATH=f"{_posix(bindir)}{os.pathsep}{os.environ.get('PATH', '')}",
+               CARPVIPDHCP_RUN=f"{d}/run")
     return subprocess.run(["sh", "-c", text], capture_output=True, text=True, check=False,
                           env=env).returncode
 

@@ -10,6 +10,30 @@
 # keeper.conf is one keeper per line: pipe-separated KEY=VALUE fields in no fixed
 # order (rendered by the configd template).
 
+# A keeper's id and the names of its run files, for every shell caller (the rc.d
+# service, the CARP hooks, nudge_now.sh). keeperconf.py and KeeperFiles.php are the
+# Python and PHP counterparts; tests/test_keeper_files.py holds all three to the same
+# names, and tests/test_seams.py keeps the shell to this one copy.
+
+# The run directory, shared with vmac.sh (same variable, same default); a test may
+# point it elsewhere.
+: "${CARPVIPDHCP_RUN:=/var/run}"
+
+# carpvipdhcp_id <request>: the keeper's filesystem-safe id, every character but
+# [A-Za-z0-9] made '_'. printf, not echo, so no trailing newline becomes a '_'.
+carpvipdhcp_id()
+{
+    printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'
+}
+
+# carpvipdhcp_run_file <id> <kind>: the path of one of a keeper's run files: pid (the
+# supervisor's), child.pid (the keeper's own) or hb (its heartbeat). An id of '*' gives
+# the glob over every keeper, for an unquoted expansion.
+carpvipdhcp_run_file()
+{
+    printf '%s/carpvipdhcp-%s.%s' "${CARPVIPDHCP_RUN}" "$1" "$2"
+}
+
 # carpvipdhcp_parse_line <line>: parse one record into the shell field variables
 # (request, iface, chaddr, demote, vhid). The daemon reads the rest of its record
 # itself (lease_keeper.py --conf), so settings such as the DHCP client-id are not

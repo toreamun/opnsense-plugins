@@ -8,15 +8,24 @@ from leasekeeper.constants import CLIENT_ID_MAC, DhcpOpt
 from leasekeeper.util import _fs_safe
 
 CONFFILE = "/usr/local/etc/carpvipdhcp/keeper.conf"
+RUN_DIR = "/var/run"   # the keepers' run files (run_file)
 
 # The Client identifier choices (keeper.conf cidmode), in the model's order.
 CLIENT_ID_MODES = ("default", "none", "options")
 
 
 def keeper_id(request_ip):
-    """Filesystem-safe keeper id: the daemon's own _fs_safe, so the per-keeper file
-    names the configd scripts look for are the ones the daemon writes."""
+    """Filesystem-safe keeper id: the daemon's own _fs_safe. keeperconf.sh
+    (carpvipdhcp_id) and KeeperFiles.php (id) are the shell and PHP counterparts;
+    tests/test_keeper_files.py holds them to the same ids."""
     return _fs_safe(request_ip)
+
+
+def run_file(kid, kind, run_dir=RUN_DIR):
+    """The path of one of keeper `kid`'s run files: kind "pid" (the supervisor's),
+    "child.pid" (the keeper's own) or "hb" (its heartbeat), as rc.d names them
+    (carpvipdhcp_run_file)."""
+    return f"{run_dir}/carpvipdhcp-{kid}.{kind}"
 
 
 def parse_send_options(raw):

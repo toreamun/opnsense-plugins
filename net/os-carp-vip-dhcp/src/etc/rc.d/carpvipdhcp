@@ -19,11 +19,10 @@ name="carpvipdhcp"
 rcvar="carpvipdhcp_enable"
 keeper="/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/lease_keeper.py"
 conf="/usr/local/etc/carpvipdhcp/keeper.conf"
-run_dir="/var/run"
 log_dir="/var/log"
 
-# Shared keeper.conf line parser, also sourced by the CARP status hook, so the
-# two readers cannot drift (and it is unit-tested against keeperconf.py).
+# Shared keeper.conf line parser and keeper file names, also sourced by the CARP
+# status hook, so the readers cannot drift (and it is unit-tested against keeperconf.py).
 . /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/keeperconf.sh
 # The source-MAC rewrite's stop guard (option E): carpvipdhcp_vmac_stop_rule. Guarded:
 # during an upgrade from a version without vmac.sh the new rc.d can land first, and a
@@ -38,13 +37,6 @@ start_cmd="carpvipdhcp_start"
 stop_cmd="carpvipdhcp_stop"
 status_cmd="carpvipdhcp_status"
 restart_cmd="carpvipdhcp_restart"
-
-# Map a request IP to a filesystem-safe id (dots etc. -> underscore).
-# Use printf (not echo) so no trailing newline is turned into a '_'.
-_id()
-{
-    printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'
-}
 
 # The keeper-field variables used below are assigned by the sourced keeperconf.sh
 # parser (carpvipdhcp_parse_line); the linter cannot follow its absolute install
@@ -70,11 +62,11 @@ carpvipdhcp_start()
             echo "carpvipdhcp: skipping unparseable keeper.conf line" >&2
             continue
         fi
-        id=$(_id "${request}")
+        id=$(carpvipdhcp_id "${request}")
         # When invoked for one keeper (svc_id set), skip every other keeper;
         # empty svc_id starts them all (boot / reconfigure).
         [ -n "${svc_id}" ] && [ "${id}" != "${svc_id}" ] && continue
-        pidfile="${run_dir}/carpvipdhcp-${id}.pid"
+        pidfile=$(carpvipdhcp_run_file "${id}" pid)
         if [ -f "${pidfile}" ] && kill -0 "$(cat "${pidfile}")" 2>/dev/null; then
             continue
         fi
@@ -86,8 +78,8 @@ carpvipdhcp_start()
         # -f detach; -r supervise/restart on crash; -R 5 restart delay; -P supervisor pidfile.
         /usr/sbin/daemon -f -r -R 5 -P "${pidfile}" -t "${name}-${id}" "${keeper}" \
             --conf "${conf}" --keeper-id "${id}" \
-            --pidfile "${run_dir}/carpvipdhcp-${id}.child.pid" \
-            --hbfile "${run_dir}/carpvipdhcp-${id}.hb" \
+            --pidfile "$(carpvipdhcp_run_file "${id}" child.pid)" \
+            --hbfile "$(carpvipdhcp_run_file "${id}" hb)" \
             --logfile "${log_dir}/carpvipdhcp-${id}.log"
         count=$((count + 1))
     done < "${conf}"
@@ -135,7 +127,8 @@ carpvipdhcp_stop()
     if [ -n "$(_keeper_children)" ]; then
         _signal_keepers -KILL
     fi
-    rm -f "${run_dir}"/carpvipdhcp-*.pid "${run_dir}"/carpvipdhcp-*.child.pid
+    # shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
+    rm -f $(carpvipdhcp_run_file '*' pid) $(carpvipdhcp_run_file '*' child.pid)
     # Remove every source-MAC rewrite (option E), decided from netgraph alone: the next
     # start rebuilds it on the master, so a restart, an Apply or a package upgrade
     # there opens a short window of own-MAC frames. Only on this all-keepers path: a
@@ -163,8 +156,8 @@ carpvipdhcp_stop_id()
 {
     tid="$1"
     [ -n "${tid}" ] || return 0
-    sup_pf="${run_dir}/carpvipdhcp-${tid}.pid"
-    child_pf="${run_dir}/carpvipdhcp-${tid}.child.pid"
+    sup_pf=$(carpvipdhcp_run_file "${tid}" pid)
+    child_pf=$(carpvipdhcp_run_file "${tid}" child.pid)
     for pf in "${sup_pf}" "${child_pf}"; do
         [ -f "${pf}" ] || continue
         p=$(cat "${pf}" 2>/dev/null)
@@ -196,7 +189,8 @@ carpvipdhcp_stop_id()
 carpvipdhcp_status()
 {
     running=0
-    for pidfile in "${run_dir}"/carpvipdhcp-*.pid; do
+    # shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
+    for pidfile in $(carpvipdhcp_run_file '*' pid); do
         [ -f "${pidfile}" ] || continue
         case "${pidfile}" in *.child.pid) continue ;; esac
         if kill -0 "$(cat "${pidfile}")" 2>/dev/null; then

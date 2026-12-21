@@ -12,7 +12,6 @@
 # key name and use only request= and demote= here.
 
 CONF="/usr/local/etc/carpvipdhcp/keeper.conf"
-RUN_DIR="/var/run"
 # The daemon rewrites the heartbeat every 30s while it holds a lease, and at each
 # acquire attempt while it does not. The longest gap a working keeper leaves is a
 # failed acquire and its backoff: a few minutes at worst, with every attempt, role
@@ -23,14 +22,9 @@ RUN_DIR="/var/run"
 MAX_AGE=600
 [ -f "${CONF}" ] || exit 0
 
-# Shared keeper.conf line parser, also sourced by the rc.d service, so the two
-# readers cannot drift (and it is unit-tested against keeperconf.py).
+# Shared keeper.conf line parser and keeper file names, also sourced by the rc.d
+# service, so the readers cannot drift (and it is unit-tested against keeperconf.py).
 . /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/keeperconf.sh
-
-_id()
-{
-    printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'
-}
 
 now=$(date +%s)
 # request/demote below are assigned by the sourced keeperconf.sh parser; the
@@ -42,7 +36,7 @@ while IFS= read -r line || [ -n "${line}" ]; do
     carpvipdhcp_parse_line "${line}"
     [ -n "${request}" ] || continue
     [ "${demote}" = "1" ] || continue
-    hb="${RUN_DIR}/carpvipdhcp-$(_id "${request}").hb"
+    hb=$(carpvipdhcp_run_file "$(carpvipdhcp_id "${request}")" hb)
     [ -f "${hb}" ] || exit 1
     mtime=$(stat -f %m "${hb}" 2>/dev/null || echo 0)
     age=$(( now - mtime ))

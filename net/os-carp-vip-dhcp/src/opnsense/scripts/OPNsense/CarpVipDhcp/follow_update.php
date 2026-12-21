@@ -334,9 +334,10 @@ fclose($lockfh);
 // SEPARATELY: `restart <old_id>` would stop the old daemon but then
 // carpvipdhcp_start (honouring svc_id=old_id) skips the renamed new_ip line in
 // keeper.conf -> 0 keepers started -> nothing renews the lease -> the WAN
-// silently blackholes at the next expiry. Same _id() mapping as the rc script.
-$old_id = preg_replace('/[^A-Za-z0-9]/', '_', $old_ip);
-$new_id = preg_replace('/[^A-Za-z0-9]/', '_', $new_ip);
+// silently blackholes at the next expiry. KeeperFiles::id is the mapping the rc
+// script's carpvipdhcp_id makes too (tests/test_keeper_files.py).
+$old_id = \OPNsense\CarpVipDhcp\KeeperFiles::id($old_ip);
+$new_id = \OPNsense\CarpVipDhcp\KeeperFiles::id($new_ip);
 $out = array();
 $rc = 0;
 exec('/usr/local/etc/rc.d/carpvipdhcp stop ' . escapeshellarg($old_id) . ' 2>&1', $out, $rc);

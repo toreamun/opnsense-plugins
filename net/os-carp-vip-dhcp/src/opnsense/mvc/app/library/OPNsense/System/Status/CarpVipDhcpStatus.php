@@ -24,6 +24,7 @@
 
 namespace OPNsense\System\Status;
 
+use OPNsense\CarpVipDhcp\KeeperFiles;
 use OPNsense\CarpVipDhcp\VmacEgressRules;
 use OPNsense\System\AbstractStatus;
 use OPNsense\System\SystemStatusCode;
@@ -39,7 +40,6 @@ use OPNsense\System\SystemStatusCode;
 class CarpVipDhcpStatus extends AbstractStatus
 {
     private const CONF = '/usr/local/etc/carpvipdhcp/keeper.conf';
-    private const RUN_DIR = '/var/run';
     private const STATE_FILE = '/var/run/carpvipdhcp-notice.state';
     // A healthy keeper rewrites its heartbeat every ~30s; the largest legitimate
     // gap is a failed acquire and its backoff, a few minutes at worst. 600s
@@ -70,7 +70,7 @@ class CarpVipDhcpStatus extends AbstractStatus
         // removal that is confirmed, or a confirmed build or absence seen by its keeper,
         // clears it; an Apply on the Settings page tries every node of ours again.
         $left = VmacEgressRules::leftoverNodes(
-            glob(self::RUN_DIR . '/' . VmacEgressRules::LEFT_PREFIX . '*') ?: []
+            glob(KeeperFiles::RUN_DIR . '/' . VmacEgressRules::LEFT_PREFIX . '*') ?: []
         );
         $problems = [];
         foreach ($this->keeperAddresses() as $request) {
@@ -153,7 +153,7 @@ class CarpVipDhcpStatus extends AbstractStatus
      */
     private function unhealthyReason(string $request, bool $leftReported = false): ?string
     {
-        $hb = self::RUN_DIR . '/carpvipdhcp-' . preg_replace('/[^A-Za-z0-9]/', '_', $request) . '.hb';
+        $hb = KeeperFiles::runFile(KeeperFiles::id($request), 'hb');
         $content = trim((string)@file_get_contents($hb));   // missing file -> ''
         if ($content === '') {
             return gettext('no heartbeat');

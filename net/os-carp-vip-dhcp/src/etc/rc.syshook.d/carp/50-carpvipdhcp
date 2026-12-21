@@ -24,7 +24,9 @@ if [ -f "${scripts}/vmac.sh" ]; then
     carpvipdhcp_vmac_carp_event "$1" "$2"
 fi
 
-for pf in /var/run/carpvipdhcp-*.child.pid; do
+. "${scripts}/keeperconf.sh"     # the keeper file names
+# shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
+for pf in $(carpvipdhcp_run_file '*' child.pid); do
     [ -f "${pf}" ] || continue
     pid=$(cat "${pf}" 2>/dev/null)
     case "${pid}" in

@@ -18,11 +18,11 @@ function carpvipdhcp_services()
             continue;
         }
         $ip = (string)$keeper->carpVip;
-        $id = preg_replace('/[^A-Za-z0-9]/', '_', $ip);
+        $id = \OPNsense\CarpVipDhcp\KeeperFiles::id($ip);
         $services[] = [
             'name' => 'carpvipdhcp',
             'description' => gettext('CARP-VIP DHCP keeper') . ' (' . $ip . ')',
-            'pidfile' => "/var/run/carpvipdhcp-{$id}.pid",
+            'pidfile' => \OPNsense\CarpVipDhcp\KeeperFiles::runFile($id, 'pid'),
             'id' => $id,
             // Per-keeper actions (id passed through), so each Services overview
             // row controls only its own keeper -- not all of them.

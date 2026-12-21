@@ -62,6 +62,25 @@ def test_reboot_nak_falls_through(lk):
     assert c.binding.yiaddr is None
 
 
+def test_an_init_reboot_ack_without_an_address_binds_the_one_asked_for(lk):
+    c = _client(lk)
+    c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, None)
+    assert c.reboot("100.64.4.7") is True
+    assert c.binding.yiaddr == "100.64.4.7"
+
+
+@pytest.mark.parametrize("decision", [True, False])
+def test_an_init_reboot_ack_for_another_address_returns_the_follow_decision(lk, decision):
+    # follow (True: now bound to the new address) or enforce (False: re-acquire) --
+    # the caller must get that answer, not fall through to a DORA after a follow.
+    c = _client(lk)
+    c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, "100.64.4.60")
+    asked = []
+    c._on_changed = lambda *args: asked.append(args[:3]) or decision
+    assert c.reboot("100.64.4.7") is decision
+    assert asked == [("100.64.4.60", asked[0][1], lk.Phase.REBOOT)]
+
+
 def test_reboot_skipped_without_request_ip(lk):
     c = _client(lk)
     assert c.reboot(None) is False  # no known address -> nothing to reboot-request

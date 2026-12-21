@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .constants import HEARTBEAT_REFRESH, LOGGER_NAME, Phase, REBIND_POLL_STEP, REBIND_PROGRESS_INTERVAL
-from .util import _clock_at, _jittered
+from .util import clock_at, jittered
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -84,7 +84,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
 
         # DEBUG: the plan repeats every cycle for a stable lease ("RENEW ok" carries it at INFO).
         LOG.debug("DHCP lease %ds; renew at T1=%ds (~%s), rebind by T2=%ds (~%s) (timing source: %s)",
-                  binding.lease_secs, t1, _clock_at(t1_in), t2, _clock_at(t2_in), src)
+                  binding.lease_secs, t1, clock_at(t1_in), t2, clock_at(t2_in), src)
 
         # A pending early renew (a promotion, a network-change check) is taken before the
         # wait: with T1 already past on the lease clock, the wait loop would not run. Not
@@ -125,7 +125,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
             # RENEW first would spend an exchange the lease may not have left.
             self._dhcp.begin_renewal()
             LOG.warning("DHCP lease of %s is past T2 (the loop woke late) -- one %s before it "
-                        "expires (~%s)", self._dhcp.binding.yiaddr, Phase.REBIND, _clock_at(deadlines[2] - now))
+                        "expires (~%s)", self._dhcp.binding.yiaddr, Phase.REBIND, clock_at(deadlines[2] - now))
         else:
             if self._dhcp.renew():
                 self._hooks.lease_extended(Phase.RENEW, prior)
@@ -152,7 +152,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
             # Jittered: both nodes have identical lease timers and would otherwise
             # REBIND in lockstep. The deadline is re-checked after the sleep, so a
             # step that overshoots it sends no further REBIND.
-            if remaining > 0 and not self._hooks.wait_and_serve(_jittered(min(REBIND_POLL_STEP, remaining))):
+            if remaining > 0 and not self._hooks.wait_and_serve(jittered(min(REBIND_POLL_STEP, remaining))):
                 break
             if self._dhcp.acks_taken != acks:
                 # The sleep took a lease of its own (a follow from the peer's ACK): this
@@ -207,7 +207,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         """The REBIND part of the "RENEW failed" line."""
         now = time.monotonic()
         if now < rebind_deadline:
-            return f"trying {Phase.REBIND} until ~{_clock_at(rebind_deadline - now)}"
+            return f"trying {Phase.REBIND} until ~{clock_at(rebind_deadline - now)}"
         if deadlines is not None and now < deadlines[2]:
             return f"T2 has passed: one {Phase.REBIND} before the lease expires"
         return "no time left to rebind"
@@ -221,7 +221,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
             return due
         LOG.info("DHCP %s of %s still unanswered since the RENEW (%s) -- giving up at ~%s",
                  Phase.REBIND, self._dhcp.binding.yiaddr, self._dhcp.round.summary(),
-                 _clock_at(rebind_deadline - now))
+                 clock_at(rebind_deadline - now))
         return now + REBIND_PROGRESS_INTERVAL
 
     def _rebind_deadline(self, deadlines, window):

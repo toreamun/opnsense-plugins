@@ -89,10 +89,10 @@ class DhcpOpt(IntEnum):
 
 class DhcpOptName(StrEnum):
     """The keeper's option-name vocabulary: the (name, value) keys in
-    BootpFrame.options, built by _dhcp_options and read by _parse_reply. These
+    BootpFrame.options, built by dhcp_options and read by parse_reply. These
     are internal identifiers (not on the wire -- codec maps them to numeric DHCP
     option codes); a StrEnum (each member IS the string) gives one typo-proof
-    source instead of the literals repeated across the codec tables, _parse_reply
+    source instead of the literals repeated across the codec tables, parse_reply
     and the client. The member spellings are historical, so they stay fixed to
     match codec's _OPT_ENCODERS/_OPT_DECODERS keys."""
     MESSAGE_TYPE = "message-type"

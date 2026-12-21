@@ -13,15 +13,15 @@ from .constants import (
     ARP_NUDGE_MIN, ArpOp, FOLLOW_RETRY_DEADLINE, MIN_FOLLOW_INTERVAL,
     NUDGE_FAIL_LOG_INTERVAL, Phase)
 from .util import (
-    _UNSET, _RateLimit, _atomic_write, _fs_safe, _in_subnet, _mask_to_bits, _same_ip_class, _sane_ipv4,
-    _usable_gateway)
+    UNSET, RateLimit, atomic_write, fs_safe, in_subnet, mask_to_bits, same_ip_class, sane_ipv4,
+    usable_gateway)
 
 LOG = logging.getLogger(LOGGER_NAME)
 
-# _UNSET marks "CARP-master value not supplied by the caller": the maintain loop
+# UNSET marks "CARP-master value not supplied by the caller": the maintain loop
 # passes the role it already probed this tick, but None is itself a valid probe
 # result (probe failed), so the sentinel means "probe it yourself". Shared via
-# util so the identity check is the same object everywhere (see util._UNSET).
+# util so the identity check is the same object everywhere (see util.UNSET).
 
 
 class ArpNudge:  # pylint: disable=too-many-instance-attributes
@@ -51,9 +51,9 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
 
         # Throttle a failing send so a persistent fault stays periodically visible
         # (with a suppressed count) instead of spamming or latching fully silent.
-        self._nudge_fail_log = _RateLimit(NUDGE_FAIL_LOG_INTERVAL)
+        self._nudge_fail_log = RateLimit(NUDGE_FAIL_LOG_INTERVAL)
 
-    def maybe_nudge(self, yiaddr, gateway, force=False, master=_UNSET):
+    def maybe_nudge(self, yiaddr, gateway, force=False, master=UNSET):
         """Refresh the gateway's ARP entry for yiaddr by broadcasting an ARP
         request from (yiaddr, chaddr). No-op unless enabled, bound, due (or
         forced) and CARP master. `master` lets a caller that already probed the
@@ -63,7 +63,7 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
             return
         if not force and time.time() - self.last_nudge < self.interval:
             return
-        if master is _UNSET:
+        if master is UNSET:
             master = self._is_master()
         if master is not True:
             return
@@ -189,8 +189,8 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         # A refused change repeats (a network update's on every renew, a follow's on every
         # DORA or peer ACK): log each rate-limited, at the nudge-failure cadence, separately
         # so one cannot silence the other.
-        self._net_problem_log = _RateLimit(NUDGE_FAIL_LOG_INTERVAL)
-        self._follow_problem_log = _RateLimit(NUDGE_FAIL_LOG_INTERVAL)
+        self._net_problem_log = RateLimit(NUDGE_FAIL_LOG_INTERVAL)
+        self._follow_problem_log = RateLimit(NUDGE_FAIL_LOG_INTERVAL)
 
         # (address, bits, router) of a lease whose network differs from the configuration, waiting
         # for a second lease (an early renew) to confirm it before anything changes.
@@ -210,7 +210,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
         # Throttle state, keyed by chaddr so it survives the follow-induced
         # restart (the target-keyed runtime paths change on every follow).
-        self._state_file = f"/var/run/carpvipdhcp-follow-{_fs_safe(dhcp.chaddr)}"
+        self._state_file = f"/var/run/carpvipdhcp-follow-{fs_safe(dhcp.chaddr)}"
 
         # A changed ISP address first seen in the PEER's ACK (both HA nodes run
         # an identical keeper on the same shared chaddr). The capture thread
@@ -237,7 +237,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
     def _record_follow(self):
         try:
-            _atomic_write(self._state_file, str(int(time.time())))
+            atomic_write(self._state_file, str(int(time.time())))
         except OSError as e:
             LOG.warning("could not persist follow timestamp: %s", e)
 
@@ -251,11 +251,11 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         re-acquire.
         """
         if self.follow:
-            if not _sane_ipv4(got):
+            if not sane_ipv4(got):
                 LOG.error("%s: ACK yiaddr %r from server %s implausible -- not following",
                           phase, got, rx.server_id)
                 return False
-            if not _same_ip_class(self.target, got):
+            if not same_ip_class(self.target, got):
                 LOG.error("%s: refusing to follow %s -> %s across address class "
                           "(possible spoofed ACK from %s)", phase, self.target, got,
                           rx.server_id)
@@ -275,7 +275,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
             # Follow the lease's prefix and gateway too, so outbound keeps working --
             # parity with what a plain DHCP interface does.
-            self._attempt.gw_args = self._net_args(what, got, _mask_to_bits(rx.subnet_mask), rx.router,
+            self._attempt.gw_args = self._net_args(what, got, mask_to_bits(rx.subnet_mask), rx.router,
                                                    old_router=self._dhcp.binding.router)
 
             # _follow_update reads target as the old address, so remember it
@@ -333,7 +333,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         addresses), so its prefix is never changed and its gateway may move without
         a mask."""
         host_vip = self._net.bits == 32
-        ref_gw = self._net.gateway if _sane_ipv4(self._net.gateway) else old_router
+        ref_gw = self._net.gateway if sane_ipv4(self._net.gateway) else old_router
         move_gw = bool(router and ref_gw and router != ref_gw)
         lease_bits = None if host_vip else bits
         move_bits = bool(lease_bits) and self._net.bits is not None and lease_bits != self._net.bits
@@ -342,11 +342,11 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         problem = None
         if move_gw and not bits and not host_vip:
             problem = "the ACK carried no subnet mask"
-        elif (move_gw or move_bits) and bits and gateway and not _in_subnet(gateway, address, bits):
+        elif (move_gw or move_bits) and bits and gateway and not in_subnet(gateway, address, bits):
             problem = f"the gateway {gateway} would be outside the lease's subnet {address}/{bits}"
         elif move_bits and lease_bits is not None and lease_bits < MIN_VIP_BITS:
             problem = f"the subnet mask /{lease_bits} is implausibly wide (below /{MIN_VIP_BITS})"
-        elif (move_gw or move_bits) and gateway and not _usable_gateway(gateway, address, bits):
+        elif (move_gw or move_bits) and gateway and not usable_gateway(gateway, address, bits):
             # Also for a prefix-only change: the kept gateway may become the new
             # subnet's network or broadcast address.
             problem = f"the gateway {gateway} is not a usable router for {address}/{bits}"

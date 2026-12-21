@@ -57,7 +57,7 @@ def _egress(enabled=True, iface="vtnet0", chaddr=VMAC, vhid: "str | None" = VHID
 
 
 def _fake_clock(lk, monkeypatch):
-    """A monotonic clock the test moves by hand (clock[0] seconds); _RateLimit reads it."""
+    """A monotonic clock the test moves by hand (clock[0] seconds); RateLimit reads it."""
     clock = [1000.0]
     monkeypatch.setattr(lk.time, "monotonic", lambda: clock[0])
     return clock

@@ -262,10 +262,10 @@ def _no_leaked_threads():
 
 
 def no_jitter(monkeypatch):
-    """Turn the retransmit/backoff jitter off for the test, wherever _jittered is called,
-    by making random.uniform return 1.0 for the test's duration. util._jittered is the
+    """Turn the retransmit/backoff jitter off for the test, wherever jittered is called,
+    by making random.uniform return 1.0 for the test's duration. util.jittered is the
     plugin's only user of random.uniform (its xids use randint), so nothing else is made
-    deterministic; patching the draw rather than each module's _jittered name means a
+    deterministic; patching the draw rather than each module's jittered name means a
     function that moves to another module stays without jitter."""
     monkeypatch.setattr(importlib.import_module("leasekeeper.util").random, "uniform",
                         lambda low, high: 1.0)

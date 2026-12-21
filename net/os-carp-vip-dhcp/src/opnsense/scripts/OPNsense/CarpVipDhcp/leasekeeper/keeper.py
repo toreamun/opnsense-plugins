@@ -13,25 +13,25 @@ from enum import Enum
 from . import __version__
 from .capture import Capture
 from .capture_bpf import BpfCapture
-from .carp import RoleWatcher, _carp_master
+from .carp import RoleWatcher, carp_master_from_text
 from .constants import (
     LOGGER_NAME,
     ACK, BootpOp, ExitCode, HEARTBEAT_REFRESH, LEASE_PULSE_INTERVAL, LINK_KICK_DEBOUNCE,
     LINK_POLL_STEP, LOOP_ERROR_BACKOFF, Phase, REDORA_MAX,
     REDORA_MIN, RFC2131_MIN_MESSAGE, CAPTURE_RETRY, CAPTURE_WARMUP)
 from .codec import dhcp_options_check
-from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks, _fmt_client_id, _identity_options
+from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks, fmt_client_id, identity_options
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
 from .ifprobe import carrier_up
 from .policy import ArpNudge, FollowHooks, FollowPolicy, NetConfig
 from .backup_egress import BackupEgressReconciler
 from .renewal import BoundLeasePass, RenewalHooks
 from .route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
-from .signals import _SignalFlags
+from .signals import SignalFlags
 from .syscmd import configctl_follow_update, ifconfig
-from .util import _UNSET, _RateLimit, _clock_at, _jittered, _sane_ipv4
+from .util import UNSET, RateLimit, clock_at, jittered, sane_ipv4
 from .vmac import VmacEgress
-from .wire import _parse_reply
+from .wire import parse_reply
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -43,7 +43,7 @@ class _UnboundWait(Enum):
     BACKOFF = "backoff"    # the acquire failed: jittered, doubling re-DORA backoff
 
 
-# _UNSET (shared, from util) marks "CARP-master value not supplied": the maintain
+# UNSET (shared, from util) marks "CARP-master value not supplied": the maintain
 # loop probes the role once per tick and shares it, but None is a valid probe
 # result, so the sentinel means "probe it now".
 
@@ -127,7 +127,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         self._nudge = ArpNudge(self._capture, self._cfg.chaddr, arp_nudge, self._probe_role)
 
         # The only shared state a signal handler may write (invariant on the type).
-        self._signals = _SignalFlags()
+        self._signals = SignalFlags()
 
         # CARP-role state machine: owns was_master, the early-renew latch and the
         # demote-on-lease-loss grace. The raw probe, the promotion side effects
@@ -140,12 +140,12 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                                  on_change=self._hb)
 
         # Main-loop-only state (set by the loop itself, never by a handler):
-        self._pulse = _RateLimit(LEASE_PULSE_INTERVAL)   # throttles the "lease healthy" INFO
+        self._pulse = RateLimit(LEASE_PULSE_INTERVAL)   # throttles the "lease healthy" INFO
 
         # DHCP client component: owns the lease state and the protocol sequences;
         # the keeper owns the capture (feeding it xid-matched replies) and the
         # policy hooks.
-        id_opts = _identity_options(vendor_class, client_id, hostname, self._cfg.chaddr)
+        id_opts = identity_options(vendor_class, client_id, hostname, self._cfg.chaddr)
         self._dhcp = DhcpClient(
             self._capture, self._cfg.chaddr, self._cfg.eth_src,
             ClientOptions(tuple(id_opts), tuple(send_opts), tuple(request_codes),
@@ -244,7 +244,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _on_dhcp_reply(self, frame):
         # Runs on the capture thread under the backend's handler guard
-        # (_deliver), so an unexpected failure here is logged and dropped there.
+        # (deliver_guarded), so an unexpected failure here is logged and dropped there.
         if frame.op != BootpOp.REPLY:
             return
 
@@ -257,7 +257,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # another exchange, and a server that alters the echo would otherwise
         # block the lease entirely).
         if frame.xid == self._dhcp.xid:
-            self._dhcp.feed(_parse_reply(frame))
+            self._dhcp.feed(parse_reply(frame))
             return
 
         # A reply to our MAC with another xid is not ours to use, but one that comes
@@ -279,16 +279,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # ACK and never acts on the capture thread.
         if not self._follow.follow or not self._dhcp.binding.yiaddr or not self._chaddr_matches(frame):
             return
-        rx = _parse_reply(frame)
+        rx = parse_reply(frame)
 
-        # _sane_ipv4 here is only a cheap pre-filter to suppress a spurious
+        # sane_ipv4 here is only a cheap pre-filter to suppress a spurious
         # main-loop wake for an obviously-bogus peer ACK; it is NOT the
         # authoritative check. FollowPolicy re-validates plausibility (plus
         # class / expected-server / throttle) when it consumes the observation.
         # A temporary lease (a cable modem's own, see DhcpClient.is_temporary) is no
         # observation, as it is no answer to our own exchanges.
         if (rx.mtype == ACK and rx.yiaddr and rx.yiaddr != self._dhcp.binding.yiaddr
-                and _sane_ipv4(rx.yiaddr) and not self._dhcp.is_temporary(rx)):
+                and sane_ipv4(rx.yiaddr) and not self._dhcp.is_temporary(rx)):
             self._follow.observe(rx)
             self._wake_loop()   # wake the maintain-loop sleep now, don't wait for the tick
 
@@ -399,7 +399,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         Callers apply their own policy on a None probe -- the ARP nudge fails closed
         (no nudge unless a confirmed MASTER); the CARP-transition poll just skips.
         Uses the warn-once _ifconfig(), unlike the standalone carp_master()."""
-        return _carp_master(self._ifconfig(), self._cfg.vhid)
+        return carp_master_from_text(self._ifconfig(), self._cfg.vhid)
 
     def _probe_role(self) -> "bool | None":
         """The CARP-role probe as a callable hook, late-bound through the attribute so a
@@ -435,7 +435,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return True
         return False
 
-    def _reconcile_default_route(self, master=_UNSET, *, probe_for_backup=False):
+    def _reconcile_default_route(self, master=UNSET, *, probe_for_backup=False):
         """Drive the IPv4 default route toward its CARP-role-owned desired state
         (install 0/0 via the lease gateway only while master AND holding a lease;
         withdraw it otherwise -- see leasekeeper/route.py). Level-triggered and
@@ -453,7 +453,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         reconcile() owns the contract for why bound must not be inferred from it."""
         if not self._cfg.vhid or not self._defroute.enabled:
             return
-        if master is _UNSET:
+        if master is UNSET:
             master = self._probe_carp_master()
         binding = self._dhcp.binding
         self._defroute.reconcile(master, binding.yiaddr is not None, binding.lease_router)
@@ -465,13 +465,13 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         backup_master = self._probe_carp_master() if probe_for_backup else master
         self._backup.reconcile_backup_egress(backup_master)
 
-    def _role_tick(self, master=_UNSET):
+    def _role_tick(self, master=UNSET):
         """One shared CARP-role probe driving both the role poll and the
         default-route reconcile, so a heartbeat tick, the SIGUSR2 edge and the
         REBIND loop never spawn two ifconfigs or let the poll and the reconcile
         drift apart. Returns the probed role for any further per-tick use (the ARP
         nudge). Pass an already-probed role to skip the ifconfig."""
-        probed = master is _UNSET
+        probed = master is UNSET
         if probed:
             master = self._probe_carp_master()
         self._role.poll(master)
@@ -519,11 +519,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         changes = self._lease_changes(prior)
         if phase == Phase.RENEW and not changes:
             LOG.debug("DHCP RENEW ok %s (lease=%ss, expires ~%s)", binding.yiaddr, binding.lease_secs,
-                      _clock_at(self._dhcp.seconds_to()[2]))
+                      clock_at(self._dhcp.seconds_to()[2]))
         else:
             suffix = f" [{changes}]" if changes else ""
             LOG.info("DHCP %s ok %s (lease=%ss, expires ~%s)%s", phase, binding.yiaddr, binding.lease_secs,
-                     _clock_at(self._dhcp.seconds_to()[2]), suffix)
+                     clock_at(self._dhcp.seconds_to()[2]), suffix)
 
         self._hb()
         self._arp_nudge(force=True)
@@ -536,20 +536,20 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the last ACK, falling back to the leasing server's address."""
         return self._dhcp.binding.router or self._dhcp.binding.server
 
-    def _arp_nudge(self, force=False, master=_UNSET):
+    def _arp_nudge(self, force=False, master=UNSET):
         """Hand the current lease binding (leased address, nudge target) to the
         ArpNudge component; it owns the pacing, the master gate and the send.
         `master` (when the maintain loop already probed the CARP role this tick)
         is passed through so the nudge does not spawn a second ifconfig; other
         callers omit it and the nudge probes on its own."""
         yiaddr, gateway = self._dhcp.binding.yiaddr, self._nudge_target()
-        if master is _UNSET:
+        if master is UNSET:
             self._nudge.maybe_nudge(yiaddr, gateway, force=force)
         else:
             self._nudge.maybe_nudge(yiaddr, gateway, force=force, master=master)
 
     # ---- operator/signal API (signal handlers set a flag only -- see the
-    # _SignalFlags invariant for why that rule is load-bearing; the
+    # SignalFlags invariant for why that rule is load-bearing; the
     # loop wakes via the wake socket -- from the capture thread through
     # _wake_loop, and from signal delivery through signal.set_wakeup_fd(
     # wake_fileno) wired in main(), which is async-signal-safe C-level machinery) ----
@@ -664,7 +664,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                     pass
         return not self._signals.stopping
 
-    def _maintenance_tick(self, master=_UNSET, pulse=True):
+    def _maintenance_tick(self, master=UNSET, pulse=True):
         """One round of steady-state upkeep, shared by every wait that holds the
         keeper between DHCP transmits: the T1 wait and the REBIND loop of a held lease
         (renewal.py), the passive-backup hold and the config-error hold.
@@ -729,7 +729,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         LOG.info("lease-keeper %s up on %s (vhid %s, default-route %s): "
                  "CARP MAC %s%s, client-id %s%s, requesting %s",
                  __version__, self._cfg.iface, self._cfg.vhid or "none", self._defroute.mode,
-                 self._cfg.chaddr, ethsrc, _fmt_client_id(self._dhcp.client_id), extras,
+                 self._cfg.chaddr, ethsrc, fmt_client_id(self._dhcp.client_id), extras,
                  self._follow.target or "any")
         self._role.seed_initial_role()
         time.sleep(CAPTURE_WARMUP)
@@ -931,7 +931,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if self._dhcp.acquire(self._follow.target):
             self._link.up = True   # a completed DORA proves carrier
             LOG.info("DHCP BOUND %s (lease=%ss, expires ~%s, server=%s, gw=%s, mask=%s)",
-                     binding.yiaddr, binding.lease_secs, _clock_at(self._dhcp.seconds_to()[2]),
+                     binding.yiaddr, binding.lease_secs, clock_at(self._dhcp.seconds_to()[2]),
                      binding.server, binding.router or "?",
                      f"/{binding.mask_bits}" if binding.mask_bits else "none")
             self._hb()
@@ -963,5 +963,5 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if wait is _UnboundWait.HOLD:
             self._wait_for_link_return(REDORA_MIN)
         elif wait is _UnboundWait.BACKOFF:
-            if not self._wait_for_link_return(_jittered(self.redora_backoff)):
+            if not self._wait_for_link_return(jittered(self.redora_backoff)):
                 self.redora_backoff = min(self.redora_backoff * 2, REDORA_MAX)

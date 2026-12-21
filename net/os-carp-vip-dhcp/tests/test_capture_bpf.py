@@ -99,7 +99,7 @@ def test_parse_error_storm_collapses_to_one_debug_line(lk, monkeypatch, caplog):
     # reports how many it hid, not one line per frame (log-churn / spoof-storm guard).
     def boom(*_a):
         raise ValueError("boom")
-    monkeypatch.setattr("leasekeeper.capture_bpf._decode_arp", boom)
+    monkeypatch.setattr("leasekeeper.capture_bpf.decode_arp", boom)
     now = {"t": 100.0}
     monkeypatch.setattr(lk.time, "monotonic", lambda: now["t"])
     cap = lk.BpfCapture("eth0", False, lambda f: None, lambda f: None)

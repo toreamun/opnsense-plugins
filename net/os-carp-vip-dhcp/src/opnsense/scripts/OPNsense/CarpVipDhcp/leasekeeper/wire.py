@@ -43,7 +43,7 @@ class BootpFrame(NamedTuple):
     backend decodes raw bytes to this before the keeper sees it. `chaddr` is
     raw bytes; `options` is a list of (name, value) tuples in the keeper's own
     option vocabulary (the names in codec's _OPT_ENCODERS/_OPT_DECODERS), which
-    _parse_reply reads regardless of backend."""
+    parse_reply reads regardless of backend."""
     op: int
     xid: int
     yiaddr: str
@@ -83,13 +83,13 @@ class DhcpSend(NamedTuple):
 _DHCP_ARP_CLAUSE = f"(udp and (port {DHCP_SERVER_PORT} or port {DHCP_CLIENT_PORT})) or (arp and arp[6:2] = 2)"
 
 # The same clauses are repeated under `vlan 0` so an 802.1Q priority-tagged frame
-# (VID 0, see codec._ether_payload) is accepted like its untagged twin. libpcap's
+# (VID 0, see codec.ether_payload) is accepted like its untagged twin. libpcap's
 # `vlan` keyword shifts the offsets of everything after it by the 4-byte tag, so
 # the untagged clauses must come first.
 CAPTURE_FILTER = f"{_DHCP_ARP_CLAUSE} or (vlan 0 and ({_DHCP_ARP_CLAUSE}))"
 
 
-def _msg_text(msg) -> str:
+def msg_text(msg) -> str:
     """DHCP option-56 server text (usually a NAK reason) as a sanitized str, or
     "" when absent. Option 56 may arrive as bytes or str depending on the server.
 
@@ -104,11 +104,11 @@ def _msg_text(msg) -> str:
     return _CONTROL_CHARS.sub("?", str(msg)).strip()
 
 
-def _fmt_reply(rx) -> str:
+def fmt_reply(rx) -> str:
     """One readable line decoding a received first-party DHCP reply. Logged at
     DEBUG (the keeper's default level), so every reply's fields (type, addresses,
     timers, gateway, mask, relay, server text) show in the log without a capture."""
-    txt = _msg_text(rx.message)
+    txt = msg_text(rx.message)
     mtype = mtype_name(rx.mtype)
     msg = f" msg={txt!r}" if txt else ""
     return (f"{mtype} yiaddr={rx.yiaddr or '-'} server={rx.server_id or '-'} "
@@ -123,7 +123,7 @@ def _zero_ip_to_none(addr):
     return None if addr in (None, "0.0.0.0", 0) else addr
 
 
-def _parse_reply(frame) -> DhcpReply:
+def parse_reply(frame) -> DhcpReply:
     """Snapshot only the handful of DHCP options the keeper acts on from a
     BootpFrame into a DhcpReply; the rest of the reply's option data --
     untrusted, from whatever answered on the wire -- is left untouched.
@@ -157,7 +157,7 @@ def request_list(request_codes=()):
     return list(dict.fromkeys([*request_codes, *PARAM_REQ_LIST]))
 
 
-def _dhcp_options(mtype, extra, id_opts, send_opts=(), prl=None):
+def dhcp_options(mtype, extra, id_opts, send_opts=(), prl=None):
     """The DHCP option list for a message: type, the Parameter Request List
     (see request_list; None is the keeper's own), the identity options, the
     operator's Send Options as raw (code, bytes) tuples, then the per-message
@@ -167,7 +167,7 @@ def _dhcp_options(mtype, extra, id_opts, send_opts=(), prl=None):
             + id_opts + list(send_opts) + extra + ["end"])
 
 
-def _deliver(handler, frame):
+def deliver_guarded(handler, frame):
     """Run a keeper frame callback under its own guard: a failure in there is
     a handler bug, not a parse error, and must neither kill the capture
     thread nor be mislabelled as malformed input. Lives in this low wire layer

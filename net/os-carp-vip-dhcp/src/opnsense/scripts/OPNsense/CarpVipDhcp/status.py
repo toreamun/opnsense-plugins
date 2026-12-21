@@ -21,7 +21,7 @@ from keeperconf import (CONFFILE, RUN_DIR, identity_settings, keeper_id, keeper_
                         parse_send_options, run_file)
 from leasekeeper.codec import option_problem
 from leasekeeper.constants import DhcpOpt, DhcpOptName
-from leasekeeper.dhcpclient import _fmt_client_id, _fmt_send_option, _identity_options
+from leasekeeper.dhcpclient import fmt_client_id, fmt_send_option, identity_options
 from leasekeeper.ifprobe import carp_roles
 from leasekeeper.syscmd import ifconfig, sysctl
 from leasekeeper.util import process_exists, read_pid
@@ -166,7 +166,7 @@ def _dhcp_identity(rec):
         rec.get("cidmode", ""), rec.get("vendorclass", ""), rec.get("clientid", ""), send_opts)
     if problem is not None:
         raise ValueError(problem)
-    id_opts = _identity_options(vendor_class, client_id, rec.get("hostname", ""), rec.get("chaddr", ""))
+    id_opts = identity_options(vendor_class, client_id, rec.get("hostname", ""), rec.get("chaddr", ""))
     if option_problem(id_opts, send_opts) is not None:
         raise ValueError("unusable DHCP options")
 
@@ -182,7 +182,7 @@ def client_id_label(rec):
     when it sends none; "invalid" when the daemon refuses the record (it then
     sends no DHCP at all). Never the value itself, which may hold a credential."""
     try:
-        return _fmt_client_id(_dhcp_identity(rec)[0])
+        return fmt_client_id(_dhcp_identity(rec)[0])
     except ValueError:
         return "invalid"
 
@@ -195,7 +195,7 @@ def send_options_label(rec):
         send_opts = _dhcp_identity(rec)[1]
     except ValueError:
         return "invalid"
-    return ", ".join(_fmt_send_option(code, len(value)) for code, value in send_opts)
+    return ", ".join(fmt_send_option(code, len(value)) for code, value in send_opts)
 
 
 def request_options_label(setting):

@@ -15,8 +15,8 @@ from .constants import (
     DORA_ATTEMPTS, HTYPE_ETHERNET, IPV4_BROADCAST, LEASE_TIME_FLOOR, MIN_T1, NAK, OFFER, Phase,
     REBIND_MARGIN, REBOOT_ATTEMPTS, RENEW_ATTEMPTS, RENEW_TIMEOUT, REPLY_LOG_INTERVAL, REPLY_TIMEOUT,
     SEND_RETRY_DELAY, SendMsgType, T1_FACTOR, T2_FACTOR, TimingSource)
-from .util import _jittered, _mask_to_bits, _new_xid, _RateLimit, _sane_ipv4, mac2raw
-from .wire import DhcpReply, DhcpSend, _dhcp_options, _fmt_reply, _msg_text, request_list
+from .util import jittered, mask_to_bits, new_xid, RateLimit, sane_ipv4, mac2raw
+from .wire import DhcpReply, DhcpSend, dhcp_options, fmt_reply, msg_text, request_list
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -34,7 +34,7 @@ def _client_id_bytes(client_id, chaddr):
     return client_id.encode()
 
 
-def _fmt_client_id(raw):
+def fmt_client_id(raw):
     """A readable form of an option 61 value for the log and the status page: the
     type-1 MAC form, "none" when no client-id is sent, and for any other value only
     its kind and length. Some ISPs put a credential in the client-id, so its text is
@@ -46,13 +46,13 @@ def _fmt_client_id(raw):
     return f"text, {len(raw)} bytes"
 
 
-def _fmt_send_option(code, length):
+def fmt_send_option(code, length):
     """One Send Option for a log line or the status page: its code and byte
     count, never the value (some ISPs put a credential in it)."""
     return f"{code} ({length} byte{'' if length == 1 else 's'})"
 
 
-def _identity_options(vendor_class, client_id, hostname, chaddr):
+def identity_options(vendor_class, client_id, hostname, chaddr):
     """Optional DHCP identity options (empty -> not sent), added to every
     DISCOVER/REQUEST/RENEW so the server sees a consistent client identity.
     ISP interplay: satisfies servers that only lease to a known vendor-class
@@ -152,7 +152,7 @@ class RenewalRound:  # pylint: disable=too-many-instance-attributes
 @dataclass(frozen=True)
 class ClientOptions:
     """What the client adds to its requests: the identity options (vendor class,
-    client-id, hostname; see _identity_options), the operator's Send Options as
+    client-id, hostname; see identity_options), the operator's Send Options as
     raw (code, bytes) and the Request Options codes that lead the Parameter
     Request List (see wire.request_list). Also what it accepts: min_lease_time, the
     shortest lease (the server's option 51) it takes as an answer; a shorter one is
@@ -221,8 +221,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
         # The two INFO reply lines (see feed) are throttled apart, so one cannot hide the
         # other; capture thread only.
-        self._late_log = _RateLimit(REPLY_LOG_INTERVAL)
-        self._retry_log = _RateLimit(REPLY_LOG_INTERVAL)
+        self._late_log = RateLimit(REPLY_LOG_INTERVAL)
+        self._retry_log = RateLimit(REPLY_LOG_INTERVAL)
 
         # BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): monotonic start of the exchange,
         # the value the last DISCOVER carried, and a value pinned for REQUESTING.
@@ -230,7 +230,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._discover_secs = 0
         self._pinned_secs = None
 
-        self.xid = _new_xid()
+        self.xid = new_xid()
         self.binding = Lease()         # the held (or last-held) DHCP binding
         self._tried_reboot = False     # the first acquire tries INIT-REBOOT before a full DISCOVER
         self.ended_as_backup = False   # the last acquire ended because this node is a backup
@@ -242,7 +242,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     def send_options_summary(self):
         """The Send Options by code and byte count ("60 (5 bytes), 90 (70 bytes)"),
         never their values; "" when there are none."""
-        return ", ".join(_fmt_send_option(code, len(value)) for code, value in self._send_opts)
+        return ", ".join(fmt_send_option(code, len(value)) for code, value in self._send_opts)
 
     @property
     def client_id(self):
@@ -272,9 +272,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             if ok:
                 more = f" ({suppressed} more suppressed)" if suppressed else ""
                 LOG.info("DHCP reply%s: %s%s", " with no request waiting (late?)" if late else "",
-                         _fmt_reply(rx), more)
+                         fmt_reply(rx), more)
         else:
-            LOG.debug("DHCP reply: %s", _fmt_reply(rx))
+            LOG.debug("DHCP reply: %s", fmt_reply(rx))
 
         temporary = self.is_temporary(rx)
         if renewal.active:
@@ -300,7 +300,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._capture.send_dhcp(DhcpSend(
             eth_src=self.eth_src, ip_src=ciaddr, ip_dst=IPV4_BROADCAST,
             chaddr=self.chraw, xid=self.xid, ciaddr=ciaddr, flags=BROADCAST_FLAG,
-            options=_dhcp_options(mtype, extra, self._id_opts, self._send_opts, self._prl),
+            options=dhcp_options(mtype, extra, self._id_opts, self._send_opts, self._prl),
             secs=self._secs_for(mtype)))
 
     def _secs_for(self, mtype):
@@ -372,7 +372,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             if rx and rx.mtype == NAK:
                 # Surface the server's option-56 text (why it refused) if present;
                 # it is the operator's main clue for a rejected renew.
-                txt = _msg_text(rx.message)
+                txt = msg_text(rx.message)
                 reason = f" -- {txt}" if txt else ""
 
                 # A NAK to INIT-REBOOT means the server refuses the known address. Besides
@@ -423,7 +423,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.round.active = False   # an ACK taken ends a renewal round
         self._temporary_logged = False   # a real lease: log the next temporary one again
         self.acks_taken += 1
-        if rx.server_id and _sane_ipv4(rx.server_id):
+        if rx.server_id and sane_ipv4(rx.server_id):
             self.binding.server = rx.server_id
 
         # An ACK without a usable option 51 (missing, or shorter than its 4 octets and
@@ -442,8 +442,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.binding.lease_secs = max(lease, LEASE_TIME_FLOOR)
         self.binding.t1_server, self.binding.t2_server = rx.t1, rx.t2
         self.binding.router = rx.router or self.binding.router
-        self.binding.mask_bits = _mask_to_bits(rx.subnet_mask) or self.binding.mask_bits
-        self.binding.ack_bits, self.binding.ack_router = _mask_to_bits(rx.subnet_mask), rx.router
+        self.binding.mask_bits = mask_to_bits(rx.subnet_mask) or self.binding.mask_bits
+        self.binding.ack_bits, self.binding.ack_router = mask_to_bits(rx.subnet_mask), rx.router
 
         # lease_router tracks the CURRENT lease's own gateway (see the field). A
         # fresh bind takes it verbatim from this ACK (None if the ACK omits opt 3,
@@ -500,7 +500,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         (DISCOVER until an OFFER arrives) then the REQUESTING phase (REQUEST
         the offer until the ACK lands). Returns True once BOUND, False on
         failure/NAK."""
-        self.xid = _new_xid()
+        self.xid = new_xid()
         self._exchange_started, self._pinned_secs = None, None
         if self._discover(request_ip):
             self._pinned_secs = self._discover_secs
@@ -546,7 +546,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             # overall failure is summarised once by the run loop. xid included so
             # the exchange can be matched against a packet capture.
             LOG.debug("no DHCP OFFER (attempt %d, xid 0x%08x)", attempt, self.xid)
-            self._pause(min(_jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
+            self._pause(min(jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
         return False
 
     def _request_offer(self, request_ip):
@@ -582,7 +582,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 return True
             LOG.debug("no DHCP ACK from %s for %s (attempt %d, xid 0x%08x)",
                       self.binding.server, self.binding.yiaddr, attempt, self.xid)
-            self._pause(min(_jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
+            self._pause(min(jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
         return False
 
     # reboot() and renew() share _request_offer's REQUEST->ACK shape: they are
@@ -603,7 +603,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         if not request_ip:
             return False
 
-        self.xid = _new_xid()
+        self.xid = new_xid()
         self._exchange_started = None
         extra = [(DhcpOptName.REQUESTED_ADDR, request_ip)]
         sent_at = None
@@ -635,7 +635,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             LOG.debug("no DHCP ACK to INIT-REBOOT for %s (attempt %d, xid 0x%08x)",
                       request_ip, attempt, self.xid)
             if attempt < REBOOT_ATTEMPTS:   # no backoff after the last try -- fall to DORA at once
-                self._pause(min(_jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
+                self._pause(min(jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
         return False
 
     # One return per protocol gate (unbound/stop/send-fail/NAK/changed/ok);

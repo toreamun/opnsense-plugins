@@ -30,13 +30,13 @@ from enum import StrEnum
 
 from .constants import DEFAULT_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_LOG_INTERVAL
 from .syscmd import route_command, route_get
-from .util import _UNSET, _RateLimit, _sane_ipv4
+from .util import UNSET, RateLimit, sane_ipv4
 
 LOG = logging.getLogger(LOGGER_NAME)
 
 
 def _drop(*_args, **_kwargs):
-    """A log-callable that discards its call: what _log_at returns for a throttled
+    """A log-callable that discards its call: what log_at returns for a throttled
     steady-state repeat, so a suppressed heartbeat is a no-op with the same
     call shape as LOG.debug/LOG.info."""
 
@@ -78,7 +78,7 @@ class RouteCommand(StrEnum):
 # leak to gate.
 _DEFAULT = "default"
 
-# _UNSET (shared, from util) marks "no desired state recorded yet". The first
+# UNSET (shared, from util) marks "no desired state recorded yet". The first
 # reconcile then reads as a change, so the entry state (owning / no default /
 # would-install / ...) is logged once at INFO -- the mode-entry heartbeat -- and
 # every unchanged repeat after it drops to DEBUG, keeping steady state out of the
@@ -95,7 +95,7 @@ DEFAULT_UNREADABLE_ROLE_STRIKES = 3
 
 # ---- /sbin/route helpers (stateless; wrap syscmd.route_command; shared by both reconcilers) ----
 
-def _route(command, dest, gateway=None):
+def run_route(command, dest, gateway=None):
     """Issue a `/sbin/route` command (best effort); return the CompletedProcess (or
     None if it could not be launched). The install/withdraw callers confirm the
     resulting FIB state and ignore this, so a non-zero exit -- an idempotent no-op or
@@ -110,7 +110,7 @@ def _route(command, dest, gateway=None):
     return res
 
 
-def _log_at(changed, steady_log):
+def log_at(changed, steady_log):
     """Pick the log callable for a desired-state confirmation. A state change
     logs at INFO the first time the state is entered, and re-arms the throttle
     so the identical DEBUG repeat does not fire on the very next tick. An
@@ -163,7 +163,7 @@ def withdraw_unless_master(default_route, backup_egress, probe):
     default_route.reconcile(is_master=False, bound=False, gateway=None)
 
 
-class _UnreadableRole:
+class UnreadableRole:
     """Fail-closed state for consecutive unreadable CARP-role probes while a lease is
     held (see DefaultRouteReconciler._on_unknown_role). record() counts one unreadable
     probe and returns whether the strike limit is now reached; take_warning() is the
@@ -214,7 +214,7 @@ class _ResyncGate:
 
     def __init__(self, interval):
         self._requested = False
-        self._gate = _RateLimit(interval)
+        self._gate = RateLimit(interval)
         self._gate.reset()   # arm: the first periodic re-assert waits a full interval
 
     def request(self):
@@ -257,7 +257,7 @@ class DefaultRouteReconciler:
             raise ValueError("unreadable_role_strikes must be >= 1")
 
         # Fail-closed-on-unreadable-role decision (strikes + warn-once); see _on_unknown_role.
-        self._unreadable = _UnreadableRole(unreadable_role_strikes)
+        self._unreadable = UnreadableRole(unreadable_role_strikes)
 
         # liveness_probe: optional callable() -> bool|None gating the INSTALL side
         # (the split-brain guard). None (no callable) or a None result means "no
@@ -267,13 +267,13 @@ class DefaultRouteReconciler:
         self._liveness_probe = liveness_probe
 
         # Last (want, gateway) we logged, so a steady desired state is confirmed
-        # once at INFO then repeats at DEBUG (see _log_at / _UNSET).
-        self._last_desired = _UNSET
+        # once at INFO then repeats at DEBUG (see log_at / UNSET).
+        self._last_desired = UNSET
 
         # Throttle for the unchanged steady-state DEBUG heartbeat, so a quiet
         # backup/master does not log its (identical) decision every tick and churn
-        # the log rotation. A change re-arms it (see _log_at).
-        self._steady_log = _RateLimit(RECONCILE_LOG_INTERVAL)
+        # the log rotation. A change re-arms it (see log_at).
+        self._steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
 
         # Zebra-resync decision (see _reassert / request_resync): a CARP promotion
         # drives an immediate re-assert, and a periodic gate bounds the residual case
@@ -320,7 +320,7 @@ class DefaultRouteReconciler:
         # lingering past a lease loss -- see the bound/gateway contract above).
         # Role-independent: without a usable lease there is nothing to be master OF,
         # so the default must go regardless of the CARP role.
-        holds_lease = bound and _sane_ipv4(gateway)
+        holds_lease = bound and sane_ipv4(gateway)
 
         # Role unreadable AND a lease is held: we might still legitimately be
         # master, so tolerate a bounded number of unreadable probes (fail-safe on
@@ -409,17 +409,17 @@ class DefaultRouteReconciler:
         gateway, so there is nothing to install -- state ownership positively
         instead of returning silently."""
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._steady_log)("[observe] default already via %s -- would own", gateway)
+            log_at(changed, self._steady_log)("[observe] default already via %s -- would own", gateway)
         else:
-            _log_at(changed, self._steady_log)("owning default via %s", gateway)
+            log_at(changed, self._steady_log)("owning default via %s", gateway)
 
     def _confirm_no_default(self, changed, reason):
         """Steady-state no-default heartbeat: there is correctly no default to
         hold (backup / no lease / liveness-gated)."""
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._steady_log)("[observe] no default held (%s) -- as wanted", reason)
+            log_at(changed, self._steady_log)("[observe] no default held (%s) -- as wanted", reason)
         else:
-            _log_at(changed, self._steady_log)("no default held (%s)", reason)
+            log_at(changed, self._steady_log)("no default held (%s)", reason)
 
     def _on_unknown_role(self):
         """An unreadable (is_master is None) probe: do not install when unsure,
@@ -456,8 +456,8 @@ class DefaultRouteReconciler:
 
     def _install(self, changed, gateway, replacing=None):
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._steady_log)("[observe] would install default via %s%s", gateway,
-                                               "" if replacing is None else f" (replacing {replacing})")
+            log_at(changed, self._steady_log)("[observe] would install default via %s%s", gateway,
+                                              "" if replacing is None else f" (replacing {replacing})")
             return
 
         # Replace atomically with `route change`, not delete-then-add. A bench
@@ -472,7 +472,7 @@ class DefaultRouteReconciler:
         # back is wording-independent, unlike parsing route(8)'s exit/stderr, and a
         # rejected change simply reads back as the old gateway (surfaced below).
         verb = RouteCommand.ADD if replacing is None else RouteCommand.CHANGE
-        _route(verb, _DEFAULT, gateway)
+        run_route(verb, _DEFAULT, gateway)
 
         have = self._fib_default_gateway()
         if have == gateway:
@@ -484,10 +484,10 @@ class DefaultRouteReconciler:
 
     def _withdraw(self, changed, current, reason):
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._steady_log)("[observe] would withdraw default (currently via %s) -- %s",
-                                               current, reason)
+            log_at(changed, self._steady_log)("[observe] would withdraw default (currently via %s) -- %s",
+                                              current, reason)
             return
-        _route(RouteCommand.DELETE, _DEFAULT)
+        run_route(RouteCommand.DELETE, _DEFAULT)
 
         # Confirm the FIB, not the exit code: a silently failed delete would leave
         # a backup advertising a black-hole default -- the one outcome this feature
@@ -520,7 +520,7 @@ class DefaultRouteReconciler:
         # stuck routing socket, or the route vanished so change hits "not in table")
         # means the RTM_CHANGE that re-syncs zebra was never issued -- surface it, or
         # the resync silently no-ops and the black hole persists.
-        res = _route(RouteCommand.CHANGE, _DEFAULT, gateway)
+        res = run_route(RouteCommand.CHANGE, _DEFAULT, gateway)
         if res is not None and res.returncode == 0:
             LOG.debug("re-asserted default via %s (route-plane resync)", gateway)
             return True

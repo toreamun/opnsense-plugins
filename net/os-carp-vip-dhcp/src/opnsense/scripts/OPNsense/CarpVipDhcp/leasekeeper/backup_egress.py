@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from .constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
-from .route import DefaultRouteMode, RouteCommand, _log_at, _route
+from .route import DefaultRouteMode, RouteCommand, log_at, run_route
 from .syscmd import iface_inet, inet_routes, route_get
-from .util import _UNSET, _RateLimit
+from .util import UNSET, RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -102,8 +102,8 @@ class BackupEgressReconciler:
         # inert OFF; the backup set only acts under observe/enforce.
         self._mode = DefaultRouteMode.coerce(mode)
         self._cfg = backup_egress or BackupEgressConfig()
-        self._last_backup_desired = _UNSET
-        self._backup_steady_log = _RateLimit(RECONCILE_LOG_INTERVAL)
+        self._last_backup_desired = UNSET
+        self._backup_steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
         self._valid_prefixes = None            # cached validated prefixes (warn-once via the cache)
         self._backup_installed_gws = set()     # gateways our prefixes are confirmed at (ownership)
         self._warn = _WarnGates()              # rising-edge one-shot warn flags
@@ -353,7 +353,7 @@ class BackupEgressReconciler:
         if not route_set:
             return
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._backup_steady_log)(
+            log_at(changed, self._backup_steady_log)(
                 "[observe] would route backup egress via %s (%s)", gateway, " ".join(route_set))
             return
         have = self._fib_routes()
@@ -368,7 +368,7 @@ class BackupEgressReconciler:
         if pending:
             for prefix in pending:
                 verb = RouteCommand.ADD if have.get(self._net(prefix)) is None else RouteCommand.CHANGE
-                _route(verb, prefix, gateway)
+                run_route(verb, prefix, gateway)
             state = self._fib_routes()
             if state is None:
                 return   # writes issued but cannot confirm (already warned); re-check next tick
@@ -376,7 +376,7 @@ class BackupEgressReconciler:
 
         if not pending:
             if not collisions:
-                _log_at(changed, self._backup_steady_log)(
+                log_at(changed, self._backup_steady_log)(
                     "backup egress via %s (%s)", gateway, " ".join(route_set))
             return
 
@@ -391,7 +391,7 @@ class BackupEgressReconciler:
         # did not happen: the reconcile master path uses the default, the shutdown
         # boundary passes "keeper stopping".
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._backup_steady_log)(
+            log_at(changed, self._backup_steady_log)(
                 "[observe] would remove backup egress (%s)", " ".join(removal_set))
             return
         have = self._fib_routes()
@@ -413,11 +413,11 @@ class BackupEgressReconciler:
         self._note_backup_collisions(collisions, None)
         if not present:
             self._prune_backup_ownership(have, removal_set)   # nothing of ours here -> drop stale gws
-            _log_at(changed, self._backup_steady_log)("no backup egress (%s)", reason)
+            log_at(changed, self._backup_steady_log)("no backup egress (%s)", reason)
             return
 
         for prefix in present:
-            _route(RouteCommand.DELETE, prefix)
+            run_route(RouteCommand.DELETE, prefix)
         now = self._fib_routes()
         if now is None:
             return   # deletes issued but cannot confirm (already warned); re-check next tick

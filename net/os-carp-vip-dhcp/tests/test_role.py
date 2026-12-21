@@ -180,17 +180,17 @@ def test_carp_master_decision_from_ifconfig_text(lk):
     # text (probe failed) -> None, no vhid -> True (nothing to gate on).
     m = "\tcarp: MASTER vhid 199 advbase 1 advskew 0\n"
     b = "\tcarp: BACKUP vhid 199 advbase 1 advskew 100\n"
-    assert lk._carp_master(m, "199") is True
-    assert lk._carp_master(b, "199") is False
-    assert lk._carp_master("", "199") is False        # no carp line at all
-    assert lk._carp_master(None, "199") is None        # ifconfig probe failed
-    assert lk._carp_master(m, None) is True            # no vhid -> nothing to gate on
+    assert lk.carp_master_from_text(m, "199") is True
+    assert lk.carp_master_from_text(b, "199") is False
+    assert lk.carp_master_from_text("", "199") is False        # no carp line at all
+    assert lk.carp_master_from_text(None, "199") is None        # ifconfig probe failed
+    assert lk.carp_master_from_text(m, None) is True            # no vhid -> nothing to gate on
 
 
 def test_carp_master_vhid_is_word_bounded(lk):
     # ifprobe captures the whole vhid number, so 199 never reads as 19 or 1990.
-    assert lk._carp_master("carp: MASTER vhid 19 advbase 1\n", "199") is False
-    assert lk._carp_master("carp: MASTER vhid 1990 advbase 1\n", "199") is False
+    assert lk.carp_master_from_text("carp: MASTER vhid 19 advbase 1\n", "199") is False
+    assert lk.carp_master_from_text("carp: MASTER vhid 1990 advbase 1\n", "199") is False
 
 
 def test_carp_master_standalone_probes_via_ifconfig(lk, monkeypatch):

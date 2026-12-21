@@ -1,4 +1,4 @@
-"""The signal-driven request flags (_SignalFlags), in their own small module so the
+"""The signal-driven request flags (SignalFlags), in their own small module so the
 async-signal-safe handshake between the signal handlers and the maintain loop lives
 in one self-contained place. See the class for the protocol and its invariant.
 """
@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 
 @dataclass
-class _SignalFlags:
+class SignalFlags:
     """The only shared state a signal handler may write, behind a tiny protocol
     that makes the safe usage the only usage.
 

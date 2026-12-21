@@ -12,7 +12,7 @@ import status
 from conftest import CHADDR_STR
 from leasekeeper.codec import option_problem
 from leasekeeper.constants import DhcpOpt, DhcpOptName, ExitCode
-from leasekeeper.dhcpclient import _fmt_client_id, _identity_options
+from leasekeeper.dhcpclient import fmt_client_id, identity_options
 
 
 def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):
@@ -395,8 +395,8 @@ def _daemon_identity(kwargs):
     built: its own configuration error, else the option check it runs at start
     (keeper.dhcp_options_check), and the 61 it then sends (as DhcpClient.client_id:
     the identity field's, else the one in Send Options)."""
-    id_opts = _identity_options(kwargs["vendor_class"], kwargs["client_id"], kwargs["hostname"],
-                                "00:00:5e:00:01:fe")
+    id_opts = identity_options(kwargs["vendor_class"], kwargs["client_id"], kwargs["hostname"],
+                               "00:00:5e:00:01:fe")
     problem = kwargs["config_error"] or option_problem(id_opts, kwargs["send_opts"])
     sent = next((v for n, v in id_opts if n == DhcpOptName.CLIENT_ID), None) or next(
         (v for code, v in kwargs["send_opts"] if code == DhcpOpt.CLIENT_ID), None)
@@ -417,7 +417,7 @@ def test_status_page_agrees_with_the_daemon(monkeypatch, tmp_path, fields):
     if problem is not None:
         assert status.client_id_label(rec) == "invalid" and status.send_options_label(rec) == "invalid"
     else:
-        assert status.client_id_label(rec) == _fmt_client_id(sent)
+        assert status.client_id_label(rec) == fmt_client_id(sent)
         assert status.send_options_label(rec) != "invalid"
 
 

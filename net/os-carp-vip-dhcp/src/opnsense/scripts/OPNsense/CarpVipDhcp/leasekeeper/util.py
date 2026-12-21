@@ -1,6 +1,6 @@
 """Pure helpers: MAC/IP/mask conversions, address classification, filesystem-safe
 tokens, jitter, atomic writes and clock formatting -- plus one small stateful
-utility, _RateLimit, for throttling noisy log lines.
+utility, RateLimit, for throttling noisy log lines.
 
 No project dependencies (stdlib only), so anything can import from here.
 """
@@ -19,10 +19,10 @@ _FS_UNSAFE = re.compile(r"[^A-Za-z0-9]")   # what a file name built from an addr
 # defaults (an optional CARP-role probe result) and "no state recorded yet"
 # markers. One canonical object so identity/equality checks agree across modules;
 # policy / route / keeper import it rather than each minting their own.
-_UNSET = object()
+UNSET = object()
 
 
-class _RateLimit:
+class RateLimit:
     """Monotonic-time throttle for noisy, possibly attacker-driven log lines.
     take() returns (ok, suppressed): ok is True at most once per `interval`
     seconds, and suppressed is how many calls were dropped since the previous ok
@@ -69,7 +69,7 @@ class _RateLimit:
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
-def _mask_to_bits(mask):
+def mask_to_bits(mask):
     """Dotted-quad subnet mask (DHCP option 1) -> prefix length, or None if absent
     or unparseable."""
     try:
@@ -78,7 +78,7 @@ def _mask_to_bits(mask):
         return None
 
 
-def _in_subnet(ip, address, bits):
+def in_subnet(ip, address, bits):
     """True when `ip` lies in the IPv4 subnet `address`/`bits`; False for anything
     malformed."""
     try:
@@ -87,11 +87,11 @@ def _in_subnet(ip, address, bits):
         return False
 
 
-def _usable_gateway(router, address, bits):
+def usable_gateway(router, address, bits):
     """True when `router` can be the gateway of `address`/`bits`: a sane host
     address that is not `address` itself, nor (below /31) the subnet's network or
     broadcast address. `bits` may be None (no mask known): then only the first two."""
-    if not _sane_ipv4(router) or router == address:
+    if not sane_ipv4(router) or router == address:
         return False
     if not bits or bits >= 31:
         return True
@@ -102,7 +102,7 @@ def _usable_gateway(router, address, bits):
     return ipaddress.ip_address(router) not in (net.network_address, net.broadcast_address)
 
 
-def _sane_ipv4(ip):
+def sane_ipv4(ip):
     """True for a plausible host IPv4 lease address (rejects 0.0.0.0, multicast,
     reserved, loopback and link-local) -- used to avoid rewriting the CARP VIP
     from a malformed or rogue ACK."""
@@ -122,7 +122,7 @@ def _is_localish(ip):
     return addr.is_private or addr in _CGNAT
 
 
-def _same_ip_class(a, b):
+def same_ip_class(a, b):
     """True if a and b are in the same routability class (both local-ish or both
     public). A follow that crosses classes (e.g. CGNAT -> a public IP) is almost
     certainly a spoofed/rogue ACK, not a legitimate reassignment."""
@@ -132,19 +132,19 @@ def _same_ip_class(a, b):
         return False
 
 
-def _fs_safe(s):
+def fs_safe(s):
     """Filesystem-safe token: every character but A-Z, a-z and 0-9 becomes "_". The
     keeper id of the per-keeper files (keeperconf.keeper_id is this function)."""
     return _FS_UNSAFE.sub("_", s or "")
 
 
-def _new_xid():
+def new_xid():
     """A fresh random transaction id (nonzero 32-bit, regenerated per exchange
     so stale replies cannot match)."""
     return random.randint(1, 0xFFFFFFFF)
 
 
-def _jittered(base):
+def jittered(base):
     """A retransmit/backoff delay with +/-25% uniform jitter (RFC 2131 4.1
     recommends a randomized backoff). Both HA nodes share the chaddr, so
     jittering the acquire and REBIND retransmit cadences keeps them from
@@ -188,7 +188,7 @@ def process_exists(pid):
     return True
 
 
-def _atomic_write(path, content):
+def atomic_write(path, content):
     """Write via tmp + rename so a crash mid-write cannot leave a partial file."""
     tmp = f"{path}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -196,7 +196,7 @@ def _atomic_write(path, content):
     os.replace(tmp, path)
 
 
-def _clock_at(offset):
+def clock_at(offset):
     """Local wall-clock HH:MM of a moment `offset` seconds from now. Log
     lines state future moments (renew/rebind/lease expiry) as relative
     durations; the clock time saves the reader the mental arithmetic."""

@@ -11,7 +11,7 @@ import struct
 from .constants import (ArpOp, BootpOp, DhcpOpt, DhcpOptName, ETHER_ZERO, MAX_REQUEST_BYTES, MsgType,
                         RESERVED_SEND_CODES, SendMsgType)
 from .util import mac2raw
-from .wire import ArpFrame, BootpFrame, _dhcp_options, request_list
+from .wire import ArpFrame, BootpFrame, dhcp_options, request_list
 
 
 # ---- raw wire codec (bpf backend) ----
@@ -65,7 +65,7 @@ def _opt_text(v):
 
 # Outbound option encoders: option name -> (wire code, value encoder) for
 # exactly the options the keeper sends. These names ARE the keeper's option
-# vocabulary (BootpFrame.options and _dhcp_options use them).
+# vocabulary (BootpFrame.options and dhcp_options use them).
 _OPT_ENCODERS = {
     DhcpOptName.MESSAGE_TYPE: (DhcpOpt.MESSAGE_TYPE, lambda v: bytes([_MTYPE_CODES[v]])),
     DhcpOptName.PARAM_REQ_LIST: (DhcpOpt.PARAM_REQ_LIST, bytes),   # list of option codes
@@ -96,7 +96,7 @@ def _encode_dhcp_options(options):
     return bytes(out)
 
 
-def _encode_bootp_request(chaddr, xid, ciaddr, flags, options, *, secs=0):  # pylint: disable=too-many-arguments
+def encode_bootp_request(chaddr, xid, ciaddr, flags, options, *, secs=0):  # pylint: disable=too-many-arguments
     """A BOOTREQUEST payload: fixed BOOTP header + cookie + options, padded to
     the RFC 1542 minimum message size (some servers drop shorter ones). secs is
     clamped to the 16-bit field here, so a long exchange can never make the pack
@@ -140,8 +140,8 @@ def request_size(id_opts, send_opts, request_codes):
     """The IP datagram size of the keeper's largest request: a REQUEST that
     carries every option it can (requested address and server identifier too)."""
     extra = [(DhcpOptName.REQUESTED_ADDR, "0.0.0.0"), (DhcpOptName.SERVER_ID, "0.0.0.0")]
-    options = _dhcp_options(SendMsgType.REQUEST, extra, id_opts, send_opts, request_list(request_codes))
-    return IP_HDR_LEN + UDP_HDR_LEN + len(_encode_bootp_request(b"\x00" * 6, 0, "0.0.0.0", 0, options))
+    options = dhcp_options(SendMsgType.REQUEST, extra, id_opts, send_opts, request_list(request_codes))
+    return IP_HDR_LEN + UDP_HDR_LEN + len(encode_bootp_request(b"\x00" * 6, 0, "0.0.0.0", 0, options))
 
 
 def dhcp_options_check(id_opts, send_opts, request_codes):
@@ -168,7 +168,7 @@ def _inet_checksum(data):
     return ~total & 0xFFFF
 
 
-def _encode_ipv4_udp(src, dst, sport, dport, payload):
+def encode_ipv4_udp(src, dst, sport, dport, payload):
     """An IPv4+UDP datagram around payload, checksums computed. A UDP checksum
     of 0 means "none sent", so a sum that works out to 0 transmits as 0xFFFF
     (RFC 768)."""
@@ -193,7 +193,7 @@ def _encode_ipv4_udp(src, dst, sport, dport, payload):
     return ip_hdr + udp_hdr + payload
 
 
-def _encode_ether(dst, src, ethertype, payload):
+def encode_ether(dst, src, ethertype, payload):
     """An Ethernet II frame."""
     return mac2raw(dst) + mac2raw(src) + ethertype.to_bytes(2, "big") + payload
 
@@ -204,7 +204,7 @@ _ARP_ETH_IPV4 = struct.pack("!HHBB", 1, ETHERTYPE_IPV4, 6, 4)
 ARP_PKT_LEN = 28             # a full Ethernet/IPv4 ARP packet (6-byte prefix + op + 2 MACs + 2 IPs)
 
 
-def _encode_arp_request(hwsrc, psrc, pdst):
+def encode_arp_request(hwsrc, psrc, pdst):
     """An ARP who-has pdst tell psrc with sender hardware hwsrc (the nudge
     frame; the shaping rationale lives at the ArpNudge call site)."""
     return (_ARP_ETH_IPV4 + struct.pack("!H", ArpOp.REQUEST)
@@ -226,7 +226,7 @@ def _first_ip(v):
 
 
 # Inbound option decoders: wire code -> (option name, value decoder) for
-# exactly the options _parse_reply acts on; everything else is skipped unread
+# exactly the options parse_reply acts on; everything else is skipped unread
 # (untrusted input, narrow surface).
 _OPT_DECODERS = {
     DhcpOpt.SUBNET_MASK: (DhcpOptName.SUBNET_MASK, _first_ip),
@@ -276,7 +276,7 @@ def _decode_dhcp_options(data):
     return options
 
 
-def _decode_arp(pkt) -> "ArpFrame | None":
+def decode_arp(pkt) -> "ArpFrame | None":
     """Raw ARP payload -> ArpFrame, or None unless it is a well-formed
     Ethernet/IPv4 ARP."""
     if len(pkt) < ARP_PKT_LEN or pkt[:len(_ARP_ETH_IPV4)] != _ARP_ETH_IPV4:
@@ -286,7 +286,7 @@ def _decode_arp(pkt) -> "ArpFrame | None":
     return ArpFrame(int.from_bytes(pkt[6:8], "big"), _ip4_str(pkt[14:18]), _ip4_str(pkt[24:28]))
 
 
-def _decode_ipv4_bootp(pkt) -> "BootpFrame | None":
+def decode_ipv4_bootp(pkt) -> "BootpFrame | None":
     """Raw IPv4 payload of an Ethernet frame -> BootpFrame, or None unless it
     is an unfragmented UDP datagram carrying a plausible BOOTP message with
     the DHCP cookie. Every bound is checked (untrusted WAN input)."""
@@ -328,7 +328,7 @@ def _decode_ipv4_bootp(pkt) -> "BootpFrame | None":
                                if op == BootpOp.REPLY else []))
 
 
-def _ether_payload(frame) -> "tuple[int, bytes] | None":
+def ether_payload(frame) -> "tuple[int, bytes] | None":
     """Split a captured Ethernet frame into (ethertype, payload), or None for
     a runt frame or a rejected tag.
 
@@ -391,8 +391,8 @@ BPF_HDR_FIXED = 26           # bh_tstamp(16) + bh_caplen(4) + bh_datalen(4) + bh
 # (TCI at [14], inner ethertype at [16], payload from [18]) -- libpcap's
 # `vlan` primitive accepts the 802.1Q, 802.1ad and QinQ TPIDs, and `vlan 0`
 # drops any frame with VID bits set, so only priority tags get through
-# (_ether_payload then narrows the decoder to the 0x8100 TPID).
-_BPF_FILTER = (
+# (ether_payload then narrows the decoder to the 0x8100 TPID).
+BPF_FILTER = (
     (0x28, 0, 0, 0x0000000C),   # 00 ldh  [12]                 ; ethertype
     (0x15, 0, 10, 0x00000800),  # 01 jeq  #0x800  -> 02, ->12  ; IPv4?
     (0x30, 0, 0, 0x00000017),   # 02 ldb  [23]                 ; IPv4 proto
@@ -455,7 +455,7 @@ def _bpf_align(nbytes):
     return (nbytes + BPF_ALIGNMENT - 1) & ~(BPF_ALIGNMENT - 1)
 
 
-def _bpf_frames(data):
+def bpf_frames(data):
     """Yield each captured Ethernet frame from a raw BPF read buffer.
 
     One read(2) can return several packets back to back, each prefixed by a

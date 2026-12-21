@@ -5,7 +5,7 @@ logparse.py), which Python puts on sys.path when they run, so no packaging is
 needed.
 """
 from leasekeeper.constants import CLIENT_ID_MAC, DhcpOpt
-from leasekeeper.util import _fs_safe
+from leasekeeper.util import fs_safe
 
 CONFFILE = "/usr/local/etc/carpvipdhcp/keeper.conf"
 RUN_DIR = "/var/run"   # the keepers' run files (run_file)
@@ -15,10 +15,10 @@ CLIENT_ID_MODES = ("default", "none", "options")
 
 
 def keeper_id(request_ip):
-    """Filesystem-safe keeper id: the daemon's own _fs_safe. keeperconf.sh
+    """Filesystem-safe keeper id: the daemon's own fs_safe. keeperconf.sh
     (carpvipdhcp_id) and KeeperFiles.php (id) are the shell and PHP counterparts;
     tests/test_keeper_files.py holds them to the same ids."""
-    return _fs_safe(request_ip)
+    return fs_safe(request_ip)
 
 
 def run_file(kid, kind, run_dir=RUN_DIR):

@@ -218,7 +218,7 @@ def test_enforce_backup_absent_is_noop(lk, monkeypatch):
 @pytest.mark.parametrize("is_master, bound, gateway", [
     (True, False, GW),        # master but no lease -- a sticky gateway lingers (MasterNoLease fail-stop)
     (True, True, "0.0.0.0"),  # master+bound but an unusable gateway it cannot honour
-    (True, True, None),       # bound but no router option -- _sane_ipv4(None) must be handled, not raise
+    (True, True, None),       # bound but no router option -- sane_ipv4(None) must be handled, not raise
     (None, False, None),      # unreadable role, unbound -- withdraw now, not after the strike tolerance
     (None, True, "0.0.0.0"),  # unreadable role, unusable gateway -- same immediate withdraw
 ])
@@ -280,7 +280,7 @@ def test_unreadable_role_warns_once_per_episode_and_rearms(lk, monkeypatch, capl
 
 
 def test_unreadable_warning_deferred_until_a_default_is_present(lk, monkeypatch, caplog):
-    # Regression for the _UnreadableRole extraction: the fail-closed warning must not
+    # Regression for the UnreadableRole extraction: the fail-closed warning must not
     # be swallowed by a strike-limit tick that cannot act. If the FIB default reads as
     # None exactly when the limit is crossed (a transient route-get failure, or no
     # default yet), the warn-once stays for the tick that actually withdraws. Starts

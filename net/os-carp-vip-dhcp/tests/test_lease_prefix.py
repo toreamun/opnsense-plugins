@@ -259,7 +259,7 @@ def test_unusable_gateway_is_refused(lk, tmp_path, router):
 @pytest.mark.parametrize("mask,fires", [("254.0.0.0", False), ("255.0.0.0", True)], ids=["/7", "/8"])
 def test_min_vip_bits_boundary(lk, tmp_path, mask, fires):
     keeper = _net_keeper(lk, tmp_path, wan_gateway="100.0.0.1")
-    _confirmed(keeper, "RENEW", lk._mask_to_bits(mask), "100.0.0.1")
+    _confirmed(keeper, "RENEW", lk.mask_to_bits(mask), "100.0.0.1")
     assert (keeper.fired == ["100.64.4.7"]) == fires
 
 
@@ -318,7 +318,7 @@ def test_implausible_prefix_change_is_refused(lk, tmp_path, mask):
     # A forged or broken ACK must not set the VIP to /1 (a connected route over half of
     # IPv4) or to a mask that leaves the gateway off-link.
     keeper = _net_keeper(lk, tmp_path)
-    _confirmed(keeper, "RENEW", lk._mask_to_bits(mask), "100.64.4.1")
+    _confirmed(keeper, "RENEW", lk.mask_to_bits(mask), "100.64.4.1")
     assert keeper.fired == []
 
 

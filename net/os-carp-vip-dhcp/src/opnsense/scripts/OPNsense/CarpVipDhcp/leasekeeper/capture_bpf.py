@@ -20,11 +20,11 @@ from .constants import (
 from .codec import (BIOCGBLEN, BIOCGDLT, BIOCIMMEDIATE, BIOCPROMISC, BIOCSETF,
                     BIOCSETIF, BIOCSETVLANPCP, BIOCSHDRCMPLT, DLT_EN10MB,
                     ETHER_MIN_FRAME, ETHERTYPE_ARP, ETHERTYPE_IPV4,
-                    _BPF_FILTER, _bpf_frames, _decode_arp, _decode_ipv4_bootp,
-                    _encode_arp_request, _encode_bootp_request, _encode_ether,
-                    _encode_ipv4_udp, _ether_payload)
-from .util import _RateLimit
-from .wire import _deliver
+                    BPF_FILTER, bpf_frames, decode_arp, decode_ipv4_bootp,
+                    encode_arp_request, encode_bootp_request, encode_ether,
+                    encode_ipv4_udp, ether_payload)
+from .util import RateLimit
+from .wire import deliver_guarded
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -89,7 +89,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
 
         # Throttle the untrusted-input parse-error line: a malformed/spoof storm
         # must not churn the log (DEBUG still hits disk regardless of the view).
-        self._parse_errs = _RateLimit(PARSE_ERROR_LOG_INTERVAL)
+        self._parse_errs = RateLimit(PARSE_ERROR_LOG_INTERVAL)
 
     @staticmethod
     def unavailable_reason() -> "str | None":
@@ -160,13 +160,13 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
 
         # Attach the capture filter right after the bind (and before the rest of
         # the tuning) so almost no unfiltered traffic can enter the buffer.
-        program = b"".join(struct.pack("HBBI", *insn) for insn in _BPF_FILTER)
+        program = b"".join(struct.pack("HBBI", *insn) for insn in BPF_FILTER)
         program_buf = ctypes.create_string_buffer(program)   # kernel copies it during the ioctl
 
         # struct bpf_program is { u_int bf_len; struct bpf_insn *bf_insns; };
         # "@IQ" gives the native u_int + pointer layout on LP64.
         fcntl.ioctl(fd, BIOCSETF,
-                    struct.pack("@IQ", len(_BPF_FILTER), ctypes.addressof(program_buf)))
+                    struct.pack("@IQ", len(BPF_FILTER), ctypes.addressof(program_buf)))
 
         # Immediate mode: hand packets over as they arrive; the DHCP exchanges
         # wait on second-scale timeouts, so buffering a full block is not an option.
@@ -249,7 +249,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
                     if not stop_event.is_set():
                         LOG.warning("bpf read failed on %s -- capture thread exiting", self.iface)
                     return
-                for frame in _bpf_frames(data):
+                for frame in bpf_frames(data):
                     self._dispatch(frame)
         finally:
             for owned_fd in (fd, wake_reader):
@@ -260,25 +260,25 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
 
     def _dispatch(self, frame):
         """Decode one captured Ethernet frame and route it by ethertype to the
-        keeper callback (via _deliver, so a handler failure is labelled as
-        such); an 802.1Q priority tag is stripped first (see _ether_payload).
+        keeper callback (via deliver_guarded, so a handler failure is labelled as
+        such); an 802.1Q priority tag is stripped first (see ether_payload).
         A parse error in the untrusted input is dropped (debug-logged)."""
         decoded = None
         handler = None
         try:
-            split = _ether_payload(frame)
+            split = ether_payload(frame)
             if split is not None:
                 ethertype, payload = split
                 if ethertype == ETHERTYPE_ARP:
-                    decoded, handler = _decode_arp(payload), self._on_arp
+                    decoded, handler = decode_arp(payload), self._on_arp
                 elif ethertype == ETHERTYPE_IPV4:
-                    decoded, handler = _decode_ipv4_bootp(payload), self._on_bootp
+                    decoded, handler = decode_ipv4_bootp(payload), self._on_bootp
         except Exception as e:  # pylint: disable=broad-exception-caught
             # Untrusted wire bytes: any decode failure is malformed input, not a bug.
             self._parse_errs.emit(LOG.debug, "bpf frame parse error: %s", e)
             return
 
-        _deliver(handler, decoded)
+        deliver_guarded(handler, decoded)
 
     def _write(self, frame):
         """Inject one raw Ethernet frame on the interface. Main-thread only (the
@@ -290,12 +290,12 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
 
     def send_dhcp(self, msg):
         """Broadcast one DHCP client message (a DhcpSend) as raw encoded frames."""
-        payload = _encode_bootp_request(msg.chaddr, msg.xid, msg.ciaddr, msg.flags, msg.options, secs=msg.secs)
-        dgram = _encode_ipv4_udp(msg.ip_src, msg.ip_dst, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, payload)
-        self._write(_encode_ether(ETHER_BROADCAST, msg.eth_src, ETHERTYPE_IPV4, dgram))
+        payload = encode_bootp_request(msg.chaddr, msg.xid, msg.ciaddr, msg.flags, msg.options, secs=msg.secs)
+        dgram = encode_ipv4_udp(msg.ip_src, msg.ip_dst, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, payload)
+        self._write(encode_ether(ETHER_BROADCAST, msg.eth_src, ETHERTYPE_IPV4, dgram))
 
     def send_arp_request(self, hwsrc, psrc, pdst):
         """Broadcast an ARP who-has pdst tell psrc from hwsrc."""
-        frame = _encode_ether(ETHER_BROADCAST, hwsrc, ETHERTYPE_ARP,
-                              _encode_arp_request(hwsrc, psrc, pdst))
+        frame = encode_ether(ETHER_BROADCAST, hwsrc, ETHERTYPE_ARP,
+                             encode_arp_request(hwsrc, psrc, pdst))
         self._write(frame.ljust(ETHER_MIN_FRAME, b"\x00"))   # runt guard: ARP is 42 bytes bare

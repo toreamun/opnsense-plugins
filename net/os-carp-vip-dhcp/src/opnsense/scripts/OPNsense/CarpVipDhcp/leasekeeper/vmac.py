@@ -46,9 +46,9 @@ from typing import NamedTuple
 
 from .constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
 from .ifprobe import carp_roles
-from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, _UnreadableRole, _log_at
+from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, UnreadableRole, log_at
 from .syscmd import ifconfig, kmod_load, kldstat_module, ngctl
-from .util import MAC_RE, _RateLimit, process_exists, read_pid
+from .util import MAC_RE, RateLimit, process_exists, read_pid
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -362,9 +362,9 @@ class VmacEgress:
         self._t = _Target(iface, str(vhid or ""), ether_node(iface), vmac_node(iface), mac, shared_iface,
                           _static_refusal(mac, vhid, shared_iface))
         self._run = _Runtime()
-        self._unreadable = _UnreadableRole(DEFAULT_UNREADABLE_ROLE_STRIKES)
-        self._steady_log = _RateLimit(RECONCILE_LOG_INTERVAL)
-        self._retry = _RateLimit(BUILD_RETRY_INTERVAL)   # re-armed by each failed build
+        self._unreadable = UnreadableRole(DEFAULT_UNREADABLE_ROLE_STRIKES)
+        self._steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
+        self._retry = RateLimit(BUILD_RETRY_INTERVAL)   # re-armed by each failed build
 
     def status(self):
         """The heartbeat token value, or None when the feature is off (no token)."""
@@ -570,7 +570,7 @@ class VmacEgress:
         if state in _HEALTHY:
             _clear_marker(self._t.node)
             what = "rewriting the source MAC to " + self._t.mac if state is VmacState.BUILT else "native"
-            _log_at(changed, self._steady_log)("vmac egress on %s: %s", self._t.iface, what)
+            log_at(changed, self._steady_log)("vmac egress on %s: %s", self._t.iface, what)
             return
         if not changed:
             return

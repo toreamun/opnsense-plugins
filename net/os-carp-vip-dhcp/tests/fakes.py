@@ -60,9 +60,9 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
             # `ifconfig -f inet:cidr <iface> inet` -> iface is the token before "inet".
             iface = cmd[cmd.index("inet") - 1] if "inet" in cmd else cmd[-1]
             return self._ifconfig(iface)
-        return self._route(cmd)
+        return self.run_route(cmd)
 
-    def _route(self, cmd):  # pylint: disable=too-many-branches
+    def run_route(self, cmd):  # pylint: disable=too-many-branches
         # ["/sbin/route","-n",verb,"-inet",dest[,gw]]; single return to keep the verb
         # branches readable without tripping too-many-return-statements.
         verb, dest = cmd[2], cmd[4]

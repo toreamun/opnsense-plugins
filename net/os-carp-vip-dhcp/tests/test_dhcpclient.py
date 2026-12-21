@@ -133,14 +133,14 @@ def test_parse_reply_extracts_fields_and_relay(lk):
                                      ("lease_time", 1800), ("router", "100.64.4.1"),
                                      ("subnet_mask", "255.255.255.0"), "end"],
                         yiaddr="100.64.4.7", giaddr="100.64.4.9")
-    rx = lk._parse_reply(frame)
+    rx = lk.parse_reply(frame)
     assert rx.mtype == lk.ACK and rx.yiaddr == "100.64.4.7"
     assert rx.server_id == "100.64.4.1" and rx.lease == 1800
     assert rx.router == "100.64.4.1" and rx.subnet_mask == "255.255.255.0"
     assert rx.giaddr == "100.64.4.9"           # relay in path
 
     directly_attached = _dhcp_frame(lk, 0x1234, [("message-type", lk.ACK), "end"], giaddr="0.0.0.0")
-    assert lk._parse_reply(directly_attached).giaddr is None
+    assert lk.parse_reply(directly_attached).giaddr is None
 
 
 def test_client_id_mac_follows_the_chaddr_override(lk):
@@ -152,9 +152,9 @@ def test_client_id_mac_follows_the_chaddr_override(lk):
 
 
 def test_fmt_client_id(lk):
-    assert lk._fmt_client_id(None) == "none"
-    assert lk._fmt_client_id(b"\x01" + CHADDR) == "type 1 + " + CHADDR_STR
-    assert lk._fmt_client_id(b"keeper-1") == "text, 8 bytes"   # value never shown
+    assert lk.fmt_client_id(None) == "none"
+    assert lk.fmt_client_id(b"\x01" + CHADDR) == "type 1 + " + CHADDR_STR
+    assert lk.fmt_client_id(b"keeper-1") == "text, 8 bytes"   # value never shown
 
 
 # ---- RFC 2131/2132 compliance ----
@@ -163,7 +163,7 @@ def test_fmt_client_id(lk):
 def test_dhcp_options_include_param_req_list(lk):
     # Every DISCOVER/REQUEST must carry the Parameter Request List (RFC 2132 §9.8)
     # so the server returns the subnet mask (1) + router (3) follow-mode needs.
-    opts = lk._dhcp_options("discover", [("requested_addr", "100.64.4.7")], [])
+    opts = lk.dhcp_options("discover", [("requested_addr", "100.64.4.7")], [])
     assert opts[0] == ("message-type", "discover")
     assert ("param_req_list", lk.PARAM_REQ_LIST) in opts
     assert 1 in lk.PARAM_REQ_LIST and 3 in lk.PARAM_REQ_LIST
@@ -198,7 +198,7 @@ def test_renew_omits_server_id_and_requested_addr(lk):
         # assert on the ACTUAL assembled option list, not the stubbed extras
         # (which are always empty here) -- so a regression that re-added
         # server_id to renew's opts would fail this.
-        wire = [o for o in lk._dhcp_options(mtype, extra, c._id_opts) if isinstance(o, tuple)]
+        wire = [o for o in lk.dhcp_options(mtype, extra, c._id_opts) if isinstance(o, tuple)]
         assert all(o[0] != "server_id" for o in wire)
         assert all(o[0] != "requested_addr" for o in wire)
 
@@ -206,7 +206,7 @@ def test_renew_omits_server_id_and_requested_addr(lk):
 def test_backoff_jitter(lk):
     # RFC 2131 §4.1 randomized backoff: the jittered delay stays within +/-25% of
     # the base and is not constant, so two shared-chaddr nodes de-synchronize.
-    vals = [lk._jittered(8) for _ in range(200)]
+    vals = [lk.jittered(8) for _ in range(200)]
     assert all(6.0 <= v <= 10.0 for v in vals)   # 8 * [0.75, 1.25]
     assert len(set(vals)) > 1
 
@@ -289,7 +289,7 @@ def test_parse_reply_normalizes_zero_yiaddr_to_none(lk):
     # A 0.0.0.0 yiaddr (a NAK, or a broken/rogue reply) decodes to None like giaddr,
     # so a truthy "0.0.0.0" can never be read as a held lease ("bound").
     frame = _dhcp_frame(lk, 0x1234, [("message-type", lk.NAK), "end"], yiaddr="0.0.0.0")
-    assert lk._parse_reply(frame).yiaddr is None
+    assert lk.parse_reply(frame).yiaddr is None
 
 
 @pytest.mark.parametrize("exchange", ["renew", "rebind", "dora", "reboot"])
@@ -658,7 +658,7 @@ def test_an_ack_with_a_malformed_lease_time_still_gets_an_expiry(lk, length):
     # time with ordered timers, never a lease without an end.
     raw = (bytes([53, 1, lk.ACK, 54, 4, 100, 64, 4, 1, 51, length]) + b"\x00\x01\x51"[:length]
            + bytes([58, 4, 0, 0, 0, 0, 255]))
-    rx = lk._parse_reply(_dhcp_frame(lk, 0x1234, lk._decode_dhcp_options(raw)))
+    rx = lk.parse_reply(_dhcp_frame(lk, 0x1234, lk._decode_dhcp_options(raw)))
     assert (rx.mtype, rx.server_id, rx.lease) == (lk.ACK, "100.64.4.1", None)
 
     c = _client(lk)
@@ -816,7 +816,7 @@ def test_a_second_reply_to_an_answered_request_stays_at_debug(lk, monkeypatch, c
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
     ack = _reply(lk, lk.ACK, "100.64.4.7")
     c._reply_ready.on_wait = lambda: c._rx is None and c.feed(ack)
-    c._late_log = c._retry_log = lk._RateLimit(0)   # every line the throttles would let through
+    c._late_log = c._retry_log = lk.RateLimit(0)   # every line the throttles would let through
 
     with caplog.at_level("INFO", logger="lease-keeper"):
         assert c.renew() is True
@@ -833,7 +833,7 @@ def test_replies_after_a_round_that_needed_a_retry_stay_at_debug(lk, monkeypatch
     assert c.renew() is True
 
     c._reply_ready.on_wait = lambda: c._rx is None and c.feed(ack)
-    c._late_log = c._retry_log = lk._RateLimit(0)   # every line the throttles would let through
+    c._late_log = c._retry_log = lk.RateLimit(0)   # every line the throttles would let through
     with caplog.at_level("INFO", logger="lease-keeper"):
         c.feed(ack)                                  # a duplicate of the round's ACK
         assert c.renew() is True                     # the next round, answered at once
@@ -869,7 +869,7 @@ def test_a_stop_during_a_pause_between_attempts_ends_the_exchange_within_a_secon
     # itself: within a second, with nothing more sent.
     clock = _fake_clock(monkeypatch)
     monkeypatch.setattr("leasekeeper.dhcpclient.SEND_RETRY_DELAY", 8)
-    monkeypatch.setattr("leasekeeper.dhcpclient._jittered", lambda _secs: 8)
+    monkeypatch.setattr("leasekeeper.dhcpclient.jittered", lambda _secs: 8)
     c = _client(lk)
     c.binding.server, c.binding.yiaddr = "192.0.2.1", "192.0.2.10"
     stop_at, sent = [float("inf")], []

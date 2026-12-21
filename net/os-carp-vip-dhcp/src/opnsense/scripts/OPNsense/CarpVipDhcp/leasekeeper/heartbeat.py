@@ -14,7 +14,7 @@ import logging
 from typing import NamedTuple
 
 from .constants import LOGGER_NAME
-from .util import _atomic_write
+from .util import atomic_write
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -80,6 +80,6 @@ def write_heartbeat(path, content):
     if not path:
         return
     try:
-        _atomic_write(path, content)
+        atomic_write(path, content)
     except OSError as e:
         LOG.warning("heartbeat write failed (%s): %s", path, e)

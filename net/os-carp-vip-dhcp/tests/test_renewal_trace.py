@@ -62,8 +62,8 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
         self.k._capture.send_dhcp = self._send
 
         for name, module in list(sys.modules.items()):   # wherever the pass's code lives
-            if name.startswith("leasekeeper.") and hasattr(module, "_clock_at"):
-                monkeypatch.setattr(module, "_clock_at", lambda offset: f"t+{self._now() + offset:.0f}")
+            if name.startswith("leasekeeper.") and hasattr(module, "clock_at"):
+                monkeypatch.setattr(module, "clock_at", lambda offset: f"t+{self._now() + offset:.0f}")
         self._log = logging.getLogger(lk.LOGGER_NAME)
 
     def _now(self):

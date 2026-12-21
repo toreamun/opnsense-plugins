@@ -456,7 +456,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         if new_ip == self._attempt.follow_to:
             return True   # already asked for this address
         try:
-            self._dispatch_follow_update(self.target, new_ip)
+            self._dispatch_and_arm_retry(self.target, new_ip)
 
             # Only mark as handled once the request was actually dispatched, so a
             # dispatch that could not be launched is retried, not latched.
@@ -467,7 +467,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             LOG.error("follow_update request failed: %s -- deferring to the next renewal", e)
             return False
 
-    def _dispatch_follow_update(self, old_ip, new_ip):
+    def _dispatch_and_arm_retry(self, old_ip, new_ip):
         """Dispatch the follow_update side effect (old -> new, plus any
         gateway/prefix args) through the injected hook and stamp the retry
         deadline. Separate from _request_follow so the watchdog can re-drive a
@@ -506,7 +506,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                         att.follow_from, att.follow_to, FOLLOW_RETRY_DEADLINE)
 
         try:
-            self._dispatch_follow_update(att.follow_from, att.follow_to)
+            self._dispatch_and_arm_retry(att.follow_from, att.follow_to)
         except Exception as e:  # pylint: disable=broad-exception-caught
             LOG.error("follow_update retry failed: %s", e)
 

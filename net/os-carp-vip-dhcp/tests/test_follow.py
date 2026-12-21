@@ -274,7 +274,7 @@ def test_watchdog_inert_without_dispatched_follow(lk, tmp_path, monkeypatch):
 def test_follow_update_idempotent_for_same_address(lk, tmp_path, monkeypatch):
     # _request_follow's guard: once we have asked configd for an address, asking
     # again returns True WITHOUT a second dispatch/restart (the watchdog owns retry
-    # via _dispatch_follow_update, which bypasses this guard).
+    # via _dispatch_and_arm_retry, which bypasses this guard).
     keeper = _keeper(lk, follow=True)
     keeper._follow._state_file = str(tmp_path / "follow_state")
     keeper._follow.target = "100.64.4.7"
@@ -458,7 +458,7 @@ def test_a_wall_clock_step_forward_does_not_redrive_a_follow_early(lk, tmp_path,
     keeper._follow._attempt.follow_from = "100.64.4.7"
     keeper._follow._attempt.follow_to = "100.64.4.60"
 
-    keeper._follow._dispatch_follow_update("100.64.4.7", "100.64.4.60")
+    keeper._follow._dispatch_and_arm_retry("100.64.4.7", "100.64.4.60")
     fired = len(calls)
 
     wall.now += 3600

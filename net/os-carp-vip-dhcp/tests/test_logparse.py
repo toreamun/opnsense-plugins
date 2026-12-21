@@ -72,7 +72,7 @@ def test_main_unknown_keeper_falls_back_to_id(tmp_path, monkeypatch, capsys):
     # empty -- the viewer still shows the lines.
     (tmp_path / "carpvipdhcp-1_2_3_4.log").write_text("2026-07-06 12:00:00 INFO x\n")
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
-    monkeypatch.setattr(logparse, "keeper_meta", lambda: {})
+    monkeypatch.setattr(logparse, "keeper_meta", dict)
     logparse.main()
     records = json.loads(capsys.readouterr().out)
     assert records[0]["keeper"] == "1_2_3_4" and records[0]["vhid"] == ""
@@ -82,7 +82,7 @@ def test_main_skips_unreadable_file(tmp_path, monkeypatch, capsys):
     # An unreadable path matching the glob (here a directory) is skipped, not fatal.
     (tmp_path / "carpvipdhcp-dir.log").mkdir()
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
-    monkeypatch.setattr(logparse, "keeper_meta", lambda: {})
+    monkeypatch.setattr(logparse, "keeper_meta", dict)
     logparse.main()
     assert not json.loads(capsys.readouterr().out)
 

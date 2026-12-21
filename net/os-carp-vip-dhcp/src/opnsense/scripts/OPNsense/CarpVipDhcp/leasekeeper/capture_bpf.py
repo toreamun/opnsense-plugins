@@ -3,6 +3,7 @@
 fcntl (for the ioctls) is imported defensively so the module still loads on
 non-POSIX dev hosts; BpfCapture.start() reports the missing module at runtime.
 """
+import contextlib
 import ctypes
 import errno
 import logging
@@ -211,14 +212,10 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
             return
 
         gen.stop_event.set()
-        try:
+        with contextlib.suppress(OSError):
             os.write(gen.wake_writer, b"\x00")   # wake the reader's select() at once
-        except OSError:
-            pass
-        try:
+        with contextlib.suppress(OSError):
             os.close(gen.wake_writer)
-        except OSError:
-            pass
         if gen.thread.is_alive():
             gen.thread.join(timeout=THREAD_JOIN_TIMEOUT)
             if gen.thread.is_alive():
@@ -255,10 +252,8 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
                     self._dispatch(frame)
         finally:
             for owned_fd in (fd, wake_reader):
-                try:
+                with contextlib.suppress(OSError):
                     os.close(owned_fd)
-                except OSError:
-                    pass
 
     def _dispatch(self, frame):
         """Decode one captured Ethernet frame and route it by ethertype to the

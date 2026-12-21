@@ -6,7 +6,7 @@ rewrite the VIP, or alarm and refuse).
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Callable
+from collections.abc import Callable
 
 from .constants import (
     LOGGER_NAME,

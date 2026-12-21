@@ -1,6 +1,7 @@
 """The lease's timers: T1 before T2 before the lease runs out (whatever the server
 sends), and the lease clock running from the REQUEST that obtained the lease."""
 # pylint: disable=protected-access, missing-function-docstring
+import itertools
 import logging
 import re
 import sys
@@ -334,7 +335,7 @@ def test_rebind_reports_progress_at_info_at_most_every_15_minutes(lk, monkeypatc
         k._maintain_step()
     progress = [r for r in caplog.records if r.levelno == logging.INFO and "REBIND" in r.getMessage()]
     assert 4 <= len(progress) <= 6
-    assert all(b.created - a.created >= 900 for a, b in zip(progress, progress[1:]))
+    assert all(b.created - a.created >= 900 for a, b in itertools.pairwise(progress))
     assert all("REQUEST" in r.getMessage() and "no reply" in r.getMessage() for r in progress)
 
 

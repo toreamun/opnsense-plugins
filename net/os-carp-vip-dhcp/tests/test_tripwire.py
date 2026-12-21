@@ -26,7 +26,7 @@ def test_a_stub_of_an_existing_private_name_and_a_scratch_attribute_are_allowed(
 def test_every_guarded_component_is_armed(lk, component):
     obj = getattr(_keeper(lk), component)
     with pytest.raises(AttributeError):
-        setattr(obj, "_no_such_name", 1)
+        obj._no_such_name = 1
 
 
 def test_a_real_command_from_the_plugin_fails_and_cannot_be_swallowed(_no_real_commands):

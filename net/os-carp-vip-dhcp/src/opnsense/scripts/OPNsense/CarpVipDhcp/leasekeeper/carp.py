@@ -10,7 +10,7 @@ CARP-master decision helpers (carp_master_from_text on ifconfig text; probe_carp
 ifconfig probe itself, while RoleWatcher still has it injected).
 """
 import logging
-from typing import Callable
+from collections.abc import Callable
 
 from .constants import DEMOTE_GRACE, LOGGER_NAME
 from .ifparse import CarpRole, is_carp_master
@@ -40,7 +40,7 @@ class RoleWatcher:
 
         # None until the first definite probe (a vhid keeper is unknown until then); a
         # no-vhid keeper has no CARP role to watch and is the permanent sole master.
-        self.was_master: "bool | None" = None if vhid else True
+        self.was_master: bool | None = None if vhid else True
 
         # Raw latch / grace fields, managed through the methods below (renew_pending /
         # take_renew / cancel_renew / should_demote); private so a caller cannot bypass the

@@ -63,6 +63,7 @@ its command line.
 """
 
 import argparse
+import contextlib
 import logging
 import os
 import signal
@@ -423,16 +424,17 @@ def _handle_signals(keeper):
 
     # SIGUSR1/SIGUSR2 are POSIX-only (the daemon runs on FreeBSD); access them
     # dynamically so a non-POSIX static-analysis host neither errors nor needs a
-    # suppression that is then flagged as useless where the attributes do exist.
+    # suppression that is then flagged as useless where the attributes do exist
+    # (ruff's B009 asks for the direct access this avoids, hence its noqa).
     def _sig_arp_nudge(*_):
         # Operator-requested immediate ARP nudge (configd action / kill -USR1).
         keeper.request_nudge()
-    signal.signal(getattr(signal, "SIGUSR1"), _sig_arp_nudge)
+    signal.signal(getattr(signal, "SIGUSR1"), _sig_arp_nudge)  # noqa: B009
 
     def _sig_carp(*_):
         # CARP transition (rc.syshook.d/carp/50-carpvipdhcp sends SIGUSR2).
         keeper.request_role_recheck()
-    signal.signal(getattr(signal, "SIGUSR2"), _sig_carp)
+    signal.signal(getattr(signal, "SIGUSR2"), _sig_carp)  # noqa: B009
 
 
 def main():
@@ -525,10 +527,8 @@ def main():
             keeper.close()
     finally:
         if pidfile_path and os.path.exists(pidfile_path):
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(pidfile_path)
-            except OSError:
-                pass
 
 
 if __name__ == "__main__":

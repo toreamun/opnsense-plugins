@@ -274,7 +274,8 @@ class FakeNgctl:
         if what == "getautosrc":
             return _ng_reply(0, head + "Args:\t0\n")
         if what == "getstats":
-            fields = " ".join(f"{k}={v}" for k, v in zip(("Received", "Patched", "Dropped"), node.stats) if v)
+            names = ("Received", "Patched", "Dropped")
+            fields = " ".join(f"{k}={v}" for k, v in zip(names, node.stats, strict=True) if v)
             return _ng_reply(0, head + (f"Args:\t{{ {fields} }}\n" if fields else "Args:\t{}\n"))
         if what == "getconfig":
             # As FreeBSD prints it: decimal values, zero fields left out, its own order.

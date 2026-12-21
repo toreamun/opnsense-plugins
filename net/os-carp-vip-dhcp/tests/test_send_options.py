@@ -37,7 +37,7 @@ def test_raw_option_is_sent_as_code_and_bytes(lk):
 
 def test_request_list_puts_the_operators_order_first(lk):
     # The order native dhclient sends, then the keeper's own codes it lacks (54).
-    assert lk.request_list(NATIVE_ORDER) == NATIVE_ORDER + [54]
+    assert lk.request_list(NATIVE_ORDER) == [*NATIVE_ORDER, 54]
 
 
 def test_request_list_without_request_options_is_the_keepers_own(lk):

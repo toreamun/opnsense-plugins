@@ -3,6 +3,7 @@ DhcpClient, ARP replies to ArpNudge and peer-ACK observations to FollowPolicy),
 the heartbeat, the acquire pacing and the signal-driven operator actions, and
 drives the CARP-role state machine (RoleWatcher) and the default-route ownership.
 """
+import contextlib
 import logging
 import select
 import socket
@@ -578,10 +579,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         path does not call this (socket.send is not async-signal-safe) -- it
         relies on set_wakeup_fd instead. A full buffer just drops the byte, the
         loop still wakes on its 1s tick."""
-        try:
+        with contextlib.suppress(OSError):   # BlockingIOError (a full buffer) among them
             self._wake_w.send(b"\x00")
-        except (BlockingIOError, OSError):
-            pass
 
     def request_stop(self):
         """Ask the daemon to exit (SIGINT/SIGTERM). Flag only; set_wakeup_fd
@@ -662,10 +661,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # after ~1s to run the periodic checks.
             ready, _, _ = select.select([self._wake_r], [], [], max(0.0, min(1.0, end - time.monotonic())))
             if ready:
-                try:
+                with contextlib.suppress(OSError):   # BlockingIOError: already drained
                     self._wake_r.recv(4096)   # drain the wake byte(s)
-                except (BlockingIOError, OSError):
-                    pass
         return not self._signals.stopping
 
     def _maintenance_tick(self, master=UNSET, pulse=True):
@@ -969,5 +966,6 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if wait is _UnboundWait.HOLD:
             self._wait_for_link_return(REDORA_MIN)
         elif wait is _UnboundWait.BACKOFF:
-            if not self._wait_for_link_return(jittered(self.redora_backoff)):
+            carrier_returned = self._wait_for_link_return(jittered(self.redora_backoff))
+            if not carrier_returned:
                 self.redora_backoff = min(self.redora_backoff * 2, REDORA_MAX)

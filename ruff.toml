@@ -1,0 +1,25 @@
+# Ruff runs beside flake8 (setup.cfg), not instead of it: ruff's stable rules lack most
+# of flake8's spacing checks, its blank-line counts and its continuation-line
+# indentation. Ruff adds the rule families flake8 does not have. tests/test_ruff_config.py keeps the target and the
+# pinned version in step with .python-version, CI and pre-commit.
+target-version = "py313"
+line-length = 120
+
+[lint]
+select = [
+    "B",     # bugbear: likely bugs (zip without strict=, getattr with a constant name, ...)
+    "UP",    # pyupgrade: the syntax of the target Python
+    "SIM",   # simpler forms of the same code
+    "PIE",   # unnecessary code
+    "C4",    # comprehensions
+    "RUF",   # ruff's own rules
+    "PERF",  # avoidable slow patterns
+]
+ignore = [
+    "PIE808",  # range(0, n): an explicit lower bound documents a valid range, as range(1, n) beside it does
+    "SIM300",  # reads an UPPER_CASE name as a constant: a check of actual == expected stays in that order
+]
+# Not selected, and why: E/W/F are flake8's; PL is pylint's, which runs at 10/10; BLE
+# (broad except) is pylint's broad-exception-caught, each one disabled inline with its
+# reason; C90 (complexity) belongs with splitting the longest functions; S, PT, ARG and
+# TRY flag deliberate test style (assert, compound asserts, fixtures) and message texts.

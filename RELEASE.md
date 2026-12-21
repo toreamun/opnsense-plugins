@@ -12,7 +12,7 @@ reviews are static.
 | 2 | **Packaging & lifecycle** | clean install / uninstall / reinstall leaves no trace and no warnings; permissions (`755` scripts, `644` includes); plist complete with no `__pycache__`/`.pyc`/cruft; package ABI is the wildcard OPNsense plugins use and there is no version-pinned dependency; install/deinstall hooks behave |
 | 3 | **HA / failover correctness** | no crash if a CARP failover happens mid-operation; no split-brain / false demotion; config-sync correctness; failover/failback timing and flap |
 | 4 | **Robustness / edge cases** | daemon self-heals (never dies on a transient fault); rejects spoofed/malformed input; throttle / retry / idempotency |
-| 5 | **Code quality / idiomatic** | lint green (flake8 / pylint / pyright / phpcs / shellcheck / xmllint / markdownlint); OPNsense MVC + configd conventions; no dead code, stale docstrings or TODOs |
+| 5 | **Code quality / idiomatic** | lint green (flake8 / ruff / pylint / pyright / phpcs / shellcheck / xmllint / markdownlint); OPNsense MVC + configd conventions; no dead code, stale docstrings or TODOs |
 | 6 | **Functional / integration** | every feature works end-to-end on a live node; GUI pages load; configd actions succeed |
 | 7 | **Docs / UX** | README complete and accurate; GUI help text clear; no dead links; no hard-coded release numbers in user docs; LICENSE present |
 | 8 | **Release artifact** (sign gate) | version consistent (`__version__` == tag; the README pins no version); build from a **clean `git archive` checkout**, not the working tree; artifact has no cruft; `SHA256SUMS` + `SHA256SUMS.sig` verify with `keys/release.pub`; maintainer correct |

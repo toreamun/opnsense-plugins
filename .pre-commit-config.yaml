@@ -11,6 +11,10 @@ repos:
     rev: 7.1.1
     hooks:
       - id: flake8            # PEP 8 + pyflakes (F-codes) via setup.cfg
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check        # the rule families flake8 lacks, via ruff.toml (same version as CI)
   - repo: https://github.com/igorshubovych/markdownlint-cli
     rev: v0.45.0
     hooks:

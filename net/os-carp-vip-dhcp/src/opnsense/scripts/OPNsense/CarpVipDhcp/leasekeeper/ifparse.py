@@ -33,12 +33,9 @@ def carp_roles(ifconfig_text):
     (empty dict when the text is None/empty). The role token is passed through
     verbatim -- an unrecognised state is kept, not dropped, so the status view
     never loses a VIP (CarpRole names the three states carp(4) actually emits)."""
-    roles = {}
     if not ifconfig_text:
-        return roles
-    for role, vhid in _CARP_LINE.findall(ifconfig_text):
-        roles[vhid] = role
-    return roles
+        return {}
+    return {vhid: role for role, vhid in _CARP_LINE.findall(ifconfig_text)}
 
 
 def is_carp_master(ifconfig_text, vhid):

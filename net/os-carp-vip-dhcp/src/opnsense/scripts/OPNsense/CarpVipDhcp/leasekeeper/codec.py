@@ -5,6 +5,7 @@ library), plus the /dev/bpf ioctl constants, the precompiled classic-BPF filter
 and the capture-buffer walk. The decoders parse untrusted WAN input: every
 access is bounds-checked and a malformed frame decodes to None (dropped).
 """
+import contextlib
 import ipaddress
 import struct
 
@@ -268,10 +269,10 @@ def _decode_dhcp_options(data):
         decoder = _OPT_DECODERS.get(code)
         if decoder is not None:
             name, decode_value = decoder
-            try:
+
+            # A malformed value in a known option is skipped; the walk goes on.
+            with contextlib.suppress(ValueError, IndexError):
                 options.append((name, decode_value(value)))
-            except (ValueError, IndexError):
-                pass                    # malformed value in a known option: skip, keep walking
         pos += 2 + length
     return options
 

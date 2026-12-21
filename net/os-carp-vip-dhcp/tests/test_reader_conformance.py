@@ -68,7 +68,7 @@ def _sh_parse(line):
     # One line per key and nothing else -- catches stray output that would
     # otherwise misalign or be silently dropped by zip().
     assert len(out) == len(_KEYS), f"expected {len(_KEYS)} lines, got {out!r}"
-    return dict(zip(_KEYS, out))
+    return dict(zip(_KEYS, out, strict=True))
 
 
 @pytest.mark.skipif(not _HAS_SH and not _UNDER_CI,

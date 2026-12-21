@@ -1,6 +1,7 @@
 """A master holding a lease: the T1 wait, RENEW, the REBIND window, a late wake and the
 lines a renewal logs. The lease's timers and clock are in test_lease_timing.py."""
 # pylint: disable=protected-access, missing-function-docstring
+import itertools
 import logging
 import sys
 import time
@@ -194,7 +195,7 @@ def test_rebind_loop_keeps_nudging_the_gateway(lk, monkeypatch):
     k, _clock, sends, _rebinds = _rebind_window_keeper(lk, monkeypatch, window=120)
     k._maintain_step()
     assert len(sends) >= 3                                     # ~every 30 s over 120 s
-    assert all(b - a >= 30 for a, b in zip(sends, sends[1:]))  # paced, not per step
+    assert all(b - a >= 30 for a, b in itertools.pairwise(sends))  # paced, not per step
 
 
 def test_rebind_window_is_wall_time_not_the_sum_of_sleeps(lk, monkeypatch):

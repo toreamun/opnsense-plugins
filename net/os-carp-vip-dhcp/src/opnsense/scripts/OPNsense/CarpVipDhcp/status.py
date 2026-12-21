@@ -114,7 +114,7 @@ def parse_heartbeat_text(raw):
         spec = _HB_TOKENS.get(token) if sep else None
         if spec:
             fields, parse = spec
-            result.update(zip(fields, parse(value)))
+            result.update(zip(fields, parse(value), strict=True))   # each parser returns one value per field
     return result
 
 

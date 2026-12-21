@@ -163,8 +163,8 @@ def dhcp_options(mtype, extra, id_opts, send_opts=(), prl=None):
     operator's Send Options as raw (code, bytes) tuples, then the per-message
     extras."""
     prl = OWN_REQUEST_CODES if prl is None else prl
-    return ([(DhcpOptName.MESSAGE_TYPE, mtype), (DhcpOptName.PARAM_REQ_LIST, prl)]
-            + id_opts + list(send_opts) + extra + ["end"])
+    return [(DhcpOptName.MESSAGE_TYPE, mtype), (DhcpOptName.PARAM_REQ_LIST, prl),
+            *id_opts, *send_opts, *extra, "end"]
 
 
 def deliver_guarded(handler, frame):

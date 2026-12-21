@@ -229,6 +229,21 @@ ARP_NUDGE_MIN = 30         # floor for --arp-nudge so a typo cannot flood the se
 NUDGE_FAIL_LOG_INTERVAL = 300   # min seconds between "ARP nudge failed" warnings on a persistent send failure
 
 
+class ExitCode(IntEnum):
+    """The keeper's exit statuses. daemon(8) -r restarts the child whatever the status
+    (etc/rc.d/carpvipdhcp), so they tell a person why it stopped -- in daemon(8)'s log,
+    or to whoever starts a keeper by hand -- not a supervisor what to do. NO_RECORD is
+    expected now and then: configd truncates keeper.conf while it rewrites it, and the
+    restart finds the record."""
+    OK = 0
+    FAILED = 1            # --once: the claim did not bind
+    CONFIG = 2            # the arguments or the configuration cannot start a keeper
+    BACKEND = 3           # the raw /dev/bpf capture cannot run on this host
+    ALREADY_RUNNING = 4   # a live process holds the pidfile
+    PIDFILE = 5           # the pidfile cannot be written, or a stale one removed
+    NO_RECORD = 6         # --keeper-id has no record in --conf
+
+
 class Phase(StrEnum):
     """Which exchange saw a changed ACK -- log text and policy input at once.
     FollowPolicy relaxes its expected-server check on REBIND (at T2 any server

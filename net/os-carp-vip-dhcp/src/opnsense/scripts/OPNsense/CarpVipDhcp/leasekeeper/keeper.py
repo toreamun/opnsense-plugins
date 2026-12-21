@@ -16,7 +16,7 @@ from .capture_bpf import BpfCapture
 from .carp import RoleWatcher, _carp_master
 from .constants import (
     LOGGER_NAME,
-    ACK, BootpOp, HB_REFRESH, LEASE_PULSE_INTERVAL, LINK_KICK_DEBOUNCE,
+    ACK, BootpOp, ExitCode, HB_REFRESH, LEASE_PULSE_INTERVAL, LINK_KICK_DEBOUNCE,
     LINK_POLL_STEP, LOOP_ERROR_BACKOFF, Phase, REDORA_MAX,
     REDORA_MIN, RFC2131_MIN_MESSAGE, SNIFFER_RETRY, SNIFFER_WARMUP)
 from .codec import dhcp_options_check
@@ -757,7 +757,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             self._dhcp.release()
         self._capture.stop()
         LOG.info("stopped (lease-keeper %s)", __version__)
-        return 0
+        return ExitCode.OK
 
     def claim_once(self):
         """--once mode: claim, report, release -- a wiring test, not service
@@ -765,16 +765,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the entry point reaching into private attributes. A configuration error
         (already logged) sends nothing."""
         if self._config_error is not None:
-            return 2
+            return ExitCode.CONFIG
         if not self._capture.start():
-            return 3
+            return ExitCode.BACKEND
         time.sleep(SNIFFER_WARMUP)
         ok = self._dhcp.dora(self._follow.target)
         LOG.info("DHCP claim %s -> %s", self._cfg.chaddr, self._dhcp.binding.yiaddr if ok else "FAIL")
         if ok:
             self._dhcp.release()
         self._capture.stop()
-        return 0 if ok else 1
+        return ExitCode.OK if ok else ExitCode.FAILED
 
     def _passive_backup_step(self):
         """A CARP backup transmits nothing on the WAN: its own DHCP renewals would

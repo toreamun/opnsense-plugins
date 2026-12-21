@@ -72,7 +72,7 @@ from logging.handlers import RotatingFileHandler
 import keeperconf
 from leasekeeper.capture_bpf import BpfCapture
 from leasekeeper.carp import carp_master
-from leasekeeper.constants import LOGGER_NAME, MIN_LEASE_TIME_DEFAULT, MIN_LEASE_TIME_MAX
+from leasekeeper.constants import LOGGER_NAME, MIN_LEASE_TIME_DEFAULT, MIN_LEASE_TIME_MAX, ExitCode
 from leasekeeper.keeper import Keeper
 from leasekeeper.backup_egress import BackupEgressConfig, BackupEgressForm, BackupEgressReconciler
 from leasekeeper.route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
@@ -86,12 +86,6 @@ LOG = logging.getLogger(LOGGER_NAME)
 # only consumer rather than in the shared constants module.
 LOG_MAX_BYTES = 512 * 1024
 LOG_BACKUPS = 3
-
-# Exit status when --keeper-id has no record in --conf (or the file is unreadable).
-# configd re-renders keeper.conf by truncating it first, so a restart can briefly
-# find the file empty; daemon(8) -r restarts the child after its restart delay and
-# the next start finds the record.
-EXIT_NO_RECORD = 6
 
 # keeper.conf keys and the argparse destinations they fill (template keys; see
 # keeperconf.py). "demote" is read only by the CARP status hook.
@@ -168,10 +162,10 @@ def acquire_pidfile(path):
                     # instance start, so exit instead.
                     LOG.error("pidfile %s held by a live process (pid %d, foreign "
                               "owner) -- exiting", path, old)
-                    sys.exit(4)
+                    sys.exit(ExitCode.ALREADY_RUNNING)
                 else:
                     LOG.error("already running (pid %d, %s) -- exiting", old, path)
-                    sys.exit(4)
+                    sys.exit(ExitCode.ALREADY_RUNNING)
 
             # Stale (dead pid or unreadable content): remove it and retry the create.
             try:
@@ -183,10 +177,10 @@ def acquire_pidfile(path):
                 # that will not self-heal), exit instead of spinning the
                 # create/unlink loop forever with no log.
                 LOG.error("cannot remove stale pidfile %s: %s -- exiting", path, e)
-                sys.exit(5)
+                sys.exit(ExitCode.PIDFILE)
         except OSError as e:
             LOG.critical("cannot write pidfile %s: %s -- exiting", path, e)
-            sys.exit(5)
+            sys.exit(ExitCode.PIDFILE)
 
 
 def _split_prefixes(raw):
@@ -379,7 +373,7 @@ def _settings():
     """Parse the command line and set up logging. With --conf/--keeper-id, this
     keeper's keeper.conf record becomes the parser defaults and the command line is
     parsed again; the free-string enum values are then coerced now that logging is
-    up. Returns the settings; exits the process (2, or EXIT_NO_RECORD when the record
+    up. Returns the settings; exits the process (ExitCode.CONFIG, or NO_RECORD when the record
     is missing) when the daemon cannot start."""
     parser = _build_arg_parser()
     args = parser.parse_args()
@@ -387,13 +381,13 @@ def _settings():
 
     if bool(args.conf) != bool(args.keeper_id):
         LOG.critical("--conf and --keeper-id must be given together -- the lease keeper cannot start")
-        sys.exit(2)
+        sys.exit(ExitCode.CONFIG)
     if args.conf:
         record = _find_record(args.conf, args.keeper_id)
         if record is None:
             LOG.error("no keeper %s in %s (being rewritten, or the keeper was removed) -- "
                       "exiting; the supervisor retries", args.keeper_id, args.conf)
-            sys.exit(EXIT_NO_RECORD)
+            sys.exit(ExitCode.NO_RECORD)
         parser.set_defaults(**_record_defaults(record))
         args = parser.parse_args()
 
@@ -402,7 +396,7 @@ def _settings():
 
     if not args.iface or not args.chaddr:
         LOG.critical("no interface or client MAC (chaddr) given -- the lease keeper cannot start")
-        sys.exit(2)
+        sys.exit(ExitCode.CONFIG)
     return args
 
 
@@ -458,10 +452,10 @@ def main():
         reason = BpfCapture.unavailable_reason()
         if reason is not None:
             LOG.critical("capture backend cannot run: %s -- the lease keeper cannot start", reason)
-            return 3
+            return ExitCode.BACKEND
 
         if not _macs_valid(args):
-            return 2
+            return ExitCode.CONFIG
 
         send_opts, request_codes, vendor_class, client_id, config_error = _dhcp_option_settings(args)
         keeper = Keeper(args.iface, args.chaddr, args.request, args.eth_src,

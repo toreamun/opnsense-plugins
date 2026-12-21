@@ -11,7 +11,7 @@ import lease_keeper
 import status
 from conftest import CHADDR_STR
 from leasekeeper.codec import option_problem
-from leasekeeper.constants import DhcpOpt, DhcpOptName
+from leasekeeper.constants import DhcpOpt, DhcpOptName, ExitCode
 from leasekeeper.dhcpclient import _fmt_client_id, _identity_options
 
 
@@ -253,6 +253,13 @@ def test_daemon_reads_every_keeper_conf_key():
     assert set(lease_keeper._CONF_VALUES) | set(lease_keeper._CONF_FLAGS) | {"demote"} == emitted
 
 
+def test_the_exit_codes_keep_their_numbers():
+    # The numbers show in daemon(8)'s log and to whoever starts a keeper by hand;
+    # daemon(8) -r restarts the child whatever the status (etc/rc.d/carpvipdhcp).
+    assert {code.name: int(code) for code in ExitCode} == {
+        "OK": 0, "FAILED": 1, "CONFIG": 2, "BACKEND": 3, "ALREADY_RUNNING": 4, "PIDFILE": 5, "NO_RECORD": 6}
+
+
 @pytest.mark.parametrize("conf_text", ["", "# only a comment\n",
                                        _CONF_LINE.replace("100.64.4.7", "100.64.4.8"), None])
 def test_main_missing_record_exits_for_a_retry(monkeypatch, tmp_path, conf_text):
@@ -265,7 +272,7 @@ def test_main_missing_record_exits_for_a_retry(monkeypatch, tmp_path, conf_text)
     built = _spy_main(monkeypatch, "--conf", str(conf), "--keeper-id", "100_64_4_7")
     with pytest.raises(SystemExit) as exc:
         lease_keeper.main()
-    assert exc.value.code == lease_keeper.EXIT_NO_RECORD
+    assert exc.value.code == ExitCode.NO_RECORD
     assert not built
 
 
@@ -274,7 +281,7 @@ def test_main_conf_and_keeper_id_go_together(monkeypatch, argv):
     built = _spy_main(monkeypatch, *argv)
     with pytest.raises(SystemExit) as exc:
         lease_keeper.main()
-    assert exc.value.code == 2 and not built
+    assert exc.value.code == ExitCode.CONFIG and not built
 
 
 def test_main_invalid_mode_in_conf_falls_back_with_a_warning(monkeypatch, tmp_path, caplog):

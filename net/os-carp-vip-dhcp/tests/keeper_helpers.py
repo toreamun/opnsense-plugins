@@ -174,6 +174,13 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
     return k, clock, sends, rebinds
 
 
+def no_pauses(monkeypatch, lk):
+    """The pauses between an exchange's attempts take no time. Stubbing time.sleep
+    alone is not enough: the pause counts on the monotonic clock, so with sleep a no-op
+    it would spin for the real seconds."""
+    monkeypatch.setattr(lk.DhcpClient, "_pause", lambda _self, _secs: None)
+
+
 def _unanswered_client(lk, monkeypatch, roles):
     # A client whose server never answers; `roles` is what the CARP probe says before
     # each attempt that asks, the last value repeating. Returns it and what it sent.
@@ -182,7 +189,7 @@ def _unanswered_client(lk, monkeypatch, roles):
     sent = []
     monkeypatch.setattr(c, "_send_dhcp", lambda mtype, *_a, **_kw: sent.append(mtype))
     monkeypatch.setattr(c, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
-    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    no_pauses(monkeypatch, lk)
     return c, sent
 
 
@@ -196,7 +203,7 @@ def _answering_client(lk, monkeypatch, answers, **kw):
     shortened so a full DORA runs in well under a second."""
     monkeypatch.setattr("leasekeeper.dhcpclient.REPLY_TIMEOUT", 0.05)
     monkeypatch.setattr("leasekeeper.dhcpclient.RENEW_TIMEOUT", 0.05)
-    monkeypatch.setattr(lk.time, "sleep", lambda *_a, **_k: None)
+    no_pauses(monkeypatch, lk)
 
     c = _client(lk, **kw)
     replies = iter(answers)

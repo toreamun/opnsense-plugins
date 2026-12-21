@@ -331,6 +331,16 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.ended_as_backup = True
         return True
 
+    def _pause(self, secs):
+        """Wait out the pause between two attempts of an exchange, on the monotonic
+        clock in steps of at most a second, and end it on a stop: SIGTERM does not cut
+        time.sleep short (Python resumes it after the handler), and the backoff runs to
+        ATTEMPT_BACKOFF_CAP. The next attempt's _cut_short then ends the exchange; a
+        demotion waits for that check, which probes the CARP role, once per attempt."""
+        end = time.monotonic() + secs
+        while (left := end - time.monotonic()) > 0 and not self._should_stop():
+            time.sleep(min(1.0, left))
+
     def _wait_for_dhcp_reply(self, want, timeout, phase, for_addr=None) -> DhcpReply | None:
         """Wait up to timeout for a reply of message-type `want`. Returns the
         DhcpReply on a match OR on a DHCPNAK (the caller checks rx.mtype == NAK
@@ -522,7 +532,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             except Exception as e:  # pylint: disable=broad-exception-caught
                 LOG.warning("DHCP DISCOVER send failed (attempt %d, xid 0x%08x): %s",
                             attempt, self.xid, e)
-                time.sleep(SEND_RETRY_DELAY)
+                self._pause(SEND_RETRY_DELAY)
                 continue
 
             rx = self._wait_for_dhcp_reply(OFFER, REPLY_TIMEOUT, Phase.DORA, request_ip)
@@ -536,7 +546,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             # overall failure is summarised once by the run loop. xid included so
             # the exchange can be matched against a packet capture.
             LOG.debug("no DHCP OFFER (attempt %d, xid 0x%08x)", attempt, self.xid)
-            time.sleep(min(_jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
+            self._pause(min(_jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
         return False
 
     def _request_offer(self, request_ip):
@@ -558,7 +568,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             except Exception as e:  # pylint: disable=broad-exception-caught
                 LOG.warning("DHCP REQUEST send failed (attempt %d, xid 0x%08x): %s",
                             attempt, self.xid, e)
-                time.sleep(SEND_RETRY_DELAY)
+                self._pause(SEND_RETRY_DELAY)
                 continue
 
             rx = self._wait_for_dhcp_reply(ACK, REPLY_TIMEOUT, Phase.DORA, self.binding.yiaddr)
@@ -572,7 +582,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 return True
             LOG.debug("no DHCP ACK from %s for %s (attempt %d, xid 0x%08x)",
                       self.binding.server, self.binding.yiaddr, attempt, self.xid)
-            time.sleep(min(_jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
+            self._pause(min(_jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
         return False
 
     # reboot() and renew() share _request_offer's REQUEST->ACK shape: they are
@@ -608,7 +618,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             except Exception as e:  # pylint: disable=broad-exception-caught
                 LOG.warning("DHCP INIT-REBOOT send failed (attempt %d, xid 0x%08x): %s",
                             attempt, self.xid, e)
-                time.sleep(SEND_RETRY_DELAY)
+                self._pause(SEND_RETRY_DELAY)
                 continue
 
             rx = self._wait_for_dhcp_reply(ACK, REPLY_TIMEOUT, Phase.REBOOT, request_ip)
@@ -625,7 +635,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             LOG.debug("no DHCP ACK to INIT-REBOOT for %s (attempt %d, xid 0x%08x)",
                       request_ip, attempt, self.xid)
             if attempt < REBOOT_ATTEMPTS:   # no backoff after the last try -- fall to DORA at once
-                time.sleep(min(_jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
+                self._pause(min(_jittered(2 ** attempt), ATTEMPT_BACKOFF_CAP))
         return False
 
     # One return per protocol gate (unbound/stop/send-fail/NAK/changed/ok);

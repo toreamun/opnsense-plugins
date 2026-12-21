@@ -13,7 +13,7 @@ import pytest
 from conftest import CHADDR, CHADDR_STR, no_jitter
 from keeper_helpers import (
     _BOOTSTRAP, _REAL, _ScriptedEvent, _answering_client, _client, _dhcp_frame, _fake_clock, _messages, _renewed_by,
-    _reply, _temp_ack, _unanswered_client)
+    _reply, _temp_ack, _unanswered_client, no_pauses)
 
 
 def test_timing_derived(lk):
@@ -252,7 +252,7 @@ def test_failed_dora_after_offer_timeout_clears_yiaddr(lk, monkeypatch):
     # The timeout branch (OFFER received, then no ACK at all) reaches the same
     # unconfirmed-offer clear as the NAK branch via a different control path, so
     # a REQUEST that simply times out cannot leave a phantom bound yiaddr either.
-    monkeypatch.setattr(lk.time, "sleep", lambda *_a, **_k: None)
+    no_pauses(monkeypatch, lk)
     c = _client(lk)
     c._ensure_sniffer = lambda: None
     calls = {"n": 0}
@@ -859,3 +859,42 @@ def test_the_reply_wait_runs_on_the_monotonic_clock(lk, monkeypatch):
     started = clock["now"]
     assert c.renew() is False
     assert clock["now"] - started <= lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT + 1
+
+
+@pytest.mark.parametrize("exchange", ["discover", "request", "reboot"])
+@pytest.mark.parametrize("pause", ["after a failed send", "between attempts"])
+def test_a_stop_during_a_pause_between_attempts_ends_the_exchange_within_a_second(lk, monkeypatch, exchange, pause):
+    # SIGTERM does not cut time.sleep short (Python resumes it after the handler), so a
+    # stop that comes while the exchange waits out its pause must be seen by the pause
+    # itself: within a second, with nothing more sent.
+    clock = _fake_clock(monkeypatch)
+    monkeypatch.setattr("leasekeeper.dhcpclient.SEND_RETRY_DELAY", 8)
+    monkeypatch.setattr("leasekeeper.dhcpclient._jittered", lambda _secs: 8)
+    c = _client(lk)
+    c.binding.server, c.binding.yiaddr = "192.0.2.1", "192.0.2.10"
+    stop_at, sent = [float("inf")], []
+
+    def send(mtype, *_a, **_kw):
+        sent.append(mtype)
+        stop_at[0] = min(stop_at[0], clock["now"] + 0.5)
+        if pause == "after a failed send":
+            raise OSError("no buffer space")
+    monkeypatch.setattr(c, "_send_dhcp", send)
+    monkeypatch.setattr(c, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
+    monkeypatch.setattr(c, "_should_stop", lambda: clock["now"] >= stop_at[0])
+
+    run = {"discover": lambda: c._discover("192.0.2.10"),
+           "request": lambda: c._request_offer("192.0.2.10"),
+           "reboot": lambda: c.reboot("192.0.2.10")}[exchange]
+    assert run() is False
+    assert len(sent) == 1
+    assert 0 <= clock["now"] - stop_at[0] <= 1.0   # the stop ended it, not an exchange that gave up early
+
+
+def test_the_exchanges_pause_only_through_the_stoppable_pause():
+    # A plain time.sleep in an exchange would wait out a stop (see the test above).
+    import inspect   # pylint: disable=import-outside-toplevel
+    from leasekeeper import dhcpclient   # pylint: disable=import-outside-toplevel
+    source = inspect.getsource(dhcpclient)
+    pause = inspect.getsource(dhcpclient.DhcpClient._pause)
+    assert source.count("time.sleep(") == pause.count("time.sleep(") == 1

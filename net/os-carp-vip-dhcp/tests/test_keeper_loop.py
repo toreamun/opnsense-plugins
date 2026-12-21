@@ -3,7 +3,6 @@ carrier and link return, the passive backup, the default-route and vmac wiring,
 signals in the sleep and shutdown."""
 # pylint: disable=protected-access, missing-function-docstring
 import sys
-import time
 import types
 
 import pytest
@@ -11,7 +10,8 @@ import pytest
 from conftest import CHADDR, CHADDR_STR, no_jitter
 from fakes import FakeRoute, GW as RGW
 from keeper_helpers import (
-    _RecordingReconciler, _RecordingVmac, _dhcp_frame, _fake_clock, _ifc, _keeper, _nudge_keeper, _reply)
+    _RecordingReconciler, _RecordingVmac, _dhcp_frame, _fake_clock, _ifc, _keeper, _nudge_keeper, _reply,
+    no_pauses)
 
 
 def test_redora_max_bounded(lk):
@@ -183,7 +183,7 @@ def test_a_later_acquire_the_server_leaves_unanswered_is_a_failure_again(lk, mon
     k._dhcp._ensure_sniffer = lambda: None
     k._dhcp._send_dhcp = lambda *a, **kw: None
     k._dhcp._wait_for_dhcp_reply = lambda *a, **kw: None     # the server stays silent
-    monkeypatch.setattr(time, "sleep", lambda secs: None)    # the DORA's own retry pauses
+    no_pauses(monkeypatch, lk)                               # the DORA's own retry pauses
     k._dhcp._is_backup = lambda: True
 
     k._maintain_step()                                       # ended as a backup
@@ -665,7 +665,7 @@ def test_a_demotion_seen_by_an_exchange_outlives_a_failed_probe(lk, monkeypatch)
     monkeypatch.setattr(k._dhcp, "_ensure_sniffer", lambda: None)
     monkeypatch.setattr(k._dhcp, "_send_dhcp", lambda mtype, *_a, **_kw: sent.append(mtype))
     monkeypatch.setattr(k._dhcp, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
-    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    no_pauses(monkeypatch, lk)
 
     assert k._dhcp.acquire("100.64.4.7") is False
     assert len(sent) == 1

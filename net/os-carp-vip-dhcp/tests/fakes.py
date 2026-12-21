@@ -121,6 +121,14 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
         return [c[2] for c in self.calls if c[0].endswith("route")]
 
 
+def fake_route(lk, monkeypatch, initial=None, **fake_kw):
+    """A FakeRoute with subprocess.run routed through it: the setup shared by the
+    reconciler factories of test_route and test_backup_egress."""
+    fake = FakeRoute(initial, **fake_kw)
+    monkeypatch.setattr(lk.subprocess, "run", fake.run)
+    return fake
+
+
 # ---- netgraph (option E, vmac.py) ----
 
 @dataclass

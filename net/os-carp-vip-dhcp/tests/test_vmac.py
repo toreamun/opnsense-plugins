@@ -9,76 +9,16 @@ lying build, a lying shutdown, Dropped rising).
 # pylint: disable=protected-access, missing-function-docstring
 import logging
 import os
-import re
 
 import pytest
 
 from fakes import FakeNgctl, NgKnobs
 from leasekeeper import vmac as vm
+from vmac_helpers import (
+    GETCONFIG, GETSTATS, NODE, SHOW_BUILT, SHOW_ETHER, SHOW_HALF, VHID, VMAC, WANTED, _built, _egress,
+    _real_other_carp_vhid, _use_fake_ngctl, _warnings)
 
-VHID = "149"
-VMAC = "00:00:5e:00:01:95"
-WANTED = (2, 0, 0, ((6, 4, 1, 0x00005e00), (10, 2, 1, 0x0195)))
-NODE = "vmac_vtnet0"
-
-# Real ngctl text from the bench (clone 903, FreeBSD 15.1, 2026-11-04).
-SHOW_BUILT = """  Name: vmac_vtnet0     Type: patch           ID: 0000000d   Num hooks: 2
-  Local hook      Peer name       Peer type    Peer ID         Peer hook
-  ----------      ---------       ---------    -------         ---------
-  out             vtnet0          ether        00000001        lower
-  in              vtnet0          ether        00000001        upper
-"""
-SHOW_HALF = """  Name: vmac_vtnet0     Type: patch           ID: 0000000d   Num hooks: 1
-  Local hook      Peer name       Peer type    Peer ID         Peer hook
-  ----------      ---------       ---------    -------         ---------
-  in              vtnet0          ether        00000001        upper
-"""
-SHOW_ETHER = "  Name: vtnet0          Type: ether           ID: 00000001   Num hooks: 0\n"
-GETCONFIG = ('Rec\'d response "getconfig" (2) from "[d]:":\n'
-             "Args:\t{ count=2 ops=[ { offset=6 length=4 mode=1 value=24064 } "
-             "{ offset=10 length=2 mode=1 value=405 } ] }\n")
-GETSTATS = 'Rec\'d response "getstats" (3) from "[d]:":\nArgs:\t{ Received=5 Patched=5 }\n'
-
-
-_real_other_carp_vhid = vm._other_carp_vhid
-
-
-@pytest.fixture(autouse=True)
-def _alone_on_the_interface(monkeypatch):
-    """No other CARP group unless a test says so: the fakes answer no ifconfig, and an
-    unreadable one is (rightly) never taken for 'none'."""
-    monkeypatch.setattr(vm, "_other_carp_vhid", lambda _iface, _vhid: None)
-
-
-@pytest.fixture(name="ng")
-def _ng(lk, monkeypatch, tmp_path):
-    fake = FakeNgctl(ifaces=("vtnet0", "igb0.100"))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
-    monkeypatch.setattr(vm, "_LEFT_MARKER", str(tmp_path / "carpvipdhcp-vmac.left.{}"))
-    return fake
-
-
-def _egress(enabled=True, iface="vtnet0", chaddr=VMAC, vhid: "str | None" = VHID):
-    return vm.VmacEgress(iface, chaddr, vhid, enabled=enabled)
-
-
-def _fake_clock(lk, monkeypatch):
-    """A monotonic clock the test moves by hand (clock[0] seconds); _RateLimit reads it."""
-    clock = [1000.0]
-    monkeypatch.setattr(lk.time, "monotonic", lambda: clock[0])
-    return clock
-
-
-def _warnings(caplog):
-    return [r for r in caplog.records if r.levelno >= logging.WARNING]
-
-
-def _built(ng, name=NODE, ether="vtnet0"):
-    node = ng.nodes.get(name)
-    return (node is not None and node.type == "patch" and node.config == WANTED
-            and node.hooks == {"in": (ether, "ether", "upper"), "out": (ether, "ether", "lower")}
-            and ng.nodes[ether].hooks == {"upper": (name, "patch", "in"), "lower": (name, "patch", "out")})
+pytestmark = pytest.mark.usefixtures("alone_on_the_interface")   # no other CARP group unless a test says so
 
 
 # ---- pure helpers, on the real text ----
@@ -89,9 +29,11 @@ def test_parsers_read_the_real_ngctl_text():
     assert (built.type, built.hooks) == ("patch", {"out": ("vtnet0", "ether", "lower"),
                                                    "in": ("vtnet0", "ether", "upper")})
     assert built.ids == {"out": "00000001", "in": "00000001"}
+
     half = vm._parse_show(SHOW_HALF)
     assert half is not None
     assert (half.type, half.hooks) == ("patch", {"in": ("vtnet0", "ether", "upper")})
+
     ether = vm._parse_show(SHOW_ETHER)
     assert ether is not None and (ether.type, ether.hooks) == ("ether", {})
     assert vm._parse_show("ngctl: send msg: No such file or directory") is None
@@ -157,6 +99,7 @@ def test_off_at_startup_removes_only_a_leftover_without_probing(ng):
     # kldstat, then our name and the interface's hooks (an unnamed leftover): no mutation.
     assert ng.verbs() == ["show", "show"] and not ng.mutations() and not probed
     assert ng.calls[0][0] == "/sbin/kldstat"
+
     ng.add_patch(NODE, "vtnet0", config=WANTED)
     ng.calls.clear()
     _egress(enabled=False).teardown_unless_master(lambda: probed.append(1), leftover=True)
@@ -204,6 +147,7 @@ def test_backup_tears_down_and_stays_native(ng, caplog):
     assert NODE not in ng.nodes and ng.nodes["vtnet0"].hooks == {}
     assert e.status() == "native"
     assert "removed vmac_vtnet0 (not master)" in caplog.text
+
     ng.calls.clear()
     e.reconcile(False)                                  # the quiet backup steady state
     assert ng.mutations() == []
@@ -242,6 +186,7 @@ def test_a_definite_role_ends_the_unknown_episode(ng, caplog):
     e.reconcile(None)
     e.reconcile(None)
     assert _built(ng)
+
     with caplog.at_level(logging.DEBUG, logger="lease-keeper"):
         e.reconcile(True)
 
@@ -274,6 +219,7 @@ def test_netflow_on_the_hooks_is_refused_and_rearmed(ng, caplog):
     ng.nodes["netflow_vtnet0"] = ng.nodes["vtnet0"].__class__("netflow")
     ng.link("vtnet0", "upper", "netflow_vtnet0", "iface0")
     e = _egress()
+
     with caplog.at_level(logging.WARNING, logger="lease-keeper"):
         e.reconcile(True)
         e.reconcile(True)
@@ -281,9 +227,11 @@ def test_netflow_on_the_hooks_is_refused_and_rearmed(ng, caplog):
     assert e.status() == "refused:hooks-taken"
     warned = [r.getMessage() for r in _warnings(caplog)]
     assert len(warned) == 1 and "netflow_vtnet0 (netflow)" in warned[0] and "NetFlow" in warned[0]
+
     ng.nodes["vtnet0"].hooks.clear()                    # NetFlow capture disabled
     e.reconcile(True)
     assert _built(ng) and e.status() == "built"
+
     ng.nodes["netflow2"] = ng.nodes["vtnet0"].__class__("netflow")
     e.reconcile(False)
     ng.link("vtnet0", "upper", "netflow2", "iface0")
@@ -317,6 +265,7 @@ def test_a_dhcp_wan_is_refused_on_both_roles_and_a_graph_removed(ng, monkeypatch
     e = _egress()
     e.reconcile(True)
     assert _built(ng)
+
     monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: True)
     with caplog.at_level(logging.WARNING, logger="lease-keeper"):
         e.reconcile(True)
@@ -352,9 +301,9 @@ def test_a_foreign_node_under_our_name_is_never_touched(ng, caplog):
 
 def test_ngctl_missing_means_no_action(lk, monkeypatch, caplog):
     fake = FakeNgctl(knobs=NgKnobs(missing=True))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
+    _use_fake_ngctl(lk, monkeypatch, fake)
     e = _egress()
+
     with caplog.at_level(logging.WARNING, logger="lease-keeper"):
         e.reconcile(True)
         e.reconcile(True)
@@ -365,17 +314,19 @@ def test_ngctl_missing_means_no_action(lk, monkeypatch, caplog):
 
 def test_kldload_failure_is_refused_and_retried(lk, monkeypatch, caplog):
     fake = FakeNgctl(knobs=NgKnobs(kldload_fails=True))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
+    _use_fake_ngctl(lk, monkeypatch, fake)
     e = _egress()
+
     with caplog.at_level(logging.WARNING, logger="lease-keeper"):
         e.reconcile(True)
         e.reconcile(True)
     assert e.status() == "failed:kldload" and NODE not in fake.nodes and len(_warnings(caplog)) == 1
     assert sum(c[0].endswith("kldload") for c in fake.calls) == 4    # retried every tick
+
     fake.knobs.kldload_fails = False
     e.reconcile(True)
     assert e.status() == "built"
+
     fake.calls.clear()
     e.reconcile(True)
     assert not [c for c in fake.calls if c[0].endswith("kldload")]   # loaded once, latched
@@ -384,9 +335,9 @@ def test_kldload_failure_is_refused_and_retried(lk, monkeypatch, caplog):
 @pytest.mark.parametrize("fail_after", [1, 2, 3])
 def test_a_build_failing_midway_leaves_no_node(lk, monkeypatch, caplog, fail_after):
     fake = FakeNgctl(knobs=NgKnobs(script=f"fail:{fail_after}"))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
+    _use_fake_ngctl(lk, monkeypatch, fake)
     e = _egress()
+
     with caplog.at_level(logging.WARNING, logger="lease-keeper"):
         e.reconcile(True)
         e.reconcile(True)                               # retried: still failing
@@ -401,17 +352,16 @@ def test_an_interrupted_build_does_not_leave_the_unnamed_node(lk, monkeypatch):
     # script="fail:1": mkpeer ran, `name` did not. Shutting our name down cannot reach the
     # unnamed node; left on upper it returns every frame (the self-demoting state).
     fake = FakeNgctl(knobs=NgKnobs(script=f"fail:{1}"))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
+    _use_fake_ngctl(lk, monkeypatch, fake)
     _egress().reconcile(True)
     assert "<unnamed>" not in fake.nodes and fake.nodes["vtnet0"].hooks == {}
 
 
 def test_a_lying_build_is_caught_by_the_readback(lk, monkeypatch, caplog):
     fake = FakeNgctl(knobs=NgKnobs(script="lying"))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
+    _use_fake_ngctl(lk, monkeypatch, fake)
     e = _egress()
+
     with caplog.at_level(logging.ERROR, logger="lease-keeper"):
         e.reconcile(True)
     assert e.status() == "failed:readback"
@@ -420,10 +370,10 @@ def test_a_lying_build_is_caught_by_the_readback(lk, monkeypatch, caplog):
 
 def test_a_lying_shutdown_is_reported_and_retried(lk, monkeypatch, caplog):
     fake = FakeNgctl(knobs=NgKnobs(shutdown_lies=True))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
+    _use_fake_ngctl(lk, monkeypatch, fake)
     fake.add_patch(NODE, "vtnet0", config=WANTED)
     e = _egress()
+
     with caplog.at_level(logging.WARNING, logger="lease-keeper"):
         e.reconcile(False)
         first = sum(c[1:2] == ["shutdown"] for c in fake.calls)
@@ -435,10 +385,23 @@ def test_a_lying_shutdown_is_reported_and_retried(lk, monkeypatch, caplog):
     assert NODE in fake.nodes and e.status() == "failed:teardown"
 
 
+def test_a_lying_shutdown_warns_once_per_episode(lk, monkeypatch, caplog):
+    fake = FakeNgctl(knobs=NgKnobs(shutdown_lies=True))
+    _use_fake_ngctl(lk, monkeypatch, fake)
+    fake.add_patch(NODE, "vtnet0", config=WANTED)
+    e = _egress()
+
+    with caplog.at_level(logging.WARNING, logger="lease-keeper"):
+        for _ in range(4):
+            e.reconcile(False)
+    assert sum("still present after shutdown" in r.getMessage() for r in _warnings(caplog)) == 1
+
+
 def test_dropped_rising_warns_once_and_keeps_the_graph(ng, caplog):
     e = _egress()
     e.reconcile(True)
     ng.nodes[NODE].stats = (100, 90, 3)
+
     with caplog.at_level(logging.WARNING, logger="lease-keeper"):
         e.reconcile(True)
         ng.nodes[NODE].stats = (200, 180, 7)
@@ -468,358 +431,12 @@ def test_an_unnamed_leftover_on_the_hooks_is_scrubbed(ng, caplog, role):
     ng.nodes["<unnamed>"] = ng.nodes["vtnet0"].__class__("patch")
     ng.link("<unnamed>", "in", "vtnet0", "upper")
     e = _egress()
+
     with caplog.at_level(logging.WARNING, logger="lease-keeper"):
         e.reconcile(role)
     assert "<unnamed>" not in ng.nodes
     assert _built(ng) is role and e.status() == ("built" if role else "native")
     assert sum("unnamed patch node" in r.getMessage() for r in _warnings(caplog)) == 1
-
-
-# ---- review findings (2026-11-05) ----
-
-def test_a_bad_vhid_never_raises_even_when_off(ng):
-    for vhid in ("soon", "-1", "0x95", "999"):
-        e = _egress(enabled=False, vhid=vhid)
-        e.teardown_unless_master(lambda: True, leftover=True)   # main()'s startup call
-        assert e.status() is None
-    assert not ng.mutations()
-
-
-def test_a_shared_interface_is_refused_and_its_node_left_alone_when_off(ng):
-    ng.add_patch(NODE, "vtnet0", config=WANTED)             # another keeper's live rewrite
-    off = vm.VmacEgress("vtnet0", VMAC, VHID, enabled=False, shared_iface=True)
-    off.teardown_unless_master(lambda: True, leftover=True)
-    assert _built(ng) and not ng.calls                       # not even a kldstat
-    on = vm.VmacEgress("vtnet0", VMAC, VHID, enabled=True, shared_iface=True)
-    on.reconcile(True)
-    assert on.status() == "refused:shared-iface"
-
-
-def test_the_off_sweep_runs_no_ngctl_without_ng_patch(lk, monkeypatch):
-    fake = FakeNgctl(knobs=NgKnobs(patch_unloaded=True))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    _egress(enabled=False).teardown_unless_master(lambda: True, leftover=True)
-    assert [c[0] for c in fake.calls] == ["/sbin/kldstat"]   # ngctl could load ng_socket
-
-
-def test_a_transient_ngctl_error_never_rebuilds_a_working_graph(ng, caplog):
-    e = _egress()
-    e.reconcile(True)
-    ng.knobs.show = "fails"
-    with caplog.at_level(logging.WARNING, logger="lease-keeper"):
-        e.reconcile(True)
-        e.reconcile(True)
-    assert len(ng.builds()) == 1 and not [c for c in ng.calls if c[1:2] == ["shutdown"]]
-    assert e.status() == "unavailable:ngctl" and len(_warnings(caplog)) == 1
-    ng.knobs.show = ""
-    e.reconcile(True)
-    assert _built(ng) and e.status() == "built" and len(ng.builds()) == 1
-
-
-def test_a_lying_shutdown_warns_once_per_episode(lk, monkeypatch, caplog):
-    fake = FakeNgctl(knobs=NgKnobs(shutdown_lies=True))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
-    fake.add_patch(NODE, "vtnet0", config=WANTED)
-    e = _egress()
-    with caplog.at_level(logging.WARNING, logger="lease-keeper"):
-        for _ in range(4):
-            e.reconcile(False)
-    assert sum("still present after shutdown" in r.getMessage() for r in _warnings(caplog)) == 1
-
-
-def test_a_failed_build_logs_one_error_and_nothing_else(lk, monkeypatch, caplog):
-    fake = FakeNgctl(knobs=NgKnobs(script=f"fail:{2}"))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
-    e = _egress()
-    with caplog.at_level(logging.WARNING, logger="lease-keeper"):
-        e.reconcile(True)
-        e.reconcile(None)                                    # an UNKNOWN blip in between
-        e.reconcile(True)
-    assert [r.levelno for r in _warnings(caplog)] == [logging.ERROR]
-    assert "send msg: File exists" in caplog.text            # ngctl's own text is in the line
-
-
-def test_dhclient_running_survives_a_huge_pid(tmp_path, monkeypatch):
-    monkeypatch.setattr(vm, "_DHCLIENT_PID", str(tmp_path / "dhclient.{}.pid"))
-    (tmp_path / "dhclient.vtnet0.pid").write_text("99999999999999999999999\n")
-    assert vm._dhclient_running("vtnet0") is False
-
-
-# ---- PR #135 review (Copilot) ----
-
-def _unnamed_on_upper(ng):
-    ng.nodes["<unnamed>"] = ng.nodes["vtnet0"].__class__("patch")
-    ng.link("<unnamed>", "in", "vtnet0", "upper")
-
-
-@pytest.mark.parametrize("enabled, role", [(False, None), (True, False), (True, None)],
-                         ids=["off-sweep", "on-not-master", "on-unknown"])
-def test_the_process_boundary_removes_an_unnamed_leftover(ng, enabled, role):
-    # A keeper killed between mkpeer and name: `show vmac_<e>:` reads absent, but the
-    # unnamed node on upper returns every frame. The boundary must still remove it.
-    _unnamed_on_upper(ng)
-    _egress(enabled=enabled).teardown_unless_master(lambda: role, leftover=True)
-    assert "<unnamed>" not in ng.nodes and ng.nodes["vtnet0"].hooks == {}
-
-
-def test_the_unknown_role_strikes_remove_an_unnamed_leftover(ng):
-    _unnamed_on_upper(ng)
-    e = _egress()
-    for _ in range(3):
-        e.reconcile(None)
-    assert "<unnamed>" not in ng.nodes and ng.nodes["vtnet0"].hooks == {}
-
-
-def test_a_failed_teardown_on_a_master_refusal_is_not_native(lk, monkeypatch):
-    fake = FakeNgctl(knobs=NgKnobs(shutdown_lies=True))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: True)   # refused on a master
-    fake.add_patch(NODE, "vtnet0", config=WANTED)
-    e = _egress()
-    e.reconcile(True)
-    assert e.status() == "failed:teardown"
-
-
-@pytest.mark.parametrize("hangs_after", [1, 2, 3])
-def test_a_build_that_does_not_finish_is_scrubbed_at_once(lk, monkeypatch, caplog, hangs_after):
-    clock = _fake_clock(lk, monkeypatch)
-    fake = FakeNgctl(knobs=NgKnobs(script=f"hang:{hangs_after}"))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
-    e = _egress()
-    with caplog.at_level(logging.ERROR, logger="lease-keeper"):
-        e.reconcile(True)
-    assert set(fake.nodes) == {"vtnet0"} and fake.nodes["vtnet0"].hooks == {}
-    assert e.status() == "failed:build" and "ngctl did not finish" in caplog.text
-    e.reconcile(True)                                       # not every tick...
-    assert not _built(fake)
-    clock[0] += vm.BUILD_RETRY_INTERVAL + 1
-    e.reconcile(True)                                       # ...but after the retry interval
-    assert _built(fake) and e.status() == "built"
-
-
-# ---- PR #135 review (Copilot, second round) ----
-
-@pytest.mark.parametrize("chaddr, kldload_fails, state", [
-    ("02:11:22:33:44:55", False, "refused:mac-override"),   # a static refusal
-    (VMAC, True, "failed:kldload")])                          # modules do not load
-def test_a_refusal_does_not_skip_an_unnamed_leftover(lk, monkeypatch, chaddr, kldload_fails, state):
-    fake = FakeNgctl(knobs=NgKnobs(kldload_fails=kldload_fails))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
-    _unnamed_on_upper(fake)
-    e = _egress(chaddr=chaddr)
-    e.reconcile(True)
-    assert "<unnamed>" not in fake.nodes and fake.nodes["vtnet0"].hooks == {}
-    assert e.status() == state
-
-
-@pytest.mark.parametrize("path", ["reconcile", "startup-sweep", "strikes"])
-def test_a_foreign_node_under_our_name_survives_a_leftover_cleanup(ng, path):
-    _unnamed_on_upper(ng)
-    ng.nodes[NODE] = ng.nodes["vtnet0"].__class__("tee")       # another type under our name
-    e = _egress(enabled=path != "startup-sweep")
-    if path == "reconcile":
-        e.reconcile(False)
-    elif path == "startup-sweep":
-        e.teardown_unless_master(lambda: True, leftover=True)
-    else:
-        for _ in range(3):
-            e.reconcile(None)
-    assert "<unnamed>" not in ng.nodes and ng.nodes["vtnet0"].hooks == {}
-    assert ng.nodes[NODE].type == "tee"                        # never shut down by name
-    assert not [c for c in ng.calls if c[1:3] == ["shutdown", f"{NODE}:"]]
-
-
-def test_unreadable_hooks_are_not_a_confirmed_removal(lk, monkeypatch):
-    # The leftover is seen on the first read; every later read of the hooks fails. The
-    # teardown cannot confirm, so the token must not say native.
-    fake = FakeNgctl(knobs=NgKnobs(ether_reads=1))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
-    _unnamed_on_upper(fake)
-    e = _egress()
-    e.reconcile(False)
-    assert "<unnamed>" in fake.nodes                           # not reachable without a read
-    assert e.status() == "failed:teardown"
-
-
-def test_a_teardown_needs_readable_hooks_to_succeed(lk, monkeypatch):
-    fake = FakeNgctl(knobs=NgKnobs(ether_reads=0))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    fake.add_patch(NODE, "vtnet0", config=WANTED)
-    assert _egress()._teardown("test") is False                # node gone, hooks unreadable
-
-
-# ---- own adversarial review on #135 ----
-
-def test_a_failing_build_is_retried_once_per_interval_not_every_tick(lk, monkeypatch):
-    # Each attempt puts a node on upper for a moment (frames return to the stack).
-    clock = _fake_clock(lk, monkeypatch)
-    fake = FakeNgctl(knobs=NgKnobs(script="fail:2"))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
-    e = _egress()
-    for _ in range(5):
-        e.reconcile(True)
-    assert len(fake.builds()) == 1 and e.status() == "failed:build"
-    clock[0] += vm.BUILD_RETRY_INTERVAL + 1
-    e.reconcile(True)
-    e.reconcile(True)
-    assert len(fake.builds()) == 2
-    assert set(fake.nodes) == {"vtnet0"} and fake.nodes["vtnet0"].hooks == {}
-
-
-def test_a_teardown_with_nothing_there_logs_nothing(ng, caplog):
-    with caplog.at_level(logging.INFO, logger="lease-keeper"):
-        assert _egress()._teardown("nothing there") is True
-    assert "removed" not in caplog.text and not ng.mutations()
-
-
-def test_unparseable_output_for_our_name_is_unreadable_not_absent(ng):
-    # exit 0 with no header for our name: not "no node". A backup still reaches the wired
-    # node by its hooks, and the token says unavailable, never native.
-    e = _egress()
-    e.reconcile(True)
-    ng.knobs.show = "garbled"
-    e.reconcile(False)
-    ng.knobs.show = ""
-    assert NODE not in ng.nodes and ng.nodes["vtnet0"].hooks == {}
-    assert e.status() == "unavailable:ngctl"
-
-
-def test_unparseable_output_for_the_hooks_is_unreadable_not_clean(ng):
-    # An unnamed leftover on upper, and the hooks read exit 0 with no header: neither
-    # "no ether node" nor clean hooks, so the backup must not report native.
-    _unnamed_on_upper(ng)
-    ng.knobs.show = "garbled-ether"
-    e = _egress()
-    e.reconcile(False)
-    assert e.status() == "unavailable:ngctl"
-
-
-@pytest.mark.parametrize("path", ["backup-tick", "keeper-stop", "strikes"])
-def test_a_wired_node_whose_name_cannot_be_read_is_reached_by_its_hooks(ng, path):
-    _egress().reconcile(True)
-    ng.knobs.show = "fails"                                # show of our name fails, hooks read fine
-    e = _egress()
-    if path == "backup-tick":
-        e.reconcile(False)
-    elif path == "keeper-stop":
-        e.teardown_unless_master(lambda: False)
-    else:
-        for _ in range(3):
-            e.reconcile(None)
-    ng.knobs.show = ""
-    assert NODE not in ng.nodes and ng.nodes["vtnet0"].hooks == {}
-
-
-def test_a_half_built_graph_that_cannot_be_removed_is_failed_teardown(lk, monkeypatch):
-    fake = FakeNgctl(knobs=NgKnobs(shutdown_lies=True))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
-    fake.add_patch(NODE, "vtnet0", hooks=("in",), config=WANTED)
-    e = _egress()
-    e.reconcile(True)
-    assert e.status() == "failed:teardown" and not fake.builds()
-
-
-# ---- PR #135 review (Copilot, third round) ----
-
-def test_an_unknown_blip_does_not_open_the_build_cooldown(lk, monkeypatch):
-    clock = _fake_clock(lk, monkeypatch)
-    fake = FakeNgctl(knobs=NgKnobs(script="fail:2"))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
-    e = _egress()
-    e.reconcile(True)                                       # build fails
-    e.reconcile(None)                                       # a probe glitch: state unknown
-    e.reconcile(True)
-    assert len(fake.builds()) == 1                          # still cooling down
-    clock[0] += vm.BUILD_RETRY_INTERVAL + 1
-    e.reconcile(True)
-    assert len(fake.builds()) == 2
-
-
-def test_a_refused_config_never_keeps_a_graph_at_a_boundary(ng):
-    # No vhid: carp_master() reads True for "nothing to gate on", but a keeper the option
-    # cannot serve must not keep a predecessor's graph as if it were a confirmed master.
-    ng.add_patch(NODE, "vtnet0", config=WANTED)
-    _egress(vhid=None).teardown_unless_master(lambda: True)
-    assert NODE not in ng.nodes and ng.nodes["vtnet0"].hooks == {}
-
-
-@pytest.mark.parametrize("between", [None, False], ids=["unknown", "backup"])
-def test_the_token_keeps_the_pending_failure_during_the_cooldown(lk, monkeypatch, between):
-    clock = _fake_clock(lk, monkeypatch)
-    fake = FakeNgctl(knobs=NgKnobs(script="fail:2"))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
-    e = _egress()
-    e.reconcile(True)
-    e.reconcile(between)
-    e.reconcile(True)
-    assert e.status() == "failed:build" and len(fake.builds()) == 1
-    clock[0] += vm.BUILD_RETRY_INTERVAL + 1
-    fake.knobs.script = ""
-    e.reconcile(True)
-    assert _built(fake) and e.status() == "built"
-
-
-def test_a_dhcp_wan_does_not_keep_a_graph_at_a_boundary(ng, monkeypatch):
-    # The keeper may not reach its main loop soon (the capture keeps failing to start),
-    # so the D6 guard applies at the process boundary too.
-    ng.add_patch(NODE, "vtnet0", config=WANTED)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: True)
-    _egress().teardown_unless_master(lambda: True)
-    assert NODE not in ng.nodes and ng.nodes["vtnet0"].hooks == {}
-
-
-def test_a_hook_patch_node_is_shut_down_by_its_id_never_by_hook_path(ng):
-    # A hook path (vtnet0:upper) addresses whatever holds the hook at that moment; the
-    # ID addresses exactly the node the read saw.
-    ng.nodes["<unnamed>"] = ng.nodes["vtnet0"].__class__("patch")
-    ng.link("<unnamed>", "in", "vtnet0", "upper")
-    _egress().reconcile(False)
-    shutdowns = [c[2] for c in ng.calls if c[1:2] == ["shutdown"]]
-    assert shutdowns and all(t.startswith("[") and t.endswith("]:") for t in shutdowns)
-    assert "<unnamed>" not in ng.nodes
-
-
-def test_every_state_has_its_status_page_text_and_banner_category():
-    # Every reason the keeper can report (VmacState) has a text in the Status page's
-    # vmacReasons, and the system status banner's pattern covers every category; a
-    # healthy state (built, native, unknown) has neither. A new state added only here
-    # would otherwise show as its raw token, or never raise the banner on a master.
-    app = os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "mvc", "app")
-    with open(os.path.join(app, "views", "OPNsense", "CarpVipDhcp", "status.volt"), encoding="utf-8") as f:
-        volt = f.read()
-    with open(os.path.join(app, "library", "OPNsense", "System", "Status", "CarpVipDhcpStatus.php"),
-              encoding="utf-8") as f:
-        php = f.read()
-    table = volt.split("const vmacReasons = {", 1)[1].split("};", 1)[0]
-    reasons = set(re.findall(r"'([a-z-]+)':", table))
-    banner = re.search(r"vmac=\(([a-z|]+)\):", php)
-    assert banner is not None
-    categories = set(banner.group(1).split("|"))
-    healthy = {vm.VmacState.BUILT, vm.VmacState.NATIVE, vm.VmacState.UNKNOWN}
-    for state in vm.VmacState:
-        if state in healthy:
-            assert ":" not in state
-            continue
-        category, _, reason = state.partition(":")
-        assert reason in reasons, f"{state}: no Status page text"
-        assert category in categories, f"{state}: the banner never raises it"
-    assert reasons == {s.partition(":")[2] for s in vm.VmacState if s not in healthy}
-
-    # A stalled keeper's last state is never shown as active: the stale check comes first.
-    line = volt.split("function vmacLine(k) {", 1)[1]
-    assert 0 < line.index("k.hb_age > STALE_MAX_AGE") < line.index("state === 'built'")
-
-    # unknown on a confirmed master (the CARP groups could not be read) is raised too.
-    assert f"vmac={vm.VmacState.UNKNOWN}\\b" in php
 
 
 # ---- ownership by signature, removal by ID, another CARP group, markers ----
@@ -832,6 +449,7 @@ def test_an_unnamed_patch_node_is_ours_only_with_our_signature(ng, hook, peer_ho
     ng.nodes["<unnamed>"] = vm_node("patch")
     ng.link("<unnamed>", peer_hook, "vtnet0", hook)
     e = _egress()
+
     e.reconcile(False)
     assert ("<unnamed>" not in ng.nodes) is ours
     if not ours:
@@ -864,8 +482,10 @@ def test_another_carp_group_on_the_interface_is_refused_on_both_roles(ng, monkey
     monkeypatch.setattr(vm, "_other_carp_vhid", lambda _iface, _vhid: "150")
     ng.add_patch(NODE, "vtnet0", config=WANTED)
     e = _egress()
+
     e.reconcile(role)
     assert NODE not in ng.nodes and e.status() == vm.VmacState.OTHER_CARP
+
     e.teardown_unless_master(lambda: True)          # nor kept across a keeper stop
     assert NODE not in ng.nodes
 
@@ -876,6 +496,7 @@ def test_another_carp_group_is_not_kept_across_a_keeper_stop(ng, monkeypatch):
     e = _egress()
     e.reconcile(True)
     assert _built(ng)
+
     monkeypatch.setattr(vm, "_other_carp_vhid", lambda _iface, _vhid: "150")
     e.teardown_unless_master(lambda: True)
     assert NODE not in ng.nodes
@@ -888,15 +509,19 @@ def test_an_unreadable_carp_list_never_builds_on_a_master(ng, monkeypatch):
     e = _egress()
     e.reconcile(True)
     assert NODE not in ng.nodes and e.status() == vm.VmacState.UNKNOWN and not ng.mutations()
+
     ng.add_patch(NODE, "vtnet0", config=WANTED)
     e.reconcile(True)                    # one more unreadable tick: kept (transient)
     assert _built(ng)
+
     for _ in range(vm.DEFAULT_UNREADABLE_ROLE_STRIKES):
         e.reconcile(True)
     assert NODE not in ng.nodes          # fail closed after the strikes
+
     ng.add_patch(NODE, "vtnet0", config=WANTED)
     e.reconcile(False)                   # a backup never waits for the strikes
     assert NODE not in ng.nodes and e.status() == vm.VmacState.NATIVE
+
     ng.add_patch(NODE, "vtnet0", config=WANTED)
     e.teardown_unless_master(lambda: True)   # nor is it kept across a keeper stop
     assert NODE not in ng.nodes
@@ -909,12 +534,15 @@ def test_nothing_of_ours_clears_a_stale_marker_in_a_refused_state_and_when_off(m
     marker = tmp_path / f"carpvipdhcp-vmac.left.{NODE}"
     monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: True)
     marker.write_text("")
+
     e = _egress()
     e.reconcile(True)
     assert e.status() == "refused:dhcp-wan" and not marker.exists()
+
     marker.write_text("")
     _egress(enabled=False).teardown_unless_master(lambda: True, leftover=True)
     assert not marker.exists()
+
     marker.write_text("")
     e.teardown_unless_master(lambda: False)
     assert not marker.exists()
@@ -928,6 +556,7 @@ def test_an_unreadable_graph_keeps_the_marker(lk, monkeypatch, tmp_path):
     marker = tmp_path / f"carpvipdhcp-vmac.left.{NODE}"
     marker.write_text("")
     e = _egress()
+
     e.reconcile(True)                    # refused, and the hooks cannot be read
     _egress(enabled=False).teardown_unless_master(lambda: True, leftover=True)
     e.teardown_unless_master(lambda: False)
@@ -951,6 +580,7 @@ def test_a_healthy_state_clears_the_shell_sides_marker(ng, tmp_path):
     e = _egress()
     e.reconcile(True)                    # built: the rewrite is there on purpose
     assert _built(ng) and not marker.exists()
+
     marker.write_text("")
     e.reconcile(False)                   # torn down and confirmed: native
     assert NODE not in ng.nodes and not marker.exists()
@@ -960,10 +590,12 @@ def test_a_confirmed_teardown_clears_the_marker_without_a_healthy_state(ng, monk
     marker = tmp_path / f"carpvipdhcp-vmac.left.{NODE}"
     e = _egress()
     e.reconcile(True)
+
     marker.write_text("")
     monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: True)
     e.reconcile(True)                    # torn down, then refused: never healthy
     assert NODE not in ng.nodes and e.status() == "refused:dhcp-wan" and not marker.exists()
+
     ng.add_patch(NODE, "vtnet0", config=WANTED)
     marker.write_text("")
     _egress(enabled=False).teardown_unless_master(lambda: True, leftover=True)   # off at startup
@@ -972,19 +604,21 @@ def test_a_confirmed_teardown_clears_the_marker_without_a_healthy_state(ng, monk
 
 def test_a_failed_teardown_leaves_the_marker(lk, monkeypatch, tmp_path):
     fake = FakeNgctl(knobs=NgKnobs(shutdown_lies=True))
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: False)
+    _use_fake_ngctl(lk, monkeypatch, fake)
     monkeypatch.setattr(vm, "_LEFT_MARKER", str(tmp_path / "carpvipdhcp-vmac.left.{}"))
     fake.add_patch(NODE, "vtnet0", config=WANTED)
     marker = tmp_path / f"carpvipdhcp-vmac.left.{NODE}"
     e = _egress()
+
     e.reconcile(False)
 
     # The keeper leaves the marker itself: it outlives the keeper (a per-keeper restart
     # that removed it leaves no heartbeat), and the system status raises it.
     assert e.status() == vm.VmacState.TEARDOWN and marker.exists()
+
     e.reconcile(False)                   # still failing: the marker stays
     assert marker.exists()
+
     fake.knobs.shutdown_lies = False
     e.reconcile(False)                   # confirmed at last: it goes
     assert NODE not in fake.nodes and not marker.exists()

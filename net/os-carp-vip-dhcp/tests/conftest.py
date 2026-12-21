@@ -19,6 +19,10 @@ import types
 
 import pytest
 
+# The vmac tests' fixtures (ng, alone_on_the_interface), shared by test_vmac and
+# test_vmac_regressions; each is active only where a test asks for it.
+pytest_plugins = ["vmac_helpers"]
+
 SCRIPT_DIR = os.path.abspath(os.path.join(
     os.path.dirname(__file__), "..",
     "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp"))

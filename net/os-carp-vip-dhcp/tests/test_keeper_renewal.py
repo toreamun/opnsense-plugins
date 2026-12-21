@@ -103,6 +103,27 @@ def test_the_bound_line_names_the_gateway_of_the_lease_just_taken(lk, monkeypatc
     assert len(bound) == 1 and "gw=?" in bound[0] and "192.0.2.1," not in bound[0]
 
 
+def test_the_bound_line_names_the_address_gateway_and_prefix_of_the_lease(lk, monkeypatch, caplog):
+    k = _keeper(lk, vhid=254)
+
+    def acquire(*_a, **_kw):
+        b = k._dhcp.binding
+        b.yiaddr, b.server_id, b.lease_router, b.mask_bits = "192.0.2.10", "192.0.2.2", "192.0.2.1", 24
+        b.acquired_at = time.monotonic()
+        return True
+
+    monkeypatch.setattr(k, "_ensure_capture", lambda: None)
+    monkeypatch.setattr(k, "_iface_link_up", lambda: True)
+    monkeypatch.setattr(k._dhcp, "acquire", acquire)
+    monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
+    caplog.set_level(logging.INFO)
+
+    k._acquire_step()
+    (bound,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("DHCP BOUND")]
+    assert bound.startswith("DHCP BOUND 192.0.2.10 ")
+    assert "server=192.0.2.2, gw=192.0.2.1, mask=/24)" in bound
+
+
 def test_acquire_step_asks_for_the_wait_that_fits(lk, monkeypatch):
     # No carrier: hold for the link (no backoff growth). A failed DORA: back off.
     k = _keeper(lk, vhid=254)

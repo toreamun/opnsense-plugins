@@ -81,10 +81,10 @@ foreach (['dhcp', 'pppoe'] as $type) {
     check(errors([keeper($k, '100.64.4.102', false, '02:00:00:00:00:01')], $oneVip, $ifaces) === [], "off on a $type WAN with an override: accepted");
 }
 
-// D4: a Client MAC override.
+// A Client MAC override.
 refused('override', errors([keeper($k, '100.64.4.102', true, '02:00:00:00:00:01')], $oneVip, $wanStatic), "$k.vmacEgress", 'Client MAC override');
 
-// D6: the node's own WAN address leased; every dynamic type, and a static one passes.
+// The node's own WAN address leased; every dynamic type, and a static one passes.
 foreach (VmacEgressRules::DYNAMIC_TYPES as $type) {
     $ifaces = $wanStatic;
     $ifaces['wan']['ipaddr'] = $type;

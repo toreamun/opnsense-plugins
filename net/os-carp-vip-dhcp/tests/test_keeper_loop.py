@@ -691,7 +691,7 @@ def test_keeper_passes_the_minimum_lease_time_to_its_client(lk):
     assert _keeper(lk, min_lease_time=60)._dhcp._min_lease_time == 60
 
 
-# ---- option E wiring (vmac.py): the three hook points, the token, the flag ----
+# ---- the source-MAC rewrite's wiring (vmac.py): the three hook points, the token, the flag ----
 
 
 def test_keeper_takes_its_vmac_egress_and_defaults_to_an_inert_one(lk):

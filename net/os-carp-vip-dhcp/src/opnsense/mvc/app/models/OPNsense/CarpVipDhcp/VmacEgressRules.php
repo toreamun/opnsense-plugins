@@ -47,7 +47,7 @@ namespace OPNsense\CarpVipDhcp;
 class VmacEgressRules
 {
     /**
-     * IPv4 address types where the node's own WAN address is leased (D6). The node's
+     * IPv4 address types where the node's own WAN address is leased. The node's
      * own traffic would also leave from the lease MAC while master, and an ISP that
      * binds the MAC drops it; the keeper also refuses at run time when a DHCP client
      * runs on the interface.
@@ -129,7 +129,7 @@ class VmacEgressRules
             $fields = self::changedFields($keeper);
             $changed = $fields !== [];
             $field = $keeper['ref'] . '.' . ($fields[0] ?? 'vmacEgress');
-            // D4: rewriting to the CARP virtual MAC would send the VIP's traffic from a
+            // A Client MAC override is refused: rewriting to the CARP virtual MAC would send the VIP's traffic from a
             // MAC the ISP never leased to; rewriting to the override would make CARP's
             // ARP replies carry the virtual MAC inside and the override outside (gear
             // with dynamic ARP inspection may drop them). If ever needed: rewrite to

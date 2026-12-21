@@ -160,10 +160,11 @@ class NetConfig:
 @dataclass(frozen=True)
 class FollowHooks:
     """FollowPolicy's injected side-effect seams, grouped so the system coupling
-    stays out of this decision module: hb_mismatch(got, want) records a lease vs
-    heartbeat disagreement, dispatch(old, new, gw_args) drives the configd CARP-VIP
-    rewrite, and renew() asks for an early renew (to confirm a changed network).
-    Their return values are ignored (fire-and-forget)."""
+    stays out of this decision module: hb_mismatch(got, want) records an address the
+    server granted that is not the target (the heartbeat's MISMATCH line),
+    dispatch(old, new, gw_args) drives the configd CARP-VIP rewrite, and renew()
+    asks for an early renew (to confirm a changed network). Their return values
+    are ignored (fire-and-forget)."""
     hb_mismatch: Callable[[str, str], None]
     dispatch: Callable[[str, str, list], None]
     renew: Callable[[], None]

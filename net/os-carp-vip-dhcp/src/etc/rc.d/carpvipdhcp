@@ -24,7 +24,7 @@ log_dir="/var/log"
 # Shared keeper.conf line parser and keeper file names, also sourced by the CARP
 # status hook, so the readers cannot drift (and it is unit-tested against keeperconf.py).
 . /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/keeperconf.sh
-# The source-MAC rewrite's stop guard (option E): carpvipdhcp_vmac_stop_rule. Guarded:
+# The source-MAC rewrite's stop guard: carpvipdhcp_vmac_stop_rule. Guarded:
 # during an upgrade from a version without vmac.sh the new rc.d can land first, and a
 # failed `.` would abort start, stop and status alike.
 if [ -f /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/vmac.sh ]; then
@@ -129,7 +129,7 @@ carpvipdhcp_stop()
     fi
     # shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
     rm -f $(carpvipdhcp_run_file '*' pid) $(carpvipdhcp_run_file '*' child.pid)
-    # Remove every source-MAC rewrite (option E), decided from netgraph alone: the next
+    # Remove every source-MAC rewrite, decided from netgraph alone: the next
     # start rebuilds it on the master, so a restart, an Apply or a package upgrade
     # there opens a short window of own-MAC frames. Only on this all-keepers path: a
     # per-row Stop or a follow (stop_id) leaves it to the keeper and the CARP syshook.

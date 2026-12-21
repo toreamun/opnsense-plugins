@@ -305,7 +305,7 @@ def _static_refusal(chaddr, vhid, shared_iface):
     if not MAC_RE.match(chaddr):
         return VmacState.BAD_MAC
     if chaddr.replace("-", ":") != vmac:
-        # D4: a Client MAC override is refused. Rewriting to the CARP virtual MAC would
+        # A Client MAC override is refused. Rewriting to the CARP virtual MAC would
         # send the VIP's traffic from a MAC the ISP never leased to; rewriting to the
         # override would make CARP's ARP replies carry the virtual MAC inside and the
         # override outside (gear with dynamic ARP inspection may drop them) and send the
@@ -330,7 +330,7 @@ class _Target:
 
 @dataclass
 class _Gates:
-    """Warn-once flags, each re-armed when its condition clears (like route._WarnGates)."""
+    """Warn-once flags, each re-armed when its condition clears (like backup_egress._WarnGates)."""
     half: bool = False        # our node was not the wanted graph (re-armed once built)
     dropped: bool = False     # ng_patch Dropped rose while built (re-armed on a rebuild)
     teardown: bool = False    # a shutdown left the node (re-armed by a successful one)
@@ -503,8 +503,8 @@ class VmacEgress:
 
     def _keeps_at_boundary(self, probe):
         """At a process boundary the graph stays only on a confirmed master of a config
-        the option can serve, and not while a DHCP client runs on the interface (the D6
-        guard: the keeper may not reach its main loop soon, for example while the
+        the option can serve, and not while a DHCP client runs on the interface (that
+        refusal: the keeper may not reach its main loop soon, for example while the
         capture keeps failing to start, so the guard cannot wait for the first tick)."""
         return (self._t.static_refusal is None and not _dhclient_running(self._t.iface)
                 and probe() is True and _other_carp_vhid(self._t.iface, self._t.vhid) is None)

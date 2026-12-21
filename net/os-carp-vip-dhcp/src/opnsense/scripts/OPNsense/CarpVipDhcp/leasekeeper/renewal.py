@@ -162,7 +162,7 @@ class BoundLeasePass:
                 break   # before the tick: no ARP nudge for a lease at its end
 
             # Still holding the lease, for hours on a long one: the same upkeep as
-            # _hold_lease through the one shared tick, minus the "lease healthy" pulse.
+            # hold_lease through the one shared tick, minus the "lease healthy" pulse.
             self._hooks.tick(pulse=False)
             if self._role.was_master is False:
                 return   # demoted (a failed probe keeps the last known role): stop transmitting

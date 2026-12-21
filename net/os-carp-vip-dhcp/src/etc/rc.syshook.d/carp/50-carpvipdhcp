@@ -13,8 +13,8 @@
 # and CARP transitions are rare. The keeper's own poll remains the fallback if
 # this signal is ever missed.
 #
-# First, on any state but MASTER, remove the source-MAC rewrite (option E, vmac.sh) on
-# this interface: guard 1, independent of the keeper and of keeper.conf, so a keeper
+# First, on any state but MASTER, remove the source-MAC rewrite (vmac.sh) on this
+# interface: the first guard, independent of the keeper and of keeper.conf, so a keeper
 # that is dead, stopped, disabled or deleted cannot leave its rewrite on a backup.
 # Teardown only, never a build; inert when ng_patch is not loaded.
 

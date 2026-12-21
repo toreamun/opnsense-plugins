@@ -8,6 +8,7 @@ import select
 import socket
 import time
 from dataclasses import dataclass
+from enum import Enum
 
 from . import __version__
 from .capture import Capture
@@ -34,9 +35,13 @@ from .wire import _parse_reply
 
 LOG = logging.getLogger(LOGGER_NAME)
 
-# What _acquire_step asks _maintain_step to wait for after an attempt that did not bind.
-_UNBOUND_HOLD = "hold"          # no carrier: wait for the link, no backoff growth
-_UNBOUND_BACKOFF = "backoff"    # the acquire failed: jittered, doubling re-DORA backoff
+
+class _UnboundWait(Enum):
+    """What _acquire_step asks _maintain_step to wait for after an attempt that did not
+    bind (None: no wait). A plain Enum: it never meets a string."""
+    HOLD = "hold"          # no carrier: wait for the link, no backoff growth
+    BACKOFF = "backoff"    # the acquire failed: jittered, doubling re-DORA backoff
+
 
 # _UNSET (shared, from util) marks "CARP-master value not supplied": the maintain
 # loop probes the role once per tick and shares it, but None is a valid probe
@@ -88,7 +93,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                  follow=False, vendor_class=None, client_id=None, hostname=None,
                  arp_nudge=0, arp_listen_promisc=False, vlan_pcp=0,
                  send_opts=(), request_codes=(), config_error=None,
-                 default_route_mode="off", backup_egress=None, vip_bits=None, wan_gateway=None,
+                 default_route_mode=DefaultRouteMode.OFF, backup_egress=None, vip_bits=None, wan_gateway=None,
                  min_lease_time=0, vmac=None):
         # Fixed identity/config, immutable once set (see _Config).
         self._cfg = _Config(
@@ -901,7 +906,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     def _acquire_step(self):
         """The unbound arm of the maintain loop: hold while there is no carrier,
         otherwise try one acquire. Returns the wait that should follow before the next
-        attempt (_UNBOUND_HOLD, _UNBOUND_BACKOFF or None); the caller runs it with
+        attempt (an _UnboundWait or None); the caller runs it with
         _unbound_wait after it has withdrawn the default of a node left unbound."""
         self._ensure_sniffer()  # a dead sniffer would silently fail every DORA
         self._hb()  # active but not holding yet -> publish bound=-
@@ -920,7 +925,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 LOG.info("no carrier on %s -- waiting for the link before the DHCP acquire",
                          self._cfg.iface)
             self._link.up = False
-            return _UNBOUND_HOLD
+            return _UnboundWait.HOLD
 
         binding = self._dhcp.binding
         if self._dhcp.acquire(self._follow.target):
@@ -949,14 +954,14 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if self._signals.stopping or self._dhcp.ended_as_backup:
             return None
         LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self.redora_wait)
-        return _UNBOUND_BACKOFF
+        return _UnboundWait.BACKOFF
 
     def _unbound_wait(self, wait):
         """The wait _acquire_step asked for: the carrier hold (REDORA_MIN), or the jittered
         re-DORA backoff, doubled up to REDORA_MAX unless the link-return fast path cut it
         short. Both end early when the carrier comes back."""
-        if wait == _UNBOUND_HOLD:
+        if wait is _UnboundWait.HOLD:
             self._wait_unbound(REDORA_MIN)
-        elif wait == _UNBOUND_BACKOFF:
+        elif wait is _UnboundWait.BACKOFF:
             if not self._wait_unbound(_jittered(self.redora_wait)):
                 self.redora_wait = min(self.redora_wait * 2, REDORA_MAX)

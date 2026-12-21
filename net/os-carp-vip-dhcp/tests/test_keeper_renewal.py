@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from leasekeeper.keeper import _UnboundWait
 from keeper_helpers import (
     _RecordingReconciler, _TICK, _clock_keeper, _fake_clock, _keeper, _messages, _nudge_keeper, _peer_ack,
     _rebind_window_keeper, _reply)
@@ -75,6 +76,18 @@ def test_acquire_clears_renew_asap(lk, monkeypatch):
 
     k._acquire_step()
     assert k._role._renew_asap is False
+
+
+def test_acquire_step_asks_for_the_wait_that_fits(lk, monkeypatch):
+    # No carrier: hold for the link (no backoff growth). A failed DORA: back off.
+    k = _keeper(lk, vhid=254)
+    monkeypatch.setattr(k, "_ensure_sniffer", lambda: None)
+    monkeypatch.setattr(k, "_iface_link_up", lambda: False)
+    assert k._acquire_step() is _UnboundWait.HOLD
+
+    monkeypatch.setattr(k, "_iface_link_up", lambda: True)
+    monkeypatch.setattr(k._dhcp, "acquire", lambda *a, **kw: False)
+    assert k._acquire_step() is _UnboundWait.BACKOFF
 
 
 def test_demotion_makes_renew_asap_inert(lk):

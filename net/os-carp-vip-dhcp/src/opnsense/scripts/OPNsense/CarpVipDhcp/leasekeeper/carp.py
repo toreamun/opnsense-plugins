@@ -13,7 +13,7 @@ import logging
 from typing import Callable
 
 from .constants import DEMOTE_GRACE, LOGGER_NAME
-from .ifprobe import is_carp_master
+from .ifprobe import CarpRole, is_carp_master
 from .syscmd import ifconfig
 from .util import _UNSET
 
@@ -68,7 +68,7 @@ class RoleWatcher:
             # failure at startup): announce it so the log does not stay stuck at
             # "unknown", but take no failover action -- this is the initial
             # determination, not a promotion or demotion.
-            LOG.info("CARP role for vhid %s: %s", self._vhid, "MASTER" if master else "BACKUP")
+            LOG.info("CARP role for vhid %s: %s", self._vhid, CarpRole.MASTER if master else CarpRole.BACKUP)
             self.was_master = bool(master)
             return
         if master and prev is False:
@@ -105,7 +105,7 @@ class RoleWatcher:
         if not self._vhid:
             return
         master = self._probe()
-        role = "unknown" if master is None else ("MASTER" if master else "BACKUP")
+        role = "unknown" if master is None else (CarpRole.MASTER if master else CarpRole.BACKUP)
         LOG.info("initial CARP role for vhid %s: %s", self._vhid, role)
         if master is not None:
             self.was_master = master

@@ -241,9 +241,12 @@ def _renewed_by(lk, client, server, yiaddr="100.64.4.7", rebind=False):
 
 def _fake_clock(monkeypatch, start=1_000_000.0):
     """One clock for time.time, time.monotonic and time.sleep: a sleep moves it, and a
-    test moves it for whatever else takes time (clock["now"] += secs)."""
+    test moves it for whatever else takes time (clock["now"] += secs). time.time_ns
+    follows it too: from Python 3.13 logging stamps a record (LogRecord.created) with
+    it, and tests compare those stamps."""
     clock = {"now": start}
     monkeypatch.setattr(time, "time", lambda: clock["now"])
+    monkeypatch.setattr(time, "time_ns", lambda: round(clock["now"] * 1_000_000_000))
     monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
 
     def sleep(secs):

@@ -2,7 +2,8 @@
 HB_REFRESH seconds. This module owns its format; the readers are status.py
 (_HB_TOKENS), the system status banner (CarpVipDhcpStatus.php) and the CARP
 eligibility hook (rc.carp_service_status.d), so a token added or changed here
-must be added or changed there too.
+must be added or changed there too; tests/test_heartbeat_readers.py feeds them what
+this module writes and fails when a reader looks for a token it does not write.
 
     <epoch> bound=<ip|-> lease=<s> t1=<s> t2=<s> src=<server|derived>
             [master=<0|1>] demote_ok=<0|1> [nudge=<epoch> arpok=<epoch> [gw=<ip>]]

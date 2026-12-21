@@ -1,0 +1,111 @@
+"""The heartbeat line has one writer (leasekeeper/heartbeat.py) and three readers:
+status.py, the status banner (CarpVipDhcpStatus.php) and the CARP eligibility hook
+(rc.carp_service_status.d). The readers' own tests feed them lines written by hand;
+here they read what the writer writes, and every token a reader looks for must be one
+the writer writes, so a token renamed on one side fails.
+"""
+# pylint: disable=missing-function-docstring
+import os
+import re
+
+import pytest
+
+import status  # sys.path via conftest  # type: ignore
+from leasekeeper.heartbeat import Heartbeat, heartbeat_line, mismatch_line  # type: ignore
+from test_carp_status_hook import _record, _run, VIP  # type: ignore
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_SRC = os.path.join(_HERE, "..", "src")
+_PHP = os.path.join(_SRC, "opnsense", "mvc", "app", "library", "OPNsense", "System", "Status",
+                    "CarpVipDhcpStatus.php")
+_HOOK = os.path.join(_SRC, "etc", "rc.carp_service_status.d", "carpvipdhcp")
+NOW = 1_797_000_000
+
+
+def _hb(**kw):
+    fields = {"now": NOW, "bound": VIP, "lease": 1800, "t1": 900, "t2": 1575, "src": "server",
+              "master": True, "demote_ok": False, "nudge": (NOW - 10, NOW - 20, "192.0.2.1"),
+              "pcperr": "EPERM", "config_error": True, "vmac": "refused:hooks-taken"}
+    return Heartbeat(**{**fields, **kw})
+
+
+def _tokens(line):
+    return {part.partition("=")[0] for part in line.split()[1:]}
+
+
+WRITTEN = _tokens(heartbeat_line(_hb())) | _tokens(mismatch_line(NOW, "192.0.2.9", VIP))
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def _php_tokens():
+    # The literals the banner searches a heartbeat for: strpos($content, '...') and
+    # preg_match('/.../', $content).
+    text = _read(_PHP)
+    literals = re.findall(r"strpos\(\$content, '([^']*)'", text) + \
+        re.findall(r"preg_match\('/([^/]*)/', \$content", text)
+    return _literal_tokens(literals)
+
+
+def _hook_tokens():
+    # The case patterns the hook matches a heartbeat with: *" token=..."*
+    return _literal_tokens(re.findall(r'\*"([^"]*)"\*', _read(_HOOK)))
+
+
+def _literal_tokens(literals):
+    tokens = set()
+    for literal in literals:
+        literal = literal.replace("\\b", " ")     # a regex word boundary is not part of a token
+        tokens.update(re.findall(r"([a-z][a-z0-9_]*)=", literal))
+        tokens.update(re.findall(r"\b[A-Z]{3,}\b", literal))
+    return tokens
+
+
+@pytest.mark.parametrize("reader, tokens", [
+    ("status.py", lambda: set(status._HB_TOKENS) | {"MISMATCH"}),   # pylint: disable=protected-access
+    ("CarpVipDhcpStatus.php", _php_tokens),
+    ("rc.carp_service_status.d", _hook_tokens),
+])
+def test_every_token_a_reader_looks_for_is_one_the_writer_writes(reader, tokens):
+    looked_for = tokens()
+    assert looked_for, f"{reader}: no tokens found (the extraction drifted from the code)"
+    assert looked_for <= WRITTEN, f"{reader} looks for {sorted(looked_for - WRITTEN)}, never written"
+
+
+def test_status_reads_every_token_but_the_role():
+    # The role and the demotion request are the CARP hook's: status.py takes the live
+    # role from ifconfig (heartbeat_line's docstring).
+    read = set(status._HB_TOKENS) | {"MISMATCH"}   # pylint: disable=protected-access
+    assert WRITTEN - read == {"master", "demote_ok"}
+
+
+def test_status_reads_the_line_the_writer_writes():
+    got = status.parse_heartbeat_text(heartbeat_line(_hb()))
+    assert got["hb_epoch"] == NOW
+    assert (got["bound"], got["lease"], got["t1"], got["t2"], got["timing_source"]) == \
+        (VIP, 1800, 900, 1575, "server")
+    assert (got["nudge_epoch"], got["arp_reply_epoch"], got["gw"]) == (NOW - 10, NOW - 20, "192.0.2.1")
+    assert (got["vlan_pcp_error"], got["config_error"]) == ("EPERM", True)
+    assert (got["vmac_state"], got["vmac_reason"]) == ("refused", "hooks-taken")
+    assert got["mismatch"] is False
+
+    bare = _hb(bound=None, nudge=None, pcperr=None, config_error=False, vmac=None)
+    unbound = status.parse_heartbeat_text(heartbeat_line(bare))
+    assert unbound["bound"] is None and unbound["config_error"] is False and unbound["vmac_state"] is None
+
+    mismatch = status.parse_heartbeat_text(mismatch_line(NOW, "192.0.2.9", VIP))
+    assert (mismatch["mismatch"], mismatch["mismatch_got"], mismatch["mismatch_want"]) == (True, "192.0.2.9", VIP)
+
+
+@pytest.mark.parametrize("line, code", [
+    (heartbeat_line(_hb(config_error=False)), 0),                       # master holding its lease
+    (heartbeat_line(_hb(config_error=False, demote_ok=True)), 1),       # asks for the demotion
+    (heartbeat_line(_hb(config_error=False, master=False, bound=None)), 0),   # a backup
+    (heartbeat_line(_hb()), 1),                                         # a configuration error
+    (mismatch_line(NOW, "192.0.2.9", VIP), 1),
+], ids=["held", "demote", "backup", "cfgerr", "mismatch"])
+def test_the_carp_hook_judges_the_lines_the_writer_writes(tmp_path, line, code):
+    assert _run(tmp_path, conf=_record(), hb=line) == code

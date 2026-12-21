@@ -264,6 +264,7 @@ def _decode_dhcp_options(data):
         value = data[pos + 2:pos + 2 + length]
         if len(value) < length:         # the value runs past the end of the buffer
             break
+
         decoder = _OPT_DECODERS.get(code)
         if decoder is not None:
             name, decode_value = decoder

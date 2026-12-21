@@ -103,6 +103,7 @@ def test_observed_latest_wins(lk, tmp_path):
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.61"))
     assert keeper._follow._observed.yiaddr == "100.64.4.61"
+
     keeper._follow.check_observed()
     assert keeper.fired == ["100.64.4.61"]
     assert keeper._follow._observed is None
@@ -230,10 +231,12 @@ def test_watchdog_redrives_stalled_follow(lk, tmp_path, monkeypatch):
     keeper._follow._state_file = str(tmp_path / "follow_state")
     calls = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+
     att = keeper._follow._attempt
     att.follow_from = "100.64.4.7"
     att.followed_ip = "100.64.4.60"
     att.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1   # past the retry deadline
+
     keeper._follow.watchdog()
     assert calls and calls[0][:4] == ["/usr/local/sbin/configctl", "-d", "carpvipdhcp", "follow_update"]
     assert calls[0][4:6] == ["100.64.4.7", "100.64.4.60"]   # re-driven old -> new
@@ -247,10 +250,12 @@ def test_watchdog_waits_within_deadline(lk, tmp_path, monkeypatch):
     keeper._follow._state_file = str(tmp_path / "follow_state")
     calls = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+
     att = keeper._follow._attempt
     att.follow_from = "100.64.4.7"
     att.followed_ip = "100.64.4.60"
     att.fired_at = time.monotonic()                        # just fired -> inside the deadline
+
     keeper._follow.watchdog()
     assert not calls                                       # no premature re-drive
 
@@ -275,6 +280,7 @@ def test_follow_update_idempotent_for_same_address(lk, tmp_path, monkeypatch):
     keeper._follow.target = "100.64.4.7"
     calls = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+
     assert keeper._follow._follow_update("100.64.4.60") is True   # dispatched once
     assert len(calls) == 1
     assert keeper._follow._follow_update("100.64.4.60") is True   # already asked -> no 2nd dispatch
@@ -380,11 +386,13 @@ def test_confirm_renew_makes_the_hold_loop_renew_at_once(lk, monkeypatch, tmp_pa
     k._dhcp.binding.yiaddr, k._dhcp.binding.mask_bits = "100.64.4.7", 21
     k._dhcp.binding.lease_router = "100.64.4.1"
     k._dhcp.binding.ack_bits, k._dhcp.binding.ack_router = 21, "100.64.4.1"
+
     calls = []
     k._follow._dispatch = lambda old, new, args: calls.append((old, new, list(args)))
     monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
     slept = []
     monkeypatch.setattr(k, "_sleep_interruptible", lambda secs: slept.append(secs) or True)
+
     k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())   # first sighting: renew asked
     assert not calls and k._bound_lease_pass().hold_lease(3600) is True and not slept
     k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())   # the early renew's answer
@@ -449,8 +457,10 @@ def test_a_wall_clock_step_forward_does_not_redrive_a_follow_early(lk, tmp_path,
     keeper._follow._attempt.gw_args = []
     keeper._follow._attempt.follow_from = "100.64.4.7"
     keeper._follow._attempt.followed_ip = "100.64.4.60"
+
     keeper._follow._fire_follow_update("100.64.4.7", "100.64.4.60")
     fired = len(calls)
+
     wall.now += 3600
     keeper._follow.watchdog()
     assert len(calls) == fired                            # not re-driven

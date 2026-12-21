@@ -205,6 +205,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
         # The Parameter Request List: Request Options first, then the keeper's own.
         self._prl = request_list(options.request_codes)
+
         self._should_stop = hooks.should_stop
         self._is_backup = hooks.is_backup
         self._ensure_sniffer = hooks.ensure_sniffer
@@ -274,6 +275,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                          _fmt_reply(rx), more)
         else:
             LOG.debug("DHCP reply: %s", _fmt_reply(rx))
+
         temporary = self.is_temporary(rx)
         if renewal.active:
             renewal.count_reply(rx.mtype, temporary)
@@ -425,6 +427,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                          "-- assuming %ss", default_lease)
         else:
             self._no_lease_logged = False
+
         lease = default_lease if rx.lease is None else rx.lease
         self.binding.lease_secs = max(lease, MIN_LEASE)
         self.binding.t1_server, self.binding.t2_server = rx.t1, rx.t2
@@ -521,6 +524,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                             attempt, self.xid, e)
                 time.sleep(SEND_RETRY_DELAY)
                 continue
+
             rx = self._wait_for_dhcp_reply(OFFER, REPLY_TIMEOUT, Phase.DORA, request_ip)
             if rx and rx.mtype == NAK:
                 return False
@@ -556,6 +560,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                             attempt, self.xid, e)
                 time.sleep(SEND_RETRY_DELAY)
                 continue
+
             rx = self._wait_for_dhcp_reply(ACK, REPLY_TIMEOUT, Phase.DORA, self.binding.yiaddr)
             if rx and rx.mtype == NAK:
                 return False   # NAK -> back to INIT; the run loop re-acquires (DISCOVER)
@@ -605,6 +610,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                             attempt, self.xid, e)
                 time.sleep(SEND_RETRY_DELAY)
                 continue
+
             rx = self._wait_for_dhcp_reply(ACK, REPLY_TIMEOUT, Phase.REBOOT, request_ip)
             if rx and rx.mtype == NAK:
                 return False   # server refused our known address -> full DISCOVER
@@ -666,6 +672,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 LOG.warning("DHCP %s send failed (xid 0x%08x, ciaddr %s): %s",
                             phase, self.xid, yiaddr, e)
                 return False
+
             wait = RENEW_TIMEOUT if expiry_at is None else min(RENEW_TIMEOUT, expiry_at - time.monotonic())
             rx = self._wait_for_dhcp_reply(ACK, max(0.0, wait), phase, yiaddr)
             if rx and rx.mtype == NAK:
@@ -717,6 +724,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         if self.client_id is not None:
             options.append((DhcpOptName.CLIENT_ID, self.client_id))
         options.append("end")
+
         try:
             # No broadcast flag: RELEASE expects no reply to capture.
             self._capture.send_dhcp(DhcpSend(
@@ -762,12 +770,14 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         t1 = server_t1 or int(lease * T1_FACTOR)
         t2 = server_t2 or int(lease * T2_FACTOR)
         src = TimingSource.SERVER if (server_t1 or server_t2) else TimingSource.DERIVED
+
         if src == TimingSource.SERVER and not 0 < t1 < t2 < lease:
             if self._unordered_timers != (lease, server_t1, server_t2):
                 self._unordered_timers = (lease, server_t1, server_t2)
                 LOG.info("server renew timers T1=%s T2=%s are not inside the %ss lease in order "
                          "-- using 0.5 / 0.875 of the lease", server_t1, server_t2, lease)
             t1, t2, src = int(lease * T1_FACTOR), int(lease * T2_FACTOR), TimingSource.DERIVED
+
         if max(MIN_T1, t1) < lease - 1:
             t1 = max(MIN_T1, t1)
         if t1 + REBIND_MARGIN < lease:

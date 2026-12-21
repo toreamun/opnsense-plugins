@@ -49,6 +49,7 @@ class _Bench:
         self.state = tmp_path / "ng.json"
         ngctl_cli.save(self.state, fake)
         (tmp_path / "run").mkdir()
+
         cli, py = _posix(os.path.join(_HERE, "ngctl_cli.py")), _posix(sys.executable)
         for prog in ("ngctl", "kldstat"):
             self._script(prog, f'exec "{py}" "{cli}" "{_posix(self.state)}" {prog} "$@"')
@@ -180,6 +181,7 @@ def test_a_carp_event_marks_a_removal_it_cannot_confirm(tmp_path):
     b = _Bench(tmp_path, _fake(shutdown_lies=True))
     res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
     assert f"could not remove {NODE}" in res.stdout and _marker(b)
+
     fake = b.after()
     fake.knobs.shutdown_lies = False
     ngctl_cli.save(b.state, fake)
@@ -213,6 +215,7 @@ def test_stop_removes_everything_of_ours_and_nothing_else(tmp_path):
     fake.nodes["vmac_tee0"] = fake.nodes["vtnet0"].__class__("tee")  # foreign, our prefix
     b = _Bench(tmp_path, fake)
     b.ifconfig("vtnet0", MASTER_149)                                # master: removed anyway
+
     res = b.run('carpvipdhcp_vmac_stop_rule')
     after = b.after()
     assert set(after.nodes) == {"vtnet0", "igb0_100", "old0", "vmac_tee0"}
@@ -303,6 +306,7 @@ def test_a_lying_shutdown_at_stop_is_marked_and_tried_again(tmp_path):
     b = _Bench(tmp_path, _fake(shutdown_lies=True))
     res = b.run('carpvipdhcp_vmac_stop_rule')
     assert f"could not remove {NODE}" in res.stdout and _marker(b)
+
     fake = b.after()
     fake.knobs.shutdown_lies = False
     ngctl_cli.save(b.state, fake)
@@ -419,6 +423,7 @@ def test_rcd_runs_the_stop_rule_on_the_all_keepers_path_only():
     stop = rcd[rcd.index("carpvipdhcp_stop()"):rcd.index("carpvipdhcp_restart()")]
     stop_id = rcd[rcd.index("carpvipdhcp_stop_id()"):rcd.index("carpvipdhcp_status()")]
     start = rcd[rcd.index("carpvipdhcp_start()"):rcd.index("carpvipdhcp_stop()")]
+
     assert stop.index("carpvipdhcp_vmac_stop_rule") > stop.index("_signal_keepers -TERM")
     assert "vmac" not in stop_id and "vmac" not in start
     assert ". /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/vmac.sh" in rcd
@@ -435,6 +440,7 @@ def test_the_system_status_reads_the_markers_vmac_sh_writes():
     vmac = _read("opnsense", "scripts", "OPNsense", "CarpVipDhcp", "vmac.sh")
     php = _read("opnsense", "mvc", "app", "library", "OPNsense", "System", "Status", "CarpVipDhcpStatus.php")
     rules = _read("opnsense", "mvc", "app", "models", "OPNsense", "CarpVipDhcp", "VmacEgressRules.php")
+
     assert '"${CARPVIPDHCP_RUN}/carpvipdhcp-vmac.left.$1"' in vmac
     assert ': "${CARPVIPDHCP_RUN:=/var/run}"' in vmac
     assert "LEFT_PREFIX = 'carpvipdhcp-vmac.left.'" in rules
@@ -449,9 +455,11 @@ def test_deinstall_sweeps_every_node_of_ours_and_nothing_else(tmp_path):
     fake.add_patch("vmac_old0", "old0", hooks=(), config=WANTED)    # a removed keeper's node
     fake.nodes["vmac_tee0"] = fake.nodes["vtnet0"].__class__("tee")
     b = _Bench(tmp_path, fake)
+
     (tmp_path / "etc").mkdir()
     (tmp_path / "etc" / "keeper.conf").write_text(_record() + "\n")
     (tmp_path / "run" / f"carpvipdhcp-vmac.left.{NODE}").write_text("")
+
     res = _deinstall(tmp_path)
     after = b.after()
     assert set(after.nodes) == {"vtnet0", "igb0_100", "old0", "vmac_tee0"}
@@ -481,6 +489,7 @@ def test_deinstall_warns_when_a_node_will_not_go_and_still_finishes(tmp_path):
     assert "could not remove the source-MAC rewrite" in res.stderr
     assert sum(c[1:2] == ["shutdown"] for c in b.after().calls) == 3   # three rounds, then stop
     assert not (tmp_path / "etc").exists()                             # removal still finishes
+
     with open(os.path.join(_PLUGIN, "+POST_DEINSTALL.post"), encoding="utf-8") as f:
         assert "logger -t carpvipdhcp" in f.read()                     # and the system log
 

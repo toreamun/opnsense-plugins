@@ -172,6 +172,7 @@ def _dhcp_identity(rec):
     id_opts = _identity_options(vendor_class, client_id, rec.get("hostname", ""), rec.get("chaddr", ""))
     if option_problem(id_opts, send_opts) is not None:
         raise ValueError("unusable DHCP options")
+
     sources = [v for n, v in id_opts if n == DhcpOptName.CLIENT_ID]
     sources += [v for code, v in send_opts if code == DhcpOpt.CLIENT_ID]
     return next(iter(sources), None), send_opts
@@ -253,6 +254,7 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
             "running": pid is not None,
             "pid": pid,
         }
+
         entry.update(parse_heartbeat(f"{run_dir}/carpvipdhcp-{kid}.hb"))
         age = entry.get("arp_reply_age")
         entry["arp_confirmed"] = (

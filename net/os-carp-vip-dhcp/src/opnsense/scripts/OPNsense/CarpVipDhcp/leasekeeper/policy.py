@@ -199,6 +199,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             # Not an error (an older template, or a VIP without a prefix), but the
             # prefix then does not follow the lease: say so once.
             LOG.info("the VIP's prefix is not in keeper.conf -- it will not follow the lease's subnet mask")
+
         self._dhcp = dhcp
         self._hb_mismatch = hooks.hb_mismatch
         self._dispatch = hooks.dispatch    # configd CARP-VIP rewrite; see FollowHooks
@@ -336,6 +337,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         lease_bits = None if host_vip else bits
         move_bits = bool(lease_bits) and self._net.bits is not None and lease_bits != self._net.bits
         gateway = router or ref_gw       # the gateway the VIP's network will have
+
         problem = None
         if move_gw and not bits and not host_vip:
             problem = "the ACK carried no subnet mask"
@@ -421,6 +423,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             if problem:
                 self._net_args(what, self.target, bits, router)   # logs why
             return
+
         seen = (self.target, bits, router)
         if self._net_candidate != seen:
             if self._net_candidate is None:
@@ -500,6 +503,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         else:
             LOG.warning("follow %s -> %s not applied within %ds -- re-driving",
                         att.follow_from, att.followed_ip, FOLLOW_RETRY_DEADLINE)
+
         try:
             self._fire_follow_update(att.follow_from, att.followed_ip)
         except Exception as e:  # pylint: disable=broad-exception-caught

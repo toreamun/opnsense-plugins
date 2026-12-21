@@ -31,6 +31,7 @@ def tight_comments(src):
         if first is None:
             first = tok
         last[tok.end[0]] = (tok.type, tok.string, first is tok)
+
     found = []
     for n in sorted(starts):
         above = lines[n - 2].strip() if n > 1 else ""

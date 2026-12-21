@@ -58,6 +58,7 @@ def main():
         info = meta.get(kid, {})
         keeper = info.get("ip", kid)
         vhid = info.get("vhid", "")
+
         for line in keeper_lines(path):
             parsed = LINE_RE.match(line)
             if parsed:

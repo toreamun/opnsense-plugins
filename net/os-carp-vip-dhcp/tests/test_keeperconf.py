@@ -170,6 +170,7 @@ def test_keeper_conf_key_names_agree_across_readers():
         "follow_update.php": php_field_keys(
             "src/opnsense/scripts/OPNsense/CarpVipDhcp/follow_update.php"),
     }
+
     for name, consumed in readers.items():
         assert consumed, f"{name}: extracted no keys (regex or format drift?)"
         missing = consumed - emitted

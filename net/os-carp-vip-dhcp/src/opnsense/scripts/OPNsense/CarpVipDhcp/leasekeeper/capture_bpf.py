@@ -116,6 +116,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
             os.close(wake_writer)
             LOG.error("bpf open /dev/bpf failed (iface %s): %s", self.iface, e)
             return False
+
         try:
             buflen = self._configure(fd)
         except OSError as e:
@@ -174,6 +175,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         # Header-complete: our frames carry the CARP vMAC as the Ethernet source;
         # without this the kernel would overwrite it with the NIC's own MAC.
         fcntl.ioctl(fd, BIOCSHDRCMPLT, struct.pack("I", 1))
+
         self._set_vlan_pcp(fd)
         if self.promisc:
             fcntl.ioctl(fd, BIOCPROMISC)
@@ -275,6 +277,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
             # Untrusted wire bytes: any decode failure is malformed input, not a bug.
             self._parse_errs.emit(LOG.debug, "bpf frame parse error: %s", e)
             return
+
         _deliver(handler, decoded)
 
     def _write(self, frame):

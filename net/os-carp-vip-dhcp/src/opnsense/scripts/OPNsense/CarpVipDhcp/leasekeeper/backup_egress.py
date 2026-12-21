@@ -153,6 +153,7 @@ class BackupEgressReconciler:
             gateway = self._resolve_backup_gateway()
             desired = ((_BackupState.PRESENT, gateway) if gateway
                        else (_BackupState.UNRESOLVED, None))
+
         changed = desired != self._last_backup_desired
         self._last_backup_desired = desired
         state, gateway = desired
@@ -375,6 +376,7 @@ class BackupEgressReconciler:
             return
         pending, collisions = self._classify_backup_prefixes(route_set, gateway, have)
         self._note_backup_collisions(collisions, gateway)
+
         state = have
         if pending:
             for prefix in pending:
@@ -390,6 +392,7 @@ class BackupEgressReconciler:
                 _log_at(changed, self._backup_heartbeat)(
                     "backup egress via %s (%s)", gateway, " ".join(route_set))
             return
+
         missing = [p for p in pending if state.get(self._net(p)) != gateway]
         if not missing:
             LOG.info("backup egress routed via %s (%s)", gateway, " ".join(pending))
@@ -425,6 +428,7 @@ class BackupEgressReconciler:
             self._prune_backup_ownership(have, removal_set)   # nothing of ours here -> drop stale gws
             _log_at(changed, self._backup_heartbeat)("no backup egress (%s)", reason)
             return
+
         for prefix in present:
             _route(RouteCommand.DELETE, prefix)
         now = self._fib_routes()
@@ -458,6 +462,7 @@ class BackupEgressReconciler:
                 self._warn.fib_unreadable = True
             return None
         self._warn.fib_unreadable = False
+
         routes = {}
         for line in res.stdout.splitlines():
             parts = line.split()

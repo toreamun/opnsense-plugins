@@ -172,6 +172,7 @@ LINK_KICK_DEBOUNCE = 8     # min seconds between link-return re-DORA kicks (damp
 # retry: REPLY_TIMEOUT 4s + REDORA_MIN 10s .. REDORA_MAX 45s), so a just-promoted master is
 # never demoted mid-acquire; far below the operator-facing STALE/MAX_AGE thresholds.
 DEMOTE_GRACE = 45
+
 SNIFFER_RETRY = 5          # wait before retrying a failed packet-sniffer start
 SNIFFER_WARMUP = 0.5       # let the capture thread attach before the first send
 LOOP_ERROR_BACKOFF = 10    # wait after an unexpected main-loop error before retrying
@@ -213,6 +214,7 @@ MIN_LEASE = 2 * MIN_T1     # floor for an accepted lease time, so a tiny (even h
 # Configurable per keeper (minlease); 0 turns it off.
 MIN_LEASE_TIME_DEFAULT = 60
 MIN_LEASE_TIME_MAX = 3600
+
 REBIND_MARGIN = 15         # ensure T2 is at least this far past T1
 
 # Wire constants (BOOTP flags, Ethernet/IPv4 broadcast, DHCP ports).

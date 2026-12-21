@@ -93,6 +93,7 @@ def test_run_arms_timeout_and_captures_text(monkeypatch):
     assert seen["kw"]["text"] is True
     assert seen["kw"]["check"] is False
     assert seen["kw"]["errors"] == "replace"   # non-UTF-8 output must not raise into the loop
+
     syscmd.run(["/x"], timeout=2)
     assert seen["kw"]["timeout"] == 2   # caller override is honoured
 
@@ -224,6 +225,7 @@ def test_only_the_listed_modules_build_their_own_commands():
             names = command_building_imports(path.read_text(encoding="utf-8"))
             if names:
                 found[path.relative_to(_CMD_ROOT).as_posix()] = names
+
     assert found == _STILL_BUILDING_COMMANDS
 
 

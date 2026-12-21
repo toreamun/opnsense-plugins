@@ -153,6 +153,7 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
     monkeypatch.setattr(time, "time", lambda: clock["now"])
     monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
     no_jitter(monkeypatch)
+
     sends, rebinds = [], []
     monkeypatch.setattr(k._nudge._capture, "send_arp_request",
                         lambda *a, **kw: sends.append(clock["now"]))
@@ -196,6 +197,7 @@ def _answering_client(lk, monkeypatch, answers, **kw):
     monkeypatch.setattr("leasekeeper.dhcpclient.REPLY_TIMEOUT", 0.05)
     monkeypatch.setattr("leasekeeper.dhcpclient.RENEW_TIMEOUT", 0.05)
     monkeypatch.setattr(lk.time, "sleep", lambda *_a, **_k: None)
+
     c = _client(lk, **kw)
     replies = iter(answers)
 
@@ -291,6 +293,7 @@ def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
     k.requests, k.exchanges, k.replies, k.on_sleep = [], [], [], lambda: None
     k.ack = _reply(lk, lk.ACK, "100.64.4.7", lease=lease)
     dhcp._capture = k._capture             # the no-op capture: the client's own send path runs
+
     send = dhcp._send_dhcp
 
     def send_dhcp(*args, **kwargs):
@@ -304,6 +307,7 @@ def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
             clock["now"] += timeout
         return rx
     dhcp._wait_for_dhcp_reply = wait
+
     renew = dhcp.renew
 
     def recorded_renew(rebind=False):

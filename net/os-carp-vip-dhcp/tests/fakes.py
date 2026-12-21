@@ -92,6 +92,7 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
         elif verb == RouteCommand.DELETE:
             existed = self.routes.pop(dest, None) is not None
             rc, err = (0, "") if existed else (1, "not in table")
+
         return self._reply(rc, out, err)
 
     def _netstat_body(self):
@@ -248,6 +249,7 @@ class FakeNgctl:
             if self.knobs.ether_reads <= 0:
                 return _ng_reply(1, "", "ngctl: send msg: No buffer space available")
             self.knobs.ether_reads -= 1
+
         out = f"  Name: {name:<15} Type: {node.type:<15} ID: {self._id(name)}   Num hooks: {len(node.hooks)}\n"
         if node.hooks:
             out += ("  Local hook      Peer name       Peer type    Peer ID         Peer hook      \n"
@@ -280,6 +282,7 @@ class FakeNgctl:
         elif ":" in name:               # a path, <node>:<hook>: the peer across that hook
             here, hook = name.split(":")
             name = self.nodes.get(here, NgNode("")).hooks.get(hook, (None,))[0]
+
         node = self.nodes.get(name)
         if node is None:
             return _ng_reply(71, "", "ngctl: shutdown: No such file or directory")
@@ -298,6 +301,7 @@ class FakeNgctl:
             self._script(script)
             self.knobs.script = ""
             return None
+
         apply = {"mkpeer": self._mkpeer, "name": self._name, "connect": self._connect,
                  "msg": self._setconfig}
         for n, line in enumerate(script.strip().splitlines()):

@@ -45,8 +45,10 @@ def test_maybe_nudge_uses_supplied_master_skipping_probe(lk):
     sent = []
     capture = types.SimpleNamespace(send_arp_request=lambda *a: sent.append(a))
     n = lk.ArpNudge(capture, CHADDR_STR, 1, lambda: probed.append(1) or False)
+
     n.maybe_nudge("100.64.4.7", "100.64.4.1", master=True)   # supplied True wins over the (False) hook
     assert sent and not probed          # sent, and the hook was never called
+
     n.last_nudge = 0.0
     n.maybe_nudge("100.64.4.7", "100.64.4.1", master=None)   # probe-failed value -> no nudge, still no hook
     assert len(sent) == 1 and not probed
@@ -73,6 +75,7 @@ def test_nudge_requires_gateway_and_lease(lk):
     keeper._dhcp.binding.server = None   # no router option and no server_id -> no target
     keeper._arp_nudge(force=True)
     assert keeper._nudge.last_nudge == 0.0
+
     keeper._dhcp.binding.server = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = None   # not bound -> no source address
     keeper._arp_nudge(force=True)
@@ -152,6 +155,7 @@ def test_passive_backup_sends_no_nudge(lk, monkeypatch):
     monkeypatch.setattr(k._nudge._capture, "send_arp_request", lambda *a, **kw: sends.append(a))
     monkeypatch.setattr(k, "_sleep_interruptible", lambda *a, **kw: True)
     monkeypatch.setattr(k, "_reconcile_default_route", lambda *a, **kw: None)
+
     k._passive_backup_step()
     assert not sends
 
@@ -193,6 +197,7 @@ def test_nudge_send_failure_warns_are_throttled(lk, monkeypatch, caplog):
     now = {"t": 9000.0}
     monkeypatch.setattr(lk.time, "monotonic", lambda: now["t"])
     n = _nudge(lk, boom)
+
     with caplog.at_level("WARNING", logger="lease-keeper"):
         n.maybe_nudge("100.64.4.7", "100.64.4.1")         # first failure -> WARNING
         n.last_nudge = 0.0
@@ -201,4 +206,5 @@ def test_nudge_send_failure_warns_are_throttled(lk, monkeypatch, caplog):
         now["t"] += lk.NUDGE_FAIL_LOG_INTERVAL + 1
         n.last_nudge = 0.0
         n.maybe_nudge("100.64.4.7", "100.64.4.1")         # window passed -> warns again
+
     assert len([r for r in caplog.records if "ARP nudge failed" in r.getMessage()]) == 2

@@ -135,6 +135,7 @@ class BoundLeasePass:
             LOG.warning("DHCP %s failed %s (%s) -- %s", Phase.RENEW,
                         "on the early renew" if self._renewed_early else "at T1", self._dhcp.round.summary(),
                         self._rebind_plan(rebind_deadline, deadlines))
+
         self._rebind(rebind_deadline, prior, deadlines)
 
     def _rebind(self, rebind_deadline, prior, deadlines):
@@ -174,6 +175,7 @@ class BoundLeasePass:
             if self._exchange_over(Phase.REBIND):
                 return
             progress_at = self._rebind_progress(progress_at, rebind_deadline)
+
         if self._hooks.stopping():
             return   # the lease is still valid: a stop is not an expiry
         LOG.error("%s (%s since the renewal began) -- re-acquiring (back to %s)",

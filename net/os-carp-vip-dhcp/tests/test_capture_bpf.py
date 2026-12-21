@@ -24,6 +24,7 @@ def test_read_loop_uses_its_own_buflen_arg(lk, monkeypatch):
     monkeypatch.setattr(os, "read", _fake_read)
     monkeypatch.setattr(os, "close", lambda _fd: None)   # fd / wake_reader are fakes here
     stop = types.SimpleNamespace(is_set=lambda: False)
+
     cap._read_loop(fd=11, wake_reader=12, stop_event=stop, buflen=9000)
     assert reads == [9000]
 
@@ -71,6 +72,7 @@ def test_bpf_vlan_priority_failure_keeps_the_capture(lk, monkeypatch, caplog):
     assert cap._configure(5) == 4096
     assert cap.vlan_pcp_error == "EINVAL"
     assert "VLAN priority 6 not set on vlan832" in caplog.text
+
     _bpf_ioctls(lk, monkeypatch)    # the next descriptor takes the priority
     cap._configure(6)
     assert cap.vlan_pcp_error is None
@@ -102,12 +104,14 @@ def test_parse_error_storm_collapses_to_one_debug_line(lk, monkeypatch, caplog):
     monkeypatch.setattr(lk.time, "monotonic", lambda: now["t"])
     cap = lk.BpfCapture("eth0", False, lambda f: None, lambda f: None)
     frame = b"\x00" * 12 + b"\x08\x06" + b"\x00" * 30   # ARP ethertype, long enough to dispatch
+
     with caplog.at_level("DEBUG", logger="lease-keeper"):
         for _ in range(5):
             cap._dispatch(frame)
         assert len([r for r in caplog.records if "bpf frame parse error" in r.getMessage()]) == 1
         now["t"] += lk.PARSE_ERROR_LOG_INTERVAL + 1
         cap._dispatch(frame)
+
     lines = [r for r in caplog.records if "bpf frame parse error" in r.getMessage()]
     assert len(lines) == 2
     assert "more suppressed" in lines[1].getMessage()   # the suffix reports the hidden count

@@ -44,6 +44,7 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
         self.trace, self._xids, self._ticks, self.phase = [], {}, 0, "T1 wait"
         self._answers = {phase: list(replies) for phase, replies in (answers or {}).items()}
         self._on_sleep, self._on_tick = on_sleep, on_tick
+
         dhcp = self.k._dhcp
         monkeypatch.setattr(self.k, "_sleep_interruptible", self._sleep)
         monkeypatch.setattr(self.k, "_maintenance_tick", self._tick)
@@ -59,6 +60,7 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
         dhcp.renew = self._phased_renew
         dhcp._wait_for_dhcp_reply = self._wait
         self.k._capture.send_dhcp = self._send
+
         for name, module in list(sys.modules.items()):   # wherever the pass's code lives
             if name.startswith("leasekeeper.") and hasattr(module, "_clock_at"):
                 monkeypatch.setattr(module, "_clock_at", lambda offset: f"t+{self._now() + offset:.0f}")
@@ -119,6 +121,7 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
         finally:
             self._log.removeHandler(handler)
             self._log.setLevel(level)
+
         self.record(f"end bound={self.k._dhcp.binding.yiaddr} master={self.k._role.was_master}")
         return self.trace
 

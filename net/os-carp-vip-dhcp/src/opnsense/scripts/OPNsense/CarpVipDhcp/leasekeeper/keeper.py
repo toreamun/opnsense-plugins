@@ -299,6 +299,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 write_heartbeat(self._cfg.hbfile, mismatch_line(time.time(), got, want))
                 return
             self._mismatch = None
+
         t1, t2, src = self._dhcp.timing()
         now = time.time()
         nudge = None
@@ -518,6 +519,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             suffix = f" [{changes}]" if changes else ""
             LOG.info("DHCP %s ok %s (lease=%ss, expires ~%s)%s", phase, binding.yiaddr, binding.lease_secs,
                      _clock_at(self._dhcp.seconds_to()[2]), suffix)
+
         self._hb()
         self._arp_nudge(force=True)
         self._follow.check_network(phase, binding.ack_bits, binding.ack_router)
@@ -827,6 +829,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if role is False:
             self._passive_backup_step()
             return
+
         binding = self._dhcp.binding
         if not binding.yiaddr:
             # Unbound: (re)acquire FIRST, then withdraw only if that did not bind. A
@@ -846,6 +849,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 # Reuse the role the top-of-step gate already probed (this arm only
                 # runs for a master/unknown role; a backup never reaches it).
                 self._backup.reconcile_backup_egress(role)
+
             wait = self._acquire_step()
             if not binding.yiaddr:
                 # master=False is the fictional role for the role-independent 0/0
@@ -855,6 +859,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 # advertising 0/0 as soon as the acquire fails, not 10-45 s later.
                 self._reconcile_default_route(
                     master=False, probe_for_backup=self._backup.enabled)
+
             self._unbound_wait(wait)
             return
 

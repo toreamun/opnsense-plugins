@@ -217,6 +217,7 @@ def pytest_sessionfinish(session):  # pylint: disable=unused-argument
                 merged = json.load(f)
         merged.update(_RECORDED)
         merged = {k: v for k, v in merged.items() if v}
+
         with open(_TRACE_FILE, "w", encoding="utf-8") as f:
             json.dump(dict(sorted(merged.items())), f, indent=1, ensure_ascii=False)
             f.write("\n")

@@ -476,6 +476,7 @@ class DefaultRouteReconciler:
         # rejected change simply reads back as the old gateway (surfaced below).
         verb = RouteCommand.ADD if replacing is None else RouteCommand.CHANGE
         _route(verb, _DEFAULT, gateway)
+
         have = self._fib_default_gateway()
         if have == gateway:
             LOG.info("installed default via %s%s", gateway,

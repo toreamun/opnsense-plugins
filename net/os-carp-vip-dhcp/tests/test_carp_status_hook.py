@@ -53,6 +53,7 @@ def _run(tmp_path, conf=None, hb=None, age=0):
         f.write_text(hb, encoding="utf-8")
         t = time.time() - age
         os.utime(f, (t, t))
+
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     stat = bindir / "stat"
@@ -62,6 +63,7 @@ def _run(tmp_path, conf=None, hb=None, age=0):
                     "'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' \"$3\"\n",
                     encoding="utf-8")
     stat.chmod(0o755)
+
     with open(_HOOK, encoding="utf-8") as f:
         text = f.read()
     for real, fake in (("/usr/local/etc/carpvipdhcp/keeper.conf", f"{d}/keeper.conf"),
@@ -71,6 +73,7 @@ def _run(tmp_path, conf=None, hb=None, age=0):
         assert real in text
         text = text.replace(real, fake)
     assert "/usr/local/etc" not in text and "/var/" not in text      # nothing real is read
+
     env = dict(os.environ, PATH=f"{_posix(bindir)}{os.pathsep}{os.environ.get('PATH', '')}")
     return subprocess.run(["sh", "-c", text], capture_output=True, text=True, check=False,
                           env=env).returncode

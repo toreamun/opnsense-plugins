@@ -14,6 +14,7 @@ def test_enforce_mismatch_refused(lk, caplog):
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     released = []
     keeper._dhcp.release = lambda *a: released.append(a)
+
     with caplog.at_level("ERROR", logger="lease-keeper"):
         assert keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is False
     assert released == [("100.64.4.60", "100.64.4.1")]  # the refused grant is released...
@@ -56,6 +57,7 @@ def test_a_mismatch_ends_when_the_node_is_a_confirmed_backup(lk, tmp_path):
     keeper._role.was_master = False
     keeper._hb()
     assert "MISMATCH" not in hb.read_text()
+
     keeper._role.was_master = True                  # promoted again: not marked until refused again
     keeper._hb()
     assert "MISMATCH" not in hb.read_text()
@@ -88,6 +90,7 @@ def test_hb_nudge_tokens_present(lk, tmp_path):
     keeper._dhcp.binding.router = "100.64.4.1"
     keeper._nudge.last_nudge = 1783350000.0
     keeper._nudge.last_reply = 1783350050.0
+
     keeper._hb()
     content = hb.read_text()
     assert " nudge=1783350000" in content
@@ -121,6 +124,7 @@ def test_hb_pcperr_token_only_when_the_vlan_priority_failed(lk, tmp_path):
     keeper = _nudge_keeper(lk, hbfile=str(hb))
     keeper._hb()
     assert "pcperr=" not in hb.read_text()
+
     keeper._capture.vlan_pcp_error = "EINVAL"
     keeper._hb()
     assert " pcperr=EINVAL" in hb.read_text()
@@ -134,6 +138,7 @@ def test_hb_master_token_reflects_carp_role(lk, tmp_path):
     keeper._role.was_master = True
     keeper._hb()
     assert " master=1" in hb.read_text()
+
     keeper._role.was_master = False
     keeper._hb()
     assert " master=0" in hb.read_text()
@@ -167,6 +172,7 @@ def test_hb_published_on_every_role_change(lk, monkeypatch, tmp_path):
     monkeypatch.setattr(keeper, "_reconcile_default_route", lambda *a, **kw: None)
     monkeypatch.setattr(keeper, "_arp_nudge", lambda *a, **kw: None)
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
+
     keeper._role_tick(True)                          # initial role: nothing to publish
     assert not hb.exists()
     keeper._role_tick(False)
@@ -235,6 +241,7 @@ def test_hb_demote_ok_resets_when_master_lost_within_grace(lk, tmp_path):
     keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
     keeper._hb()
+
     keeper._role._unbound_master_since -= lk.DEMOTE_GRACE + 5   # would demote as master...
     keeper._role.was_master = False                            # ...but it lost master first
     keeper._hb()
@@ -279,6 +286,7 @@ def test_maintain_step_demotion_publishes_backup_role_not_stale_demote_ok(lk, tm
     keeper._role._unbound_master_since = time.monotonic() - (lk.DEMOTE_GRACE + 5)   # was demote-worthy as master
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: False)     # CARP just demoted us
     monkeypatch.setattr(keeper, "_sleep_interruptible", lambda *a, **kw: True)
+
     keeper._maintain_step()
     content = hb.read_text()
     assert " master=0" in content
@@ -305,6 +313,7 @@ def test_lease_healthy_pulse_is_throttled(lk, monkeypatch, caplog):
     k._dhcp.binding.lease_secs = 300
     now = {"t": 5000.0}
     monkeypatch.setattr(lk.time, "monotonic", lambda: now["t"])
+
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maybe_pulse()                              # first -> emits
         k._maybe_pulse()                              # within the hour -> suppressed
@@ -339,6 +348,7 @@ def test_heartbeat_carries_the_vmac_token_only_while_the_option_is_on(lk, tmp_pa
     keeper = _keeper(lk, vhid=254, hbfile=str(hb))
     keeper._hb()
     assert "vmac=" not in hb.read_text()
+
     keeper._vmac = _RecordingVmac()
     keeper._hb()
     assert hb.read_text().rstrip().endswith(" vmac=built")
@@ -365,6 +375,7 @@ def test_a_wall_clock_step_forward_does_not_end_the_demote_grace(lk, tmp_path, m
     keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
     keeper._hb()
+
     wall.now += 3600
     keeper._hb()
     assert " demote_ok=0" in hb.read_text()
@@ -377,6 +388,7 @@ def test_a_wall_clock_step_back_does_not_extend_the_demote_grace(lk, tmp_path, m
     keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
     keeper._hb()
+
     keeper._role._unbound_master_since -= lk.DEMOTE_GRACE + 5   # the grace has passed...
     wall.now -= 3600                                      # ...and the clock was set back
     keeper._hb()

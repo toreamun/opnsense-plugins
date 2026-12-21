@@ -251,6 +251,7 @@ def _record_defaults(record):
     default instead of argparse exiting 2 into a daemon(8) -r crash loop."""
     defaults = {dest: record[key] for key, dest in _CONF_VALUES.items() if record.get(key)}
     defaults.update({dest: True for key, dest in _CONF_FLAGS.items() if record.get(key) == "1"})
+
     for dest, (what, allowed, consequence) in _CONF_INTS.items():
         if dest not in defaults:
             continue
@@ -366,6 +367,7 @@ def _setup_logging(logfile):
             # once logging is up -- otherwise a bad --logfile (unwritable dir,
             # bad path) leaves an empty log with no explanation.
             logfile_error = e
+
     logging.basicConfig(level=logging.DEBUG, handlers=handlers,
                         format="%(asctime)s %(levelname)s %(message)s")
     if logfile_error is not None:
@@ -394,6 +396,7 @@ def _settings():
             sys.exit(EXIT_NO_RECORD)
         parser.set_defaults(**_record_defaults(record))
         args = parser.parse_args()
+
     args.default_route_mode = DefaultRouteMode.coerce(args.default_route_mode)
     args.backup_egress_form = BackupEgressForm.coerce(args.backup_egress_form)
 

@@ -83,6 +83,7 @@ class RoleWatcher:
             # this node is backup (a backup must not renew), and the next promotion
             # re-arms it -- no by-hand clear here to drift out of sync.
             LOG.info("lost CARP master for vhid %s -- ARP nudges pause on this node", self._vhid)
+
         self.was_master = bool(master)   # a definite role here: _UNSET was probed, None returned above
         if self.was_master != prev:
             self._on_change()

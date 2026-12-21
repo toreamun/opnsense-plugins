@@ -185,6 +185,7 @@ def test_decode_ipv4_bootp_bounds_by_udp_length(lk):
     dgram[2:4] = (len(dgram)).to_bytes(2, "big")                 # IP total covers the extra bytes
     true_udp_len = ihl + 8 + len(payload) - ihl                 # = 8 + len(payload)
     dgram[ihl + 4:ihl + 6] = (8 + len(payload)).to_bytes(2, "big")
+
     frame = lk._decode_ipv4_bootp(bytes(dgram))
     assert dict(frame.options) == {"message-type": 5}           # the trailing option is excluded
     assert true_udp_len == 8 + len(payload)
@@ -285,6 +286,7 @@ def test_bpf_dispatch_routes_by_ethertype(lk):
     cap._dispatch(_dhcp_reply_frame(lk))
     cap._dispatch(_tagged(_dhcp_reply_frame(lk), vid=0, pcp=7))
     cap._dispatch(b"\x00" * 5)          # runt garbage is dropped quietly
+
     assert frames["arp"] == [lk.ArpFrame(2, "100.64.4.1", "100.64.4.7")] * 2
     assert len(frames["bootp"]) == 2 and frames["bootp"][0] == frames["bootp"][1]
     assert frames["bootp"][0].yiaddr == "100.64.4.7" and frames["bootp"][0].op == 2
@@ -331,6 +333,7 @@ def test_bpf_send_dhcp_round_trips(lk):
         eth_src="00:00:5e:00:01:fe", ip_src="0.0.0.0", ip_dst="255.255.255.255",
         chaddr=CHADDR, xid=0xABCD, ciaddr="0.0.0.0", flags=lk.BROADCAST_FLAG,
         options=[("message-type", "discover"), ("requested_addr", "100.64.4.7"), "end"]))
+
     frame = frames["sent"][0]
     assert frame[:6] == b"\xff" * 6 and frame[6:12] == CHADDR
     assert frame[12:14] == b"\x08\x00"
@@ -357,6 +360,7 @@ def test_bpf_filter_program_shape(lk):
     assert prog[-2][0] == 0x6 and prog[-1][0] == 0x6
     assert prog[-2][3] == 262144                          # accept: tcpdump's default snap length
     assert prog[-1][3] == 0                               # default: drop
+
     for i, (code, jt, jf, _k) in enumerate(prog[:-2]):
         if code & 0x07 == 0x05:                           # BPF_JMP class
             assert i + 1 + jt < len(prog) and i + 1 + jf < len(prog)
@@ -387,6 +391,7 @@ def _run_bpf(program, pkt):
             idx = 4 * (value & 0x0F)
         else:
             acc = value
+
     raise AssertionError("BPF program ran off its end without a ret")
 
 
@@ -407,11 +412,13 @@ def test_bpf_filter_drops_other_vlans_and_other_traffic(lk):
     fragment[14 + 7] = 0x01                                       # fragment offset 1 (a later fragment)
     arp_request = bytearray(arp)
     arp_request[14 + 7] = 1                                       # who-has, not is-at
+
     for frame in (_dhcp_reply_frame(lk, sport=53, dport=53),      # UDP, not DHCP ports
                   bytes(tcp), bytes(fragment), bytes(arp_request),
                   b"\x00" * 12 + b"\x08\x00"):                    # runt IPv4
         assert _run_bpf(lk._BPF_FILTER, frame) == 0
         assert _run_bpf(lk._BPF_FILTER, _tagged(frame, vid=0)) == 0        # tagging does not help
+
     for frame in (dhcp, arp):
         assert _run_bpf(lk._BPF_FILTER, _tagged(frame, vid=1)) == 0        # a real VLAN's traffic
         assert _run_bpf(lk._BPF_FILTER, _tagged(frame, vid=4095, pcp=7)) == 0

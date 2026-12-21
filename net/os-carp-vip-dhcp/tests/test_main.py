@@ -29,6 +29,7 @@ def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):
     monkeypatch.setattr(lease_keeper.signal, "signal", lambda *_a: None)
     monkeypatch.setattr(lease_keeper.signal, "SIGUSR1", 30, raising=False)
     monkeypatch.setattr(lease_keeper.signal, "SIGUSR2", 31, raising=False)
+
     ident = ["--iface", "eth0", "--chaddr", CHADDR_STR] if iface_args else []
     monkeypatch.setattr("sys.argv", [
         "lease_keeper", *ident, "--pidfile", "", "--hbfile", "", "--logfile", "", *argv_extra])
@@ -329,6 +330,7 @@ def test_model_client_identifier_choices_match_the_daemon():
                          "models", "OPNsense", "CarpVipDhcp", "CarpVipDhcp.xml")
     with open(model, encoding="utf-8") as f:
         text = f.read()
+
     field = re.search(r'<clientIdentifier type="OptionField">(.*?)</clientIdentifier>', text, re.S)
     assert field is not None
     default = re.search(r"<Default>([^<]*)</Default>", field.group(1))
@@ -363,6 +365,7 @@ def test_main_reads_an_unmigrated_record_as_before(monkeypatch, tmp_path):
     assert rc == 0
     k = built["kwargs"]
     assert (k["vendor_class"], k["client_id"], k["config_error"]) == ("MSFT 5.0", "mac", None)
+
     line = _CONF_LINE.replace("cidmode=default", "vendorclass=|clientid=")
     rc, built = _conf_main(monkeypatch, tmp_path, line, "--keeper-id", "100_64_4_7")
     assert rc == 0 and built["kwargs"]["client_id"] is None    # empty: no option 61, as in 1.17
@@ -398,6 +401,7 @@ def test_status_page_agrees_with_the_daemon(monkeypatch, tmp_path, fields):
     line = f"{base}|{fields}" if fields else base
     rc, built = _conf_main(monkeypatch, tmp_path, line, "--keeper-id", "100_64_4_7")
     assert rc == 0
+
     rec = dict(field.split("=", 1) for field in line.split("|"))
     problem, sent = _daemon_identity(built["kwargs"])
     if problem is not None:
@@ -453,6 +457,7 @@ def test_duplicate_start_guards_before_any_withdraw(monkeypatch):
     monkeypatch.setattr("sys.argv", [
         "lease_keeper", "--iface", "eth0", "--chaddr", CHADDR_STR, "--request",
         "100.64.4.7", "--vhid", "254", "--default-route-mode", "enforce"])
+
     with pytest.raises(SystemExit):
         lease_keeper.main()
     assert calls == ["guard"]   # guarded first; the live default was never touched

@@ -189,11 +189,13 @@ def test_read_keepers_arp_confirmed_fresh_and_stale(tmp_path):
         "request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|demote=0|vhid=254|follow=1|arpnudge=240\n"  # fresh
         "request=100.64.4.8|iface=eth0|chaddr=00:00:5e:00:01:fd|demote=0|vhid=253|follow=1|arpnudge=240\n"  # stale
         "request=100.64.4.9|iface=eth0|chaddr=00:00:5e:00:01:fc|demote=0|vhid=252|follow=1|arpnudge=240\n")  # no reply
+
     _write_hb(tmp_path / "carpvipdhcp-100_64_4_7.hb", 5, now)       # 5s ago -> fresh
     _write_hb(tmp_path / "carpvipdhcp-100_64_4_8.hb", 5000, now)    # 5000s ago -> stale
     (tmp_path / "carpvipdhcp-100_64_4_9.hb").write_text(
         f"{now} bound=100.64.4.9 lease=1800 t1=900 t2=1575 src=derived"
         f" nudge={now - 5} arpok=0 gw=100.64.4.1\n")   # arpok=0 -> never
+
     by_ip = {k["request"]: k
              for k in status.read_keepers({}, {}, conffile=str(conf), run_dir=str(tmp_path))}
     assert by_ip["100.64.4.7"]["arp_confirmed"] is True
@@ -340,10 +342,12 @@ def test_main_maps_carp_state_and_iface_name_onto_keeper(monkeypatch, capsys):
     monkeypatch.setattr(status, "iface_names", lambda: {"igb0": "WAN"})
     monkeypatch.setattr(status, "carp_demotion", lambda: 0)
     monkeypatch.setattr(status, "vlan_mtag_pcp", lambda: 0)
+
     status.main()
     doc = json.loads(capsys.readouterr().out)
     assert doc["carp_demotion"] == 0
     assert doc["vlan_mtag_pcp"] == 0
+
     keeper = doc["keepers"][0]
     assert keeper["request"] == "100.64.4.7" and keeper["vhid"] == "149"
     assert keeper["carp_state"] == "MASTER"    # from carp_states(), keyed by vhid

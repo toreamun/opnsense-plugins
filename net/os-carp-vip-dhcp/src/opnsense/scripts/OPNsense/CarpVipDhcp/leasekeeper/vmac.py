@@ -406,6 +406,7 @@ class VmacEgress:
                 self._teardown("not master")
             self._set_state(VmacState.NGCTL)
             return
+
         refusal = self._t.static_refusal or self._load_modules()
         ether = self._read_ether()
         if self._unnamed_in(ether):
@@ -418,6 +419,7 @@ class VmacEgress:
             # Confirmed: nothing of ours is left (a node of another type under our name stays).
             presence = _Presence.FOREIGN if presence is _Presence.FOREIGN else _Presence.ABSENT
             ether = self._read_ether()
+
         if presence is _Presence.FOREIGN:
             self._set_state(VmacState.FOREIGN_NODE, f"({self._t.node}: never touched)")
             return
@@ -668,6 +670,7 @@ class VmacEgress:
         self._run.dropped = 0
         self._run.gates = _Gates()
         self._run.failed = None
+
         auto = _ngctl("msg", f"{self._t.ether}:", "getautosrc")
         if auto is not None:
             LOG.debug("vmac egress on %s: %s getautosrc: %s (want 0)", self._t.iface,
@@ -724,6 +727,7 @@ class VmacEgress:
             for hook in self._ours_on(ether) or {}:
                 shut = True
                 _ngctl("shutdown", f"[{ether.ids[hook]}]:")
+
         held = self._ours_on(self._read_ether())
         if self._present() in (_Presence.ABSENT, _Presence.FOREIGN) and held == {}:
             self._run.gates.teardown = False
@@ -731,6 +735,7 @@ class VmacEgress:
             if shut:   # nothing was there: nothing to report
                 LOG.info("vmac egress on %s: removed %s (%s)", self._t.iface, self._t.node, reason)
             return True
+
         _set_marker(self._t.node)
         if not self._run.gates.teardown:
             self._run.gates.teardown = True

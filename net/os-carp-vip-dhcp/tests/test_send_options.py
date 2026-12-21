@@ -112,6 +112,7 @@ def test_a_keeper_with_a_config_error_sends_no_dhcp(lk, tmp_path, caplog):
     hb = tmp_path / "hb"
     keeper = _keeper(lk, hbfile=str(hb), send_opts=[(53, b"\x01")])
     assert "reserved option 53" in caplog.text
+
     keeper._sleep_interruptible = lambda *_a, **_k: False
     keeper._maintain_step()
     assert not keeper.sent                       # no DISCOVER, nothing at all

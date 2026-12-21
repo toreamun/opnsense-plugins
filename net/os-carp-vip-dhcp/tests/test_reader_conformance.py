@@ -82,6 +82,7 @@ def test_sh_reader_matches_python(tmp_path, line):
     assert len(records) == 1
     py = records[0]
     sh = _sh_parse(line)
+
     for key in _KEYS:
         assert sh[key] == py.get(key, ""), \
             f"key {key}: shell={sh[key]!r} python={py.get(key, '')!r}"

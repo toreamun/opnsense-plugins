@@ -56,6 +56,7 @@ def test_a_throttled_confirmation_is_applied_by_the_next_lease(lk, tmp_path):
     keeper._follow._record_follow()
     _confirmed(keeper, "RENEW", 21, "100.64.4.1")              # confirmed, but throttled
     assert keeper.fired == [] and renews == [1]
+
     with open(keeper._follow._state_file, "w", encoding="utf-8") as f:
         f.write(str(int(time.time()) - lk.MIN_FOLLOW_INTERVAL - 1))
     keeper._follow.check_network("RENEW", 21, "100.64.4.1")   # the next lease
@@ -277,9 +278,11 @@ def test_an_ack_without_the_options_cannot_confirm(lk, tmp_path):
     calls = []
     k._follow._dispatch = lambda old, new, args: calls.append((old, new, list(args)))
     k._arp_nudge = lambda *a, **kw: None
+
     rx = _reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1", mask="255.255.248.0")
     k._dhcp._absorb_reply(rx, 1800, fresh_bind=True)
     k._dhcp.binding.yiaddr = "100.64.4.7"
+
     k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())   # /21: a candidate
     k._dhcp._absorb_reply(_reply(lk, lk.ACK, "100.64.4.7"), 1800)   # no opt 1 or 3
     assert k._dhcp.binding.mask_bits == 21                   # retained...
@@ -303,6 +306,7 @@ def test_a_same_address_peer_ack_never_changes_the_network(lk, tmp_path):
     keeper._dhcp.xid = 0x11111111
     keeper._on_dhcp_reply(_peer_ack_net(lk, "100.64.4.7", "255.255.248.0", "100.64.4.1"))
     assert keeper._follow._observed is None and not _woken(keeper)
+
     keeper._follow.observe(_ack_gw(lk, "100.64.4.7", "100.64.4.254", mask="255.255.248.0"))
     keeper._follow.check_observed()
     assert keeper.fired == []
@@ -343,8 +347,10 @@ def test_renew_with_new_mask_logs_it_and_checks_the_network(lk, tmp_path, caplog
     keeper._dhcp.binding.lease_router = "100.64.4.1"
     keeper._dhcp.binding.mask_bits = 24
     prior = keeper._lease_facts()
+
     keeper._dhcp.binding.mask_bits = keeper._dhcp.binding.ack_bits = 21
     keeper._dhcp.binding.ack_router = "100.64.4.1"
+
     with caplog.at_level("INFO", logger="lease-keeper"):
         keeper._on_lease_extended(lk.Phase.RENEW, prior)
     assert seen == [(lk.Phase.RENEW, 21, "100.64.4.1")]
@@ -397,5 +403,6 @@ def test_follow_update_action_arity():
             elif in_section and line.startswith("parameters:"):
                 params = line.split(":", 1)[1]
                 break
+
     assert params is not None, "[follow_update] action or its parameters line is missing"
     assert params.count("%s") >= 5, "follow_update template narrower than the daemon's 5-arg call"

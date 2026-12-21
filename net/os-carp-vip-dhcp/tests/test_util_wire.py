@@ -37,6 +37,7 @@ def test_fmt_reply_readable(lk):
     s = lk._fmt_reply(off)
     assert "OFFER" in s and "yiaddr=100.64.4.74" in s and "server=100.64.4.1" in s
     assert "giaddr=none" in s          # directly attached: no relay in path
+
     nak = _reply(lk, 6, lease=None, message=b"no free leases", giaddr="100.64.4.9")
     s2 = lk._fmt_reply(nak)
     assert "NAK" in s2 and "giaddr=100.64.4.9" in s2 and "no free leases" in s2
@@ -52,5 +53,6 @@ def test_rate_limit_throttles_and_reports_suppressed(lk, monkeypatch):
     assert rl.ready() == (True, 0)     # first call always allowed
     assert rl.ready() == (False, 0)    # inside the window -> suppressed
     assert rl.ready() == (False, 0)
+
     now["t"] = 1011.0                  # past the interval
     assert rl.ready() == (True, 2)     # allowed again, reporting the two it hid

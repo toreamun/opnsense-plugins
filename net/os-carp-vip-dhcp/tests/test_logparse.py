@@ -40,6 +40,7 @@ def test_keeper_meta_reads_name_keyed_conf(tmp_path, monkeypatch):
         "request=100.64.4.7|iface=eth0|chaddr=aa|vhid=254\n"
         "request=100.64.4.8|iface=eth0|chaddr=bb|vhid=253\n")
     monkeypatch.setattr(logparse, "CONFFILE", str(conf))
+
     meta = logparse.keeper_meta()
     assert meta["100_64_4_7"] == {"ip": "100.64.4.7", "vhid": "254"}
     assert meta["100_64_4_8"] == {"ip": "100.64.4.8", "vhid": "253"}
@@ -55,6 +56,7 @@ def test_main_parses_tags_and_orders(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
     monkeypatch.setattr(logparse, "keeper_meta",
                         lambda: {"100_64_4_7": {"ip": "100.64.4.7", "vhid": "254"}})
+
     logparse.main()
     records = json.loads(capsys.readouterr().out)
 
@@ -112,6 +114,7 @@ def test_main_shows_rotated_lines_once_per_keeper(tmp_path, monkeypatch, capsys)
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
     monkeypatch.setattr(logparse, "keeper_meta",
                         lambda: {"100_64_4_7": {"ip": "100.64.4.7", "vhid": "254"}})
+
     logparse.main()
     records = json.loads(capsys.readouterr().out)
     assert [r["message"] for r in records] == ["current", "rotated"]
@@ -127,6 +130,7 @@ def test_clear_log_truncates_the_current_file_and_removes_rotations(tmp_path):
     (tmp_path / "carpvipdhcp-1_2_3_4.log.1").write_text("rotated\n")
     (tmp_path / "carpvipdhcp-1_2_3_4.log.2").write_text("rotated\n")
     (tmp_path / "carpvipdhcp-1_2_3_4.log.1.bak").write_text("kept by hand\n")
+
     subprocess.run(["sh", _CLEAR_LOG_SH], env={**os.environ, "CARPVIPDHCP_LOG_DIR": str(tmp_path)},
                    check=True)
     assert sorted(p.name for p in tmp_path.iterdir()) == [

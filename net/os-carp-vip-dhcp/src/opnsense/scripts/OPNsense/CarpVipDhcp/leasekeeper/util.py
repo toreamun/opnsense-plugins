@@ -11,6 +11,7 @@ import re
 import time
 
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+_PID_DIGITS = re.compile(r"[0-9]+")         # a pidfile's content, as the shell takes it
 _FS_UNSAFE = re.compile(r"[^A-Za-z0-9]")   # what a file name built from an address may not hold
 
 # Shared sentinel: a unique object distinct from every real value AND from None,
@@ -159,15 +160,19 @@ def mac2raw(m):
 
 
 def read_pid(path):
-    """The process id a pidfile records, or None: no file, unreadable, or not a
-    positive number. 0 and below are no process: kill(0, ...) reaches our process
-    group and kill(-1, ...) every process, so such a pid must never be probed."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            pid = int(f.read().strip())
-    except (OSError, ValueError):
+    """The process id a pidfile records, or None when there is no regular file there
+    (a FIFO would block the read) or it does not hold a positive decimal number --
+    trailing newlines aside, as the shell's $(cat) drops them; the shell's
+    carpvipdhcp_read_pid reads the same. 0 and below are no process: kill(0, ...)
+    reaches our process group and kill(-1, ...) every process. Any other read
+    failure raises OSError: a file we cannot read is no proof its process is gone,
+    so each caller decides what that means."""
+    if not os.path.isfile(path):
         return None
-    return pid if pid > 0 else None
+    with open(path, encoding="utf-8", errors="replace", newline="") as f:   # "\r" stays, as in the shell
+        text = f.read().rstrip("\n")
+    pid = int(text) if _PID_DIGITS.fullmatch(text) else 0
+    return pid or None
 
 
 def process_exists(pid):

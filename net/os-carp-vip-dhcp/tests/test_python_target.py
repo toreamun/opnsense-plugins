@@ -37,13 +37,28 @@ def test_pylint_checks_against_the_target():
     assert rc["MAIN"]["py-version"] == _target()
 
 
-def test_ci_installs_the_version_the_file_names():
+def _jobs():
+    """{job name: its lines, comments dropped} of the CI workflow."""
     with open(_WORKFLOW, encoding="utf-8") as f:
-        workflow = f.read()
-    setups = workflow.count("uses: actions/setup-python@")
-    assert setups > 0
-    assert workflow.count("python-version-file: '.python-version'") == setups
-    assert not re.search(r"^\s*python-version:", workflow, re.M), "a version written into the workflow"
+        lines = [line for line in f.read().splitlines() if not line.lstrip().startswith("#")]
+    jobs, name = {}, None
+    for line in lines[lines.index("jobs:") + 1:]:
+        if m := re.fullmatch(r"  ([\w-]+):\s*", line):
+            name = m.group(1)
+            jobs[name] = []
+        elif name:
+            jobs[name].append(line)
+    return jobs
+
+
+def test_every_ci_job_that_runs_python_installs_the_version_the_file_names():
+    python_jobs = {name: "\n".join(lines) for name, lines in _jobs().items()
+                   if re.search(r"\b(?:pip|pytest|pylint|pyright|flake8|python)\b", "\n".join(lines))}
+    assert {"python", "python-strict", "pytest"} <= set(python_jobs)
+    for name, job in python_jobs.items():
+        assert "uses: actions/setup-python@" in job, f"{name}: no setup-python, the runner's Python runs it"
+        assert "python-version-file: '.python-version'" in job, f"{name}: not the version the file names"
+        assert not re.search(r"^\s*python-version:", job, re.M), f"{name}: a version written into the job"
 
 
 def test_ci_runs_the_suite_on_the_target():

@@ -7,6 +7,7 @@ the writer writes, so a token renamed on one side fails.
 # pylint: disable=missing-function-docstring
 import os
 import re
+import shutil
 
 import pytest
 
@@ -45,14 +46,16 @@ def _php_tokens():
     # The literals the banner searches a heartbeat for: strpos($content, '...') and
     # preg_match('/.../', $content).
     text = _read(_PHP)
-    literals = re.findall(r"strpos\(\$content, '([^']*)'", text) + \
-        re.findall(r"preg_match\('/([^/]*)/', \$content", text)
+    literals = re.findall(r"strpos\(\$content, (?:'([^']*)'|\"([^\"]*)\")", text) + \
+        re.findall(r"preg_match\((?:'|\")/([^/]*)/(?:'|\"), \$content", text)
+    literals = [part for found in literals for part in (found if isinstance(found, tuple) else (found,)) if part]
     return _literal_tokens(literals)
 
 
 def _hook_tokens():
-    # The case patterns the hook matches a heartbeat with: *" token=..."*
-    return _literal_tokens(re.findall(r'\*"([^"]*)"\*', _read(_HOOK)))
+    # The case patterns the hook matches a heartbeat with: *" token=..."* or *TOKEN*
+    text = _read(_HOOK)
+    return _literal_tokens(re.findall(r'\*"([^"]*)"\*', text) + re.findall(r"\*([A-Z]{3,})\*", text))
 
 
 def _literal_tokens(literals):
@@ -100,6 +103,7 @@ def test_status_reads_the_line_the_writer_writes():
     assert (mismatch["mismatch"], mismatch["mismatch_got"], mismatch["mismatch_want"]) == (True, "192.0.2.9", VIP)
 
 
+@pytest.mark.skipif(not shutil.which("sh") and os.environ.get("CI") != "true", reason="needs a POSIX sh")
 @pytest.mark.parametrize("line, code", [
     (heartbeat_line(_hb(config_error=False)), 0),                       # master holding its lease
     (heartbeat_line(_hb(config_error=False, demote_ok=True)), 1),       # asks for the demotion

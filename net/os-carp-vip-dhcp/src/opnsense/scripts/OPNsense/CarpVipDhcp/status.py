@@ -37,7 +37,10 @@ ARP_CONFIRM_FLOOR = 90
 
 def pid_alive(path):
     """The live pid recorded in the pidfile, or None (absent, unreadable or stale)."""
-    pid = read_pid(path)
+    try:
+        pid = read_pid(path)
+    except OSError:
+        return None
     return pid if pid is not None and process_exists(pid) else None
 
 

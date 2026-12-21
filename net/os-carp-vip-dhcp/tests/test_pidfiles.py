@@ -76,8 +76,9 @@ _KEEPERCONF_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", 
 
 
 @pytest.mark.parametrize("content, pid", [
-    ("4242\n", "4242"), ("4242", "4242"), ("0\n", None), ("-1\n", None), ("00\n", None),
-    ("", None), ("abc\n", None), ("12 34\n", None), (None, None),
+    ("4242\n", 4242), ("4242", 4242), ("007\n", 7), ("0\n", None), ("-1\n", None), ("00\n", None),
+    ("", None), ("abc\n", None), ("12 34\n", None), ("+4242\n", None), ("4_242\n", None),
+    (" 4242\n", None), ("4242\r\n", None), (None, None),
 ], ids=repr)
 def test_the_shell_reads_a_pidfile_as_python_does(tmp_path, content, pid):
     if not shutil.which("sh"):
@@ -87,5 +88,28 @@ def test_the_shell_reads_a_pidfile_as_python_does(tmp_path, content, pid):
         pidfile.write_text(content)
     res = subprocess.run(["sh", "-c", '. "$1"; carpvipdhcp_read_pid "$2"', "sh", _KEEPERCONF_SH, str(pidfile)],
                          capture_output=True, text=True, check=False)
-    assert (res.stdout if res.returncode == 0 else None) == pid
-    assert (util.read_pid(str(pidfile)) is None) == (pid is None)
+    assert (int(res.stdout) if res.returncode == 0 else None) == pid
+    assert util.read_pid(str(pidfile)) == pid
+
+
+def test_an_unreadable_dhclient_pidfile_still_refuses_the_rewrite(tmp_path, monkeypatch):
+    # A pidfile there that cannot be read is no proof the DHCP client is gone: refuse,
+    # as before the shared reader (only a missing file or garbage reads as no client).
+    pidfile = tmp_path / "x.vtnet0.pid"
+    pidfile.write_text("4242\n")
+
+    def denied(*_a, **_k):
+        raise PermissionError
+    monkeypatch.setattr(util, "open", denied, raising=False)
+    assert _dhclient_alive(str(pidfile), monkeypatch) is True
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
+def test_the_shell_does_not_block_on_a_pidfile_that_is_no_file(tmp_path):
+    if not shutil.which("sh"):
+        pytest.skip("needs a POSIX sh")
+    fifo = tmp_path / "x.pid"
+    os.mkfifo(fifo)
+    res = subprocess.run(["sh", "-c", '. "$1"; carpvipdhcp_read_pid "$2"', "sh", _KEEPERCONF_SH, str(fifo)],
+                         capture_output=True, text=True, check=False, timeout=5)
+    assert res.returncode != 0 and res.stdout == ""

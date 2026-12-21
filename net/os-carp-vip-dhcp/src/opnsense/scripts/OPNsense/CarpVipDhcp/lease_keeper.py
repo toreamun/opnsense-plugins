@@ -149,7 +149,10 @@ def acquire_pidfile(path):
             # Unreadable or garbage content (None) is stale. A live process -- also one
             # another user owns, which we may not signal -- holds the file: removing it
             # would let a second instance start, so exit instead.
-            old = read_pid(path)
+            try:
+                old = read_pid(path)
+            except OSError:
+                old = None
             if old is not None and process_exists(old):
                 LOG.error("already running (pid %d, %s) -- exiting", old, path)
                 sys.exit(ExitCode.ALREADY_RUNNING)

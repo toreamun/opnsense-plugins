@@ -14,31 +14,34 @@ import pytest
 _PLUGIN = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _SCRIPTS = "src/opnsense/scripts/OPNsense/CarpVipDhcp"
 
-# name: (pattern, files that may hold it, why)
+# name: (pattern, {file that may hold it: how many lines there}, the one place per language)
 SEAMS = {
     "keeper id mapping": (
-        re.compile(r"\[\^A-Za-z0-9\]|tr -c 'A-Za-z0-9'"),
-        {f"{_SCRIPTS}/leasekeeper/util.py", f"{_SCRIPTS}/keeperconf.sh",
-         "src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/KeeperFiles.php"},
+        re.compile(r"\[\^(?:A-Za-z0-9|a-zA-Z0-9|A-Za-z\\d|a-zA-Z\\d)\]|tr -c ['\"]?(?:A-Za-z0-9|a-zA-Z0-9)"),
+        {f"{_SCRIPTS}/leasekeeper/util.py": 1, f"{_SCRIPTS}/keeperconf.sh": 1,
+         "src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/KeeperFiles.php": 1},
         "keeperconf.keeper_id, carpvipdhcp_id, KeeperFiles::id"),
     "keeper run file names": (
         re.compile(r"carpvipdhcp-\S*\.(?:child\.pid|pid|hb)\b"          # a name with its kind
                    r"|carpvipdhcp-(?:%s|\{\$?\w+\}|\$\{\w+\})\.(?:%s|\{\$?\w+\}|\$\{\w+\})"  # id.kind
-                   r"|carpvipdhcp-'\s*\..*'\.(?:child\.pid|pid|hb)'"),          # PHP '...' . $id . '.hb'
-        {f"{_SCRIPTS}/keeperconf.py", f"{_SCRIPTS}/keeperconf.sh",
-         "src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/KeeperFiles.php",
+                   r"|carpvipdhcp-[\"']\s*[.+]"),                      # a name joined by concatenation
+        {f"{_SCRIPTS}/keeperconf.py": 1, f"{_SCRIPTS}/keeperconf.sh": 1,
+         "src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/KeeperFiles.php": 1,
          # Runs after the package's files are gone, so it cannot source keeperconf.sh.
-         "+POST_DEINSTALL.post"},
+         "+POST_DEINSTALL.post": 1},
         "keeperconf.run_file, carpvipdhcp_run_file, KeeperFiles::runFile"),
     "process liveness probe": (
         # kill(pid, 0) in Python; in the shell, the digit check of a pid read from a
-        # pidfile (rc.d's check of a parent pid from ps has its own form, ''|0|1|...).
-        re.compile(r"os\.kill\([^)]*,\s*0\)|''\s*\|\s*\*\[!0-9\]\*"),
-        {f"{_SCRIPTS}/leasekeeper/util.py", f"{_SCRIPTS}/keeperconf.sh"},
+        # pidfile, or kill -0 straight on a command substitution (rc.d's check of a
+        # parent pid from ps has its own form, ''|0|1|...).
+        re.compile(r"os\.kill\(.*,\s*0\s*\)|''\s*\|\s*\*\[!0-9\]\*|kill -0 \"?\$\("),
+        {f"{_SCRIPTS}/leasekeeper/util.py": 1, f"{_SCRIPTS}/keeperconf.sh": 1},
         "util.read_pid + util.process_exists, carpvipdhcp_read_pid"),
 }
 
-_COMMENT = ("#", "//", "*", "/*")
+# A comment line is not code. PHP's doc comments continue with "*"; in the shell a
+# line starting with "*" is a case arm, and code.
+_COMMENT = {".php": ("//", "#", "/*", "*"), ".inc": ("//", "#", "/*", "*")}
 
 
 def _sources():
@@ -52,25 +55,31 @@ def _sources():
                     lines = f.read().splitlines()
             except (UnicodeDecodeError, IsADirectoryError):
                 continue
-            yield os.path.relpath(path, _PLUGIN), lines
+            yield os.path.relpath(path, _PLUGIN).replace(os.sep, "/"), lines
 
 
 def copies(pattern):
-    """(file, line number) of every code line in the plugin that matches `pattern`."""
-    return [(rel, n) for rel, lines in _sources() for n, line in enumerate(lines, 1)
-            if not line.strip().startswith(_COMMENT) and pattern.search(line)]
+    """{file: lines} of every code line in the plugin that matches `pattern`."""
+    found = {}
+    for rel, lines in _sources():
+        comment = _COMMENT.get(os.path.splitext(rel)[1], ("#",))
+        n = sum(1 for line in lines if not line.strip().startswith(comment) and pattern.search(line))
+        if n:
+            found[rel] = n
+    return found
 
 
 @pytest.mark.parametrize("name", sorted(SEAMS))
 def test_a_seam_has_one_place_per_language(name):
     pattern, allowed, places = SEAMS[name]
-    stray = [f"{rel}:{n}" for rel, n in copies(pattern) if rel not in allowed]
+    stray = {rel: n for rel, n in copies(pattern).items() if rel not in allowed}
     assert not stray, f"{name} outside its one place per language ({places}): {stray}"
 
 
 @pytest.mark.parametrize("name", sorted(SEAMS))
-def test_every_allowed_place_still_holds_its_seam(name):
-    # An allowed file that no longer matches means the pattern drifted from the code
-    # and would no longer see a copy.
+def test_each_place_holds_its_seam_once(name):
+    # A second copy inside an allowed file fails, and so does an allowed file that no
+    # longer matches: the pattern would have drifted from the code.
     pattern, allowed, _places = SEAMS[name]
-    assert {rel for rel, _n in copies(pattern)} == allowed
+    found = copies(pattern)
+    assert {rel: found.get(rel, 0) for rel in allowed} == allowed

@@ -26,6 +26,8 @@ function check($cond, $what)
 
 $spec = json_decode(file_get_contents(__DIR__ . '/../keeper_files_cases.json'), true);
 check(KeeperFiles::RUN_DIR === $spec['run_dir'], 'the run directory');
+check(count($spec['cases']) >= 5, 'the cases are there');
+check(array_keys($spec['kinds']) === ['pid', 'child.pid', 'hb'], 'every kind is there');
 foreach ($spec['cases'] as $case) {
     $id = KeeperFiles::id($case['request']);
     check($id === $case['id'], "id of '{$case['request']}': got '{$id}'");

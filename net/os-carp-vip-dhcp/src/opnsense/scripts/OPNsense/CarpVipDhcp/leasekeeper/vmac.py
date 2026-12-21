@@ -251,7 +251,10 @@ def _patch_module_loaded():
 def _dhclient_running(iface):
     """True when OPNsense's DHCP client runs on `iface`: its pid file names a live
     process. The lease files under /var/db are no signal (stale ones remain)."""
-    pid = read_pid(_DHCLIENT_PID.format(iface))
+    try:
+        pid = read_pid(_DHCLIENT_PID.format(iface))
+    except OSError:
+        return True        # there but unreadable: no proof the client is gone
     return pid is not None and process_exists(pid)
 
 

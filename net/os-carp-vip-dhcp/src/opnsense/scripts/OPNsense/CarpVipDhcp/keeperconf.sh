@@ -16,7 +16,8 @@
 # names, and tests/test_seams.py keeps the shell to this one copy.
 
 # The run directory, shared with vmac.sh (same variable, same default); a test may
-# point it elsewhere.
+# point it elsewhere. It must hold no whitespace or glob character: callers expand
+# carpvipdhcp_run_file '*' unquoted, as a glob.
 : "${CARPVIPDHCP_RUN:=/var/run}"
 
 # carpvipdhcp_id <request>: the keeper's filesystem-safe id, every character but
@@ -35,12 +36,13 @@ carpvipdhcp_run_file()
 }
 
 # carpvipdhcp_read_pid <pidfile>: print the process id the file records; fail, printing
-# nothing, when there is no file or it does not hold a positive decimal number. 0 and
+# nothing, when there is no regular file or it does not hold a positive decimal number. 0 and
 # below are no process: kill -0 0 reaches our process group and kill -0 -1 every
 # process. The Python counterpart is util.read_pid (tests/test_pidfiles.py). A
 # subshell body, so its variable does not leak into the caller.
 carpvipdhcp_read_pid()
 (
+    [ -f "$1" ] || return 1          # absent, or no regular file (a FIFO would block cat)
     pid=$(cat "$1" 2>/dev/null) || return 1
     case "${pid}" in ''|*[!0-9]*) return 1 ;; esac
     [ "${pid}" -gt 0 ] 2>/dev/null || return 1

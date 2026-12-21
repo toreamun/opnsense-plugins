@@ -5,6 +5,7 @@ tests/test_seams.py keeps each language to its one copy.
 # pylint: disable=missing-function-docstring
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -44,6 +45,15 @@ def test_python_and_the_shell_name_a_run_file_alike(case, kind, path):
     assert _sh(f"carpvipdhcp_run_file '{case['id']}' '{kind}'") == path
 
 
+def test_the_cases_cover_every_kind():
+    assert len(SPEC["cases"]) >= 5
+    assert set(SPEC["kinds"]) == {"pid", "child.pid", "hb"}
+
+
 def test_the_run_directory_is_the_same():
     assert keeperconf.RUN_DIR == SPEC["run_dir"]
     assert _sh('printf %s "${CARPVIPDHCP_RUN}"') == SPEC["run_dir"]
+
+    # The shell expands run_file '*' unquoted as a glob: the directory must hold no
+    # whitespace or glob character (keeperconf.sh).
+    assert re.fullmatch(r"[A-Za-z0-9/._-]+", SPEC["run_dir"])

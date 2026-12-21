@@ -312,15 +312,15 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             nudge = (self._nudge.last_nudge, self._nudge.last_reply, self._nudge_target())
         write_heartbeat(self._cfg.hbfile, heartbeat_line(Heartbeat(
             now=now, bound=self._held_address(), lease=self._dhcp.binding.lease_secs,
-            t1=t1, t2=t2, src=src, master=self._role.was_master, demote_ok=self._demote_ok(time.monotonic()),
+            t1=t1, t2=t2, src=src, master=self._role.was_master, demote_now=self._should_demote(time.monotonic()),
             nudge=nudge, pcperr=self._capture.vlan_pcp_error,
             config_error=self._config_error is not None, vmac=self._vmac.status())))
 
-    def _demote_ok(self, now):
-        """The demote_ok heartbeat token: bridges the current binding (a lease is held)
+    def _should_demote(self, now):
+        """The demote_now heartbeat token: bridges the current binding (a lease is held)
         to the RoleWatcher, which owns the master-and-lease-less grace. `now` is the
         monotonic clock: a step of the wall clock neither ends nor extends the grace."""
-        return self._role.demote_ok(now, self._dhcp.binding.yiaddr is not None)
+        return self._role.should_demote(now, self._dhcp.binding.yiaddr is not None)
 
     def _on_carp_promote(self):
         """Promotion side effects, injected into RoleWatcher: re-teach the gateway's ARP
@@ -787,7 +787,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         earlier spell as master (the takeover hint, not reported as held; see
         _held_address) routes at once, a lease-less one after a single DORA.
         _maintain_step has already committed the backup role at its gate, so this
-        tick's heartbeat reflects master=0/demote_ok=0. A backup does not see the
+        tick's heartbeat reflects master=0/demote_now=0. A backup does not see the
         master renew the shared lease, so the age of the binding it keeps becomes
         unknown here (see DhcpClient.deadlines)."""
         self._dhcp.binding.acquired_at = None
@@ -819,7 +819,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # (a missed or coalesced SIGUSR2) is acted on now instead of being lost until
         # the node next binds. self._role.poll fires the promotion side effects (the
         # early-renew latch, the failover nudge, the route resync) and updates the role
-        # so this step's heartbeat, demote_ok and the transmit gate all key
+        # so this step's heartbeat, demote_now and the transmit gate all key
         # off the true role (a demotion needs no side effect here: the early-renew latch
         # is role-gated inert, see RoleWatcher.renew_pending). A long _acquire_step never returns
         # to the loop head to do this, so an unbound promoted master would otherwise

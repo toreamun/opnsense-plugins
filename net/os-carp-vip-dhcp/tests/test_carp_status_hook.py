@@ -28,8 +28,8 @@ pytestmark = pytest.mark.skipif(not _HAS_SH and not _UNDER_CI, reason="needs a P
 VIP = "100.64.4.7"
 HB_NAME = "carpvipdhcp-100_64_4_7.hb"
 NOW = int(time.time())
-BOUND_MASTER = f"{NOW} bound={VIP} lease=1800 t1=900 t2=1575 src=derived master=1 demote_ok=0\n"
-BACKUP = f"{NOW} bound=- lease=1800 t1=900 t2=1575 src=derived master=0 demote_ok=0\n"
+BOUND_MASTER = f"{NOW} bound={VIP} lease=1800 t1=900 t2=1575 src=derived master=1 demote_now=0\n"
+BACKUP = f"{NOW} bound=- lease=1800 t1=900 t2=1575 src=derived master=0 demote_now=0\n"
 
 
 def _posix(path):
@@ -100,8 +100,23 @@ def test_a_missing_heartbeat_demotes(tmp_path):
     assert _run(tmp_path, _record()) == 1
 
 
-def test_the_keeper_asking_for_the_demotion_demotes(tmp_path):
-    assert _run(tmp_path, _record(), BOUND_MASTER.replace("demote_ok=0", "demote_ok=1")) == 1
+@pytest.mark.parametrize("hb,code", [
+    # The keeper's word decides, also where the role-and-lease fallback would answer
+    # the opposite: a bound master told to demote, a lease-less one told it may stay.
+    (f"{NOW} bound={VIP} lease=1800 t1=900 t2=1575 src=derived master=1 demote_now=1\n", 1),
+    (f"{NOW} bound=- lease=1800 t1=900 t2=1575 src=derived master=1 demote_now=0\n", 0),
+])
+def test_the_keepers_demote_now_token_decides(tmp_path, hb, code):
+    assert _run(tmp_path, _record(), hb) == code
+
+
+@pytest.mark.parametrize("hb,code", [
+    (f"{NOW} bound={VIP} lease=1800 t1=900 t2=1575 src=derived master=1 demote_ok=1\n", 1),
+    (f"{NOW} bound=- lease=1800 t1=900 t2=1575 src=derived master=1 demote_ok=0\n", 0),
+])
+def test_a_daemon_that_still_writes_demote_ok_is_obeyed_the_same_way(tmp_path, hb, code):
+    # During an upgrade the running daemon may be one that names the token demote_ok.
+    assert _run(tmp_path, _record(), hb) == code
 
 
 def test_a_mismatch_demotes_on_either_role(tmp_path):
@@ -122,7 +137,7 @@ def test_one_failed_keeper_among_several_demotes(tmp_path):
     (f"{NOW} bound=- lease=1800 t1=900 t2=1575 src=derived master=1\n", 1),
     (f"{NOW} bound=- lease=1800 t1=900 t2=1575 src=derived master=0\n", 0),
 ])
-def test_a_daemon_older_than_demote_ok_is_judged_by_its_role_and_lease(tmp_path, hb, code):
+def test_a_daemon_without_a_demote_token_is_judged_by_its_role_and_lease(tmp_path, hb, code):
     # During an upgrade a pre-1.14 daemon may still write the heartbeat.
     assert _run(tmp_path, _record(), hb) == code
 

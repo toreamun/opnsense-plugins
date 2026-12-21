@@ -167,7 +167,7 @@ LINK_POLL_STEP = 3         # while UNBOUND, poll interface carrier this often (s
 LINK_KICK_DEBOUNCE = 8     # min seconds between link-return re-DORA kicks (damps a flapping link)
 
 # How long a CARP master may be lease-less before the keeper judges it demote-worthy
-# (demote_ok heartbeat token, honoured by the CARP eligibility hook when demote=1). Long
+# (demote_now heartbeat token, honoured by the CARP eligibility hook when demote=1). Long
 # enough to cover a normal promotion acquire (INIT-REBOOT sub-1s, a DORA plus one backoff
 # retry: REPLY_TIMEOUT 4s + REDORA_MIN 10s .. REDORA_MAX 45s), so a just-promoted master is
 # never demoted mid-acquire; far below the operator-facing STALE/MAX_AGE thresholds.

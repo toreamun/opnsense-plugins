@@ -9,7 +9,7 @@ pidfile and heartbeat file. Output:
 
 The heartbeat file is written by lease_keeper.py in one of two forms:
     <epoch> bound=<ip> lease=<seconds> t1=<seconds> t2=<seconds> src=<server|derived>
-            [master=<0|1>] demote_ok=<0|1> [nudge=<epoch|0> arpok=<epoch|0> [gw=<ip>]]
+            [master=<0|1>] demote_now=<0|1> [nudge=<epoch|0> arpok=<epoch|0> [gw=<ip>]]
             [pcperr=<errno name>] [cfgerr=1]
     <epoch> MISMATCH got=<ip> want=<ip>
 """

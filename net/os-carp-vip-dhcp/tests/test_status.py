@@ -33,7 +33,7 @@ def test_parse_heartbeat_unbound():
 
 
 def test_parse_heartbeat_config_error():
-    text = "1783350773 bound=- lease=0 t1=0 t2=0 src=derived demote_ok=0 cfgerr=1\n"
+    text = "1783350773 bound=- lease=0 t1=0 t2=0 src=derived demote_now=0 cfgerr=1\n"
     assert status.parse_heartbeat_text(text)["config_error"] is True
     assert status.parse_heartbeat_text(text.replace(" cfgerr=1", ""))["config_error"] is False
 
@@ -45,7 +45,7 @@ def test_parse_heartbeat_config_error():
     (" vmac=unavailable:ngctl", "unavailable", "ngctl"),
     ("", None, None)])      # the option off: no token
 def test_parse_heartbeat_vmac_token(token, state, reason):
-    text = f"1783350773 bound=100.64.4.7 lease=1800 t1=900 t2=1575 src=server master=1 demote_ok=0{token}\n"
+    text = f"1783350773 bound=100.64.4.7 lease=1800 t1=900 t2=1575 src=server master=1 demote_now=0{token}\n"
     result = status.parse_heartbeat_text(text)
     assert (result["vmac_state"], result["vmac_reason"]) == (state, reason)
     assert result["bound_ip"] == "100.64.4.7"     # the other tokens still parse
@@ -92,7 +92,7 @@ def test_read_keepers_dhcp_options(tmp_path):
 
 
 def test_parse_heartbeat_vlan_priority_error():
-    text = "1783350773 bound=- lease=1800 t1=900 t2=1575 src=derived demote_ok=0 pcperr=EINVAL\n"
+    text = "1783350773 bound=- lease=1800 t1=900 t2=1575 src=derived demote_now=0 pcperr=EINVAL\n"
     assert status.parse_heartbeat_text(text)["vlan_pcp_error"] == "EINVAL"
     assert status.parse_heartbeat_text(text.replace(" pcperr=EINVAL", ""))["vlan_pcp_error"] is None
 

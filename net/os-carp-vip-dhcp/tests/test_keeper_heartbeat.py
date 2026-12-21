@@ -201,8 +201,8 @@ def test_hb_master_token_true_without_vhid(lk, tmp_path):
     assert " master=1" in hb.read_text()
 
 
-def test_hb_demote_ok_only_for_lease_less_master_past_grace(lk, tmp_path):
-    # demote_ok drives the CARP hook's demote=1 decision: set only for a master that
+def test_hb_demote_now_only_for_lease_less_master_past_grace(lk, tmp_path):
+    # demote_now drives the CARP hook's demote=1 decision: set only for a master that
     # has stayed lease-less past DEMOTE_GRACE, never for a backup or a bound master,
     # and a just-promoted master is spared during its acquire grace.
     hb = tmp_path / "hb"
@@ -212,28 +212,28 @@ def test_hb_demote_ok_only_for_lease_less_master_past_grace(lk, tmp_path):
     keeper._role.was_master = False
     keeper._dhcp.binding.yiaddr = None
     keeper._hb()
-    assert " demote_ok=0" in hb.read_text()
+    assert " demote_now=0" in hb.read_text()
     assert keeper._role._unbound_master_since is None
 
     # A just-promoted, still-acquiring master: lease-less but inside the grace.
     keeper._role.was_master = True
     keeper._hb()
-    assert " demote_ok=0" in hb.read_text()
+    assert " demote_now=0" in hb.read_text()
     assert keeper._role._unbound_master_since is not None
 
     # Still a lease-less master, now past the grace -> demote-worthy.
     keeper._role._unbound_master_since -= lk.DEMOTE_GRACE + 5
     keeper._hb()
-    assert " demote_ok=1" in hb.read_text()
+    assert " demote_now=1" in hb.read_text()
 
     # It finally binds -> the episode clears and it is no longer demote-worthy.
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     keeper._hb()
-    assert " demote_ok=0" in hb.read_text()
+    assert " demote_now=0" in hb.read_text()
     assert keeper._role._unbound_master_since is None
 
 
-def test_hb_demote_ok_resets_when_master_lost_within_grace(lk, tmp_path):
+def test_hb_demote_now_resets_when_master_lost_within_grace(lk, tmp_path):
     # A promote->demote flap must reset the clock: a node demoted back to backup is
     # not demote-worthy even though its unbound-master episode was already past grace.
     hb = tmp_path / "hb"
@@ -245,11 +245,11 @@ def test_hb_demote_ok_resets_when_master_lost_within_grace(lk, tmp_path):
     keeper._role._unbound_master_since -= lk.DEMOTE_GRACE + 5   # would demote as master...
     keeper._role.was_master = False                            # ...but it lost master first
     keeper._hb()
-    assert " demote_ok=0" in hb.read_text()
+    assert " demote_now=0" in hb.read_text()
     assert keeper._role._unbound_master_since is None
 
 
-def test_hb_demote_ok_zero_for_unknown_role(lk, tmp_path):
+def test_hb_demote_now_zero_for_unknown_role(lk, tmp_path):
     # Before the first CARP probe the role is unknown (None); a lease-less node with
     # an unknown role must never be judged demote-worthy (fail-safe direction).
     hb = tmp_path / "hb"
@@ -257,27 +257,27 @@ def test_hb_demote_ok_zero_for_unknown_role(lk, tmp_path):
     assert keeper._role.was_master is None
     keeper._dhcp.binding.yiaddr = None
     keeper._hb()
-    assert " demote_ok=0" in hb.read_text()
+    assert " demote_now=0" in hb.read_text()
     assert keeper._role._unbound_master_since is None
 
 
-def test_demote_ok_grace_boundary_is_exclusive(lk):
+def test_should_demote_grace_boundary_is_exclusive(lk):
     # The grace is exclusive (> DEMOTE_GRACE): exactly at the grace is still not
-    # demote-worthy, one instant past it is. Drives _demote_ok directly so the clock
+    # demote-worthy, one instant past it is. Drives _should_demote directly so the clock
     # is controlled rather than racing real time across two _hb calls.
     keeper = _keeper(lk, vhid=199)
     keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
     t0 = 1000.0
-    assert keeper._demote_ok(t0) is False                          # episode opens, within grace
-    assert keeper._demote_ok(t0 + lk.DEMOTE_GRACE) is False        # exactly at the grace: excluded
-    assert keeper._demote_ok(t0 + lk.DEMOTE_GRACE + 0.001) is True  # just past: demote-worthy
+    assert keeper._should_demote(t0) is False                          # episode opens, within grace
+    assert keeper._should_demote(t0 + lk.DEMOTE_GRACE) is False        # exactly at the grace: excluded
+    assert keeper._should_demote(t0 + lk.DEMOTE_GRACE + 0.001) is True  # just past: demote-worthy
 
 
-def test_maintain_step_demotion_publishes_backup_role_not_stale_demote_ok(lk, tmp_path, monkeypatch):
+def test_maintain_step_demotion_publishes_backup_role_not_stale_demote_now(lk, tmp_path, monkeypatch):
     # A lease-less master demoted to backup, first observed at _maintain_step's role
-    # gate, must publish master=0/demote_ok=0 in that step's heartbeat, not a stale
-    # master=1/demote_ok=1 carried over from the pre-demotion role (which would read as
+    # gate, must publish master=0/demote_now=0 in that step's heartbeat, not a stale
+    # master=1/demote_now=1 carried over from the pre-demotion role (which would read as
     # a backup asking the CARP hook to demote it). The gate commits the role first.
     hb = tmp_path / "hb"
     keeper = _keeper(lk, vhid=199, hbfile=str(hb))
@@ -290,7 +290,7 @@ def test_maintain_step_demotion_publishes_backup_role_not_stale_demote_ok(lk, tm
     keeper._maintain_step()
     content = hb.read_text()
     assert " master=0" in content
-    assert " demote_ok=0" in content
+    assert " demote_now=0" in content
     assert keeper._role.was_master is False
     assert keeper._role._unbound_master_since is None
 
@@ -356,8 +356,8 @@ def test_heartbeat_carries_the_vmac_token_only_while_the_option_is_on(lk, tmp_pa
 
 def test_heartbeat_line_renders_the_vmac_token(lk):
     base = {"now": 1, "bound": "100.64.4.7", "lease": 60, "t1": 30, "t2": 52, "src": "server",
-            "master": True, "demote_ok": False, "nudge": None, "pcperr": None, "config_error": False}
-    assert lk.heartbeat_line(lk.Heartbeat(**base)).rstrip().endswith("demote_ok=0")
+            "master": True, "demote_now": False, "nudge": None, "pcperr": None, "config_error": False}
+    assert lk.heartbeat_line(lk.Heartbeat(**base)).rstrip().endswith("demote_now=0")
     line = lk.heartbeat_line(lk.Heartbeat(**base, vmac="refused:hooks-taken"))
     assert line.rstrip().endswith(" vmac=refused:hooks-taken")
 
@@ -378,7 +378,7 @@ def test_a_wall_clock_step_forward_does_not_end_the_demote_grace(lk, tmp_path, m
 
     wall.now += 3600
     keeper._hb()
-    assert " demote_ok=0" in hb.read_text()
+    assert " demote_now=0" in hb.read_text()
 
 
 def test_a_wall_clock_step_back_does_not_extend_the_demote_grace(lk, tmp_path, monkeypatch):
@@ -392,4 +392,4 @@ def test_a_wall_clock_step_back_does_not_extend_the_demote_grace(lk, tmp_path, m
     keeper._role._unbound_master_since -= lk.DEMOTE_GRACE + 5   # the grace has passed...
     wall.now -= 3600                                      # ...and the clock was set back
     keeper._hb()
-    assert " demote_ok=1" in hb.read_text()
+    assert " demote_now=1" in hb.read_text()

@@ -24,7 +24,7 @@ class RoleWatcher:
     """Owns this keeper's CARP-role state: `was_master` (True/False, or None until the
     first definite probe), the early-renew latch (`renew_pending`/`take_renew`/
     `request_renew`/`cancel_renew`), and the unbound-as-master grace clock
-    (`demote_ok`). Transitions are driven by `poll()`."""
+    (`should_demote`). Transitions are driven by `poll()`."""
 
     def __init__(self, vhid, probe: "Callable[[], bool | None]",
                  on_promote: "Callable[[], None]", on_change: "Callable[[], None]"):
@@ -43,7 +43,7 @@ class RoleWatcher:
         self.was_master: "bool | None" = None if vhid else True
 
         # Raw latch / grace fields, managed through the methods below (renew_pending /
-        # take_renew / cancel_renew / demote_ok); private so a caller cannot bypass the
+        # take_renew / cancel_renew / should_demote); private so a caller cannot bypass the
         # role gate or shift the grace epoch by writing them directly.
         self._renew_asap = False
         self._unbound_master_since = None
@@ -137,7 +137,7 @@ class RoleWatcher:
         so it need not also renew immediately)."""
         self._renew_asap = False
 
-    def demote_ok(self, now, bound):
+    def should_demote(self, now, bound):
         """Whether a demote=1 keeper should now be demoted: it is the CARP master but has
         been unable to hold the requested lease (`bound` is False) for longer than
         DEMOTE_GRACE. A just-promoted master's normal acquire DORA falls inside the grace,

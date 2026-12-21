@@ -59,13 +59,19 @@ jobs:
       - run: pytest -q net/os-carp-vip-dhcp/tests
 
   php:
-    name: PHP (PSR-12 + syntax)
+    name: PHP ${{ matrix.php }} (PSR-12 + syntax)
     runs-on: ubuntu-latest
+    # The PHP of the supported OPNsense releases, as .php-versions names them
+    # (tests/test_php_target.py keeps the two the same): 26.1 runs 8.3, 26.7 runs 8.5.
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.5']
     steps:
       - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
+          php-version: ${{ matrix.php }}
           tools: composer
       - run: composer global require squizlabs/php_codesniffer
       - name: PSR-12

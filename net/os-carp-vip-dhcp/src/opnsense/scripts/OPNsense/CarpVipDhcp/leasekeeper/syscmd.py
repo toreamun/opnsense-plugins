@@ -1,5 +1,12 @@
 """One place the lease keeper runs system commands.
 
+The rest of the plugin asks for named operations (route_get, inet_routes,
+iface_inet, route_command, ngctl, sysctl, kmod_load, configctl_follow_update, ...)
+and never builds a command line: the program paths, their flags and, for the reads,
+the parsing of their output (via ifprobe and routeprobe) live here. The tests'
+command recorder and real-command guard sit at this seam, and a test keeps every
+other module from importing run, spawn or a program path.
+
 Every shell-out goes through here, argv only -- never a shell, so there is no
 injection surface -- in one of two named shapes:
 

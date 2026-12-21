@@ -552,7 +552,7 @@ def test_an_unreadable_graph_keeps_the_marker(lk, monkeypatch, tmp_path):
     fake = FakeNgctl(knobs=NgKnobs(ether_reads=0))
     monkeypatch.setattr(lk.subprocess, "run", fake.run)
     monkeypatch.setattr(vm, "_dhclient_running", lambda _iface: True)
-    monkeypatch.setattr(vm, "_LEFT_MARKER", str(tmp_path / "carpvipdhcp-vmac.left.{}"))
+    monkeypatch.setattr(vm, "_UNREMOVED_MARKER", str(tmp_path / "carpvipdhcp-vmac.left.{}"))
     marker = tmp_path / f"carpvipdhcp-vmac.left.{NODE}"
     marker.write_text("")
     e = _egress()
@@ -605,7 +605,7 @@ def test_a_confirmed_teardown_clears_the_marker_without_a_healthy_state(ng, monk
 def test_a_failed_teardown_leaves_the_marker(lk, monkeypatch, tmp_path):
     fake = FakeNgctl(knobs=NgKnobs(shutdown_lies=True))
     _use_fake_ngctl(lk, monkeypatch, fake)
-    monkeypatch.setattr(vm, "_LEFT_MARKER", str(tmp_path / "carpvipdhcp-vmac.left.{}"))
+    monkeypatch.setattr(vm, "_UNREMOVED_MARKER", str(tmp_path / "carpvipdhcp-vmac.left.{}"))
     fake.add_patch(NODE, "vtnet0", config=WANTED)
     marker = tmp_path / f"carpvipdhcp-vmac.left.{NODE}"
     e = _egress()
@@ -625,7 +625,7 @@ def test_a_failed_teardown_leaves_the_marker(lk, monkeypatch, tmp_path):
 
 
 def test_a_marker_that_cannot_be_written_never_raises(monkeypatch, tmp_path):
-    monkeypatch.setattr(vm, "_LEFT_MARKER", str(tmp_path / "missing" / "m.{}"))
+    monkeypatch.setattr(vm, "_UNREMOVED_MARKER", str(tmp_path / "missing" / "m.{}"))
     vm._set_marker(NODE)                 # no such directory: logged at debug, no raise
     vm._clear_marker(NODE)
     assert not (tmp_path / "missing").exists()

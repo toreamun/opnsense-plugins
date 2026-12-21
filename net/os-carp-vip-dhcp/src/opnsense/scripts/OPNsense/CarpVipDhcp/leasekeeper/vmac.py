@@ -56,7 +56,7 @@ _MODULES = ("ng_ether", "ng_patch")
 _NODE_PREFIX = "vmac_"
 _NODE_NAME_MAX = 31                       # NG_NODESIZ (32) less the terminating NUL
 _DHCLIENT_PID = "/var/run/dhclient.{}.pid"
-_LEFT_MARKER = "/var/run/carpvipdhcp-vmac.left.{}"   # a removal not confirmed (here or vmac.sh)
+_UNREMOVED_MARKER = "/var/run/carpvipdhcp-vmac.left.{}"   # a removal not confirmed (here or vmac.sh)
 _HOOK_IN = "in"                           # patch hook fed by the ether node's upper
 _HOOK_OUT = "out"                         # patch hook that feeds the ether node's lower
 _ETHER_HOOKS = ("upper", "lower")         # the ether node's hooks the graph takes
@@ -276,7 +276,7 @@ def _clear_marker(node):
     """Clear the marker for `node`: a confirmed build, a confirmed absence or a confirmed
     teardown by this keeper settles what the marker warns about."""
     try:
-        os.remove(_LEFT_MARKER.format(node))
+        os.remove(_UNREMOVED_MARKER.format(node))
     except OSError:
         pass
 
@@ -286,7 +286,7 @@ def _set_marker(node):
     could not confirm stays raised in the system status after the keeper is gone (a
     keeper removed by a per-keeper restart has no heartbeat the status reads)."""
     try:
-        with open(_LEFT_MARKER.format(node), "a", encoding="ascii"):
+        with open(_UNREMOVED_MARKER.format(node), "a", encoding="ascii"):
             pass
     except OSError as err:
         LOG.debug("vmac egress: could not leave the marker for %s: %s", node, err)

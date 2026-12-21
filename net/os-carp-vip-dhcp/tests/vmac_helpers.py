@@ -48,7 +48,7 @@ def _alone_on_the_interface(monkeypatch):
 def _ng(lk, monkeypatch, tmp_path):
     fake = FakeNgctl(ifaces=("vtnet0", "igb0.100"))
     _use_fake_ngctl(lk, monkeypatch, fake)
-    monkeypatch.setattr(vm, "_LEFT_MARKER", str(tmp_path / "carpvipdhcp-vmac.left.{}"))
+    monkeypatch.setattr(vm, "_UNREMOVED_MARKER", str(tmp_path / "carpvipdhcp-vmac.left.{}"))
     return fake
 
 

@@ -322,7 +322,7 @@ def test_bpf_dispatch_drops_rejected_tags_quietly(lk, caplog):
         cap._dispatch(_tagged(_dhcp_reply_frame(lk), vid=1))
         cap._dispatch(_tagged(_dhcp_reply_frame(lk))[:17])
     assert not frames["bootp"] and not frames["arp"]
-    assert not [r for r in caplog.records if "parse error" in r.getMessage()]
+    assert not [r for r in caplog.records if "decode error" in r.getMessage()]
 
 
 def test_bpf_send_dhcp_round_trips(lk):

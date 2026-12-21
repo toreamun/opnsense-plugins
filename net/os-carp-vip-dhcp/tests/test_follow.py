@@ -476,3 +476,89 @@ def test_a_wall_clock_set_back_does_not_hold_the_follow_throttle(lk, tmp_path, m
     keeper._follow._record_follow()
     wall.now -= 86400
     assert keeper._follow._throttled("RENEW", "follow") is False
+
+
+def _failing_follow_keeper(lk, tmp_path, monkeypatch, error):
+    """A follow keeper whose configctl launch raises `error`."""
+    keeper = _keeper(lk, follow=True)
+    keeper._follow._state_file = str(tmp_path / "follow_state")
+    keeper._dhcp.binding.server_id = "100.64.4.1"
+    keeper._dhcp.binding.yiaddr = "100.64.4.7"
+
+    def fail(*_a, **_k):
+        raise error
+    monkeypatch.setattr(lk.subprocess, "Popen", fail)
+    return keeper
+
+
+@pytest.mark.parametrize("failure", [(TypeError("a bug"), True), (OSError("fork/exec failed"), False)])
+def test_a_failed_follow_request_shows_a_traceback_only_for_a_bug(lk, tmp_path, monkeypatch, caplog, failure):
+    error, traceback = failure
+    keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, error)
+
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        assert keeper._follow.on_changed_address(
+            "100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is False   # still deferred
+
+    (line,) = [r for r in caplog.records if "follow_update request failed" in r.getMessage()]
+    assert bool(line.exc_info) is traceback
+
+
+@pytest.mark.parametrize("failure", [(TypeError("a bug"), True), (OSError("fork/exec failed"), False)])
+def test_a_failed_follow_retry_shows_a_traceback_only_for_a_bug(lk, tmp_path, monkeypatch, caplog, failure):
+    error, traceback = failure
+    keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, error)
+    att = keeper._follow._attempt
+    att.follow_from, att.follow_to = "100.64.4.7", "100.64.4.60"
+    att.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1
+
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        keeper._follow.watchdog()
+
+    (line,) = [r for r in caplog.records if "follow_update retry failed" in r.getMessage()]
+    assert bool(line.exc_info) is traceback
+
+
+def test_a_follow_that_keeps_failing_is_logged_once_per_window(lk, tmp_path, monkeypatch, caplog):
+    # A retry whose launch fails leaves the retry deadline where it was, so the
+    # watchdog tries again on every maintenance tick. The retries stay as they are
+    # (each reaches the launch); the re-driving and failure lines come once per window
+    # with a count of what they hid.
+    keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, OSError("fork/exec failed"))
+    clock = {"now": 5000.0}
+    monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
+    att = keeper._follow._attempt
+    att.follow_from, att.follow_to = "100.64.4.7", "100.64.4.60"
+    att.fired_at = clock["now"] - lk.FOLLOW_RETRY_DEADLINE - 1
+
+    launches = []
+
+    def fail(*_a, **_k):
+        launches.append(1)
+        raise OSError("fork/exec failed")
+    monkeypatch.setattr(lk.subprocess, "Popen", fail)
+
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        for _ in range(3):
+            keeper._follow.watchdog()                 # three ticks, three retries
+        clock["now"] += lk.FOLLOW_FAIL_LOG_INTERVAL + 1
+        keeper._follow.watchdog()
+
+    assert len(launches) == 4
+    for text in ("follow_update retry failed", "not applied within"):
+        lines = [r.getMessage() for r in caplog.records if text in r.getMessage()]
+        assert len(lines) == 2 and "(+2 more suppressed)" in lines[1], text
+
+
+def test_a_failed_request_does_not_hide_a_failed_retry(lk, tmp_path, monkeypatch, caplog):
+    keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, OSError("fork/exec failed"))
+
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True)
+        att = keeper._follow._attempt
+        att.follow_from, att.follow_to = "100.64.4.7", "100.64.4.60"
+        att.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1
+        keeper._follow.watchdog()
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("request failed" in m for m in messages) and any("retry failed" in m for m in messages)

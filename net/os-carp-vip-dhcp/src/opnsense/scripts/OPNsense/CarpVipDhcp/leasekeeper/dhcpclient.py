@@ -11,11 +11,11 @@ from typing import Callable
 
 from .constants import (
     LOGGER_NAME,
-    ACK, ATTEMPT_BACKOFF_CAP, BROADCAST_FLAG, CLIENT_ID_MAC, DEFAULT_LEASE, DhcpOpt, DhcpOptName,
+    ACK, ATTEMPT_BACKOFF_CAP, BROADCAST_FLAG, BUG_TRACE_INTERVAL, CLIENT_ID_MAC, DEFAULT_LEASE, DhcpOpt, DhcpOptName,
     DORA_ATTEMPTS_PER_STEP, HTYPE_ETHERNET, IPV4_BROADCAST, LEASE_TIME_FLOOR, MIN_T1, NAK, OFFER, Phase,
     REBIND_MARGIN, REBOOT_ATTEMPTS, RENEW_ATTEMPTS, RENEW_TIMEOUT, REPLY_LOG_INTERVAL, REPLY_TIMEOUT,
     SEND_RETRY_DELAY, SendMsgType, T1_FACTOR, T2_FACTOR, TimingSource)
-from .util import jittered, mask_to_bits, new_xid, RateLimit, sane_ipv4, mac_to_bytes
+from .util import is_bug, jittered, mask_to_bits, new_xid, RateLimit, sane_ipv4, mac_to_bytes
 from .wire import DhcpReply, DhcpSend, dhcp_options, fmt_reply, msg_text, request_list
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -216,6 +216,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._unordered_timers = None    # the (lease, T1, T2) last reported as out of order
         self._no_lease_logged = False    # an ACK without a usable option 51, logged once
         self.round = RenewalRound()      # the current renewal round (see renew())
+        self._bug_traces = RateLimit(BUG_TRACE_INTERVAL)
         self._awaiting = False           # a request is out and its reply wait has not ended
         self._answered = False           # the last request sent got its reply
 
@@ -283,6 +284,13 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             return
         self._rx = rx
         self._reply_ready.set()
+
+    def _traces_bug(self, err):
+        """exc_info for the log line of a failed send: True for a bug (see is_bug), at
+        most once per BUG_TRACE_INTERVAL for this client (an OSError uses none of it).
+        Every failed send keeps its own line; a bug in the encoder fails the same way
+        on each attempt, so its traceback is not repeated."""
+        return is_bug(err) and self._bug_traces.take()[0]
 
     def _send_dhcp(self, mtype, extra, ciaddr="0.0.0.0"):
         # ciaddr is set for RENEW/REBIND (the client already owns the address);
@@ -531,7 +539,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 self._send_dhcp(SendMsgType.DISCOVER, extra)
             except Exception as e:  # pylint: disable=broad-exception-caught
                 LOG.warning("DHCP DISCOVER send failed (attempt %d, xid 0x%08x): %s",
-                            attempt, self.xid, e)
+                            attempt, self.xid, e, exc_info=self._traces_bug(e))
                 self._pause(SEND_RETRY_DELAY)
                 continue
 
@@ -568,7 +576,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 )
             except Exception as e:  # pylint: disable=broad-exception-caught
                 LOG.warning("DHCP REQUEST send failed (attempt %d, xid 0x%08x): %s",
-                            attempt, self.xid, e)
+                            attempt, self.xid, e, exc_info=self._traces_bug(e))
                 self._pause(SEND_RETRY_DELAY)
                 continue
 
@@ -618,7 +626,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 self._send_dhcp(SendMsgType.REQUEST, extra)
             except Exception as e:  # pylint: disable=broad-exception-caught
                 LOG.warning("DHCP INIT-REBOOT send failed (attempt %d, xid 0x%08x): %s",
-                            attempt, self.xid, e)
+                            attempt, self.xid, e, exc_info=self._traces_bug(e))
                 self._pause(SEND_RETRY_DELAY)
                 continue
 
@@ -681,7 +689,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             except Exception as e:  # pylint: disable=broad-exception-caught
                 self.round.send_failures += 1
                 LOG.warning("DHCP %s send failed (xid 0x%08x, ciaddr %s): %s",
-                            phase, self.xid, yiaddr, e)
+                            phase, self.xid, yiaddr, e, exc_info=self._traces_bug(e))
                 return False
 
             wait = RENEW_TIMEOUT if expiry_at is None else min(RENEW_TIMEOUT, expiry_at - time.monotonic())
@@ -744,7 +752,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             LOG.info("DHCP RELEASE of %s sent (server %s)", yiaddr, server or "broadcast")
         except Exception as e:  # pylint: disable=broad-exception-caught
             LOG.warning("DHCP RELEASE of %s failed (server %s): %s",
-                        yiaddr, server or "broadcast", e)
+                        yiaddr, server or "broadcast", e, exc_info=self._traces_bug(e))
 
     def deadlines(self):
         """(t1_at, t2_at, expiry_at) on the monotonic clock, counted from the REQUEST

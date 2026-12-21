@@ -265,6 +265,7 @@ class DefaultRouteReconciler:
         # debounced by the caller -- a single transient miss must not read False,
         # or a healthy master would flap its default (see the README).
         self._liveness_probe = liveness_probe
+        self._probe_fail_log = RateLimit(RECONCILE_LOG_INTERVAL)
 
         # Last (want, gateway) we logged, so a steady desired state is confirmed
         # once at INFO then repeats at DEBUG (see log_at / UNSET).
@@ -449,7 +450,9 @@ class DefaultRouteReconciler:
         try:
             return self._liveness_probe() is False
         except Exception:  # pylint: disable=broad-exception-caught
-            # A broken liveness probe must not block routing.
+            # A broken liveness probe must not block routing, nor break unseen.
+            self._probe_fail_log.emit(LOG.warning, "liveness probe failed -- not blocking the default route",
+                                      exc_info=True)
             return False
 
     # ---- FIB operations (idempotent, error-tolerant, main-loop only) ----

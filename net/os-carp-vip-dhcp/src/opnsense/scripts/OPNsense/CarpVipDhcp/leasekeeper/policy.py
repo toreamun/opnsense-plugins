@@ -10,10 +10,10 @@ from typing import Callable
 
 from .constants import (
     LOGGER_NAME,
-    ARP_NUDGE_MIN, ArpOp, FOLLOW_RETRY_DEADLINE, MIN_FOLLOW_INTERVAL,
+    ARP_NUDGE_MIN, ArpOp, FOLLOW_FAIL_LOG_INTERVAL, FOLLOW_RETRY_DEADLINE, MIN_FOLLOW_INTERVAL,
     NUDGE_FAIL_LOG_INTERVAL, Phase)
 from .util import (
-    UNSET, RateLimit, atomic_write, fs_safe, in_subnet, mask_to_bits, same_address_scope, sane_ipv4,
+    UNSET, RateLimit, atomic_write, fs_safe, in_subnet, is_bug, mask_to_bits, same_address_scope, sane_ipv4,
     usable_gateway)
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -104,7 +104,8 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
         except Exception as e:  # pylint: disable=broad-exception-caught
             # A persistently failing send stays periodically visible (throttled with
             # a suppressed count), not spammed every interval nor latched silent.
-            self._nudge_fail_log.emit(LOG.warning, "ARP nudge failed (target %s): %s", gateway, e)
+            self._nudge_fail_log.emit(LOG.warning, "ARP nudge failed (target %s): %s", gateway, e,
+                                      exc_info=is_bug(e))
 
     def on_arp_reply(self, frame, yiaddr, gateway):
         """Stamp last_reply when the gateway answers our nudge -- a reachability
@@ -207,6 +208,13 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         self._renew = hooks.renew          # early renew, to confirm a changed network
 
         self._attempt = _FollowAttempt()   # the in-flight follow (watchdog re-drive state)
+
+        # A retry whose launch fails is tried again on the next tick: its lines are
+        # throttled, the retries are not. A re-drive due by the deadline comes at most
+        # once per FOLLOW_RETRY_DEADLINE, so that window hides only the failed ones.
+        self._request_fail_log = RateLimit(FOLLOW_FAIL_LOG_INTERVAL)
+        self._retry_fail_log = RateLimit(FOLLOW_FAIL_LOG_INTERVAL)
+        self._redrive_log = RateLimit(FOLLOW_RETRY_DEADLINE)
 
         # Throttle state, keyed by chaddr so it survives the follow-induced
         # restart (the target-keyed runtime paths change on every follow).
@@ -464,7 +472,8 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             LOG.info("requested CARP VIP update %s -> %s", self.target, new_ip)
             return True
         except Exception as e:  # pylint: disable=broad-exception-caught
-            LOG.error("follow_update request failed: %s -- deferring to the next renewal", e)
+            self._request_fail_log.emit(LOG.error, "follow_update request failed: %s -- deferring to the next renewal",
+                                        e, exc_info=is_bug(e))
             return False
 
     def _dispatch_and_arm_retry(self, old_ip, new_ip):
@@ -499,16 +508,16 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                           tail, NET_REDRIVE_LIMIT + 1)
                 self._attempt = _FollowAttempt()
                 return
-            LOG.warning("network update for %s (%s) not applied within %ds -- re-driving",
-                        att.follow_to, tail, FOLLOW_RETRY_DEADLINE)
+            self._redrive_log.emit(LOG.warning, "network update for %s (%s) not applied within %ds -- re-driving",
+                                   att.follow_to, tail, FOLLOW_RETRY_DEADLINE)
         else:
-            LOG.warning("follow %s -> %s not applied within %ds -- re-driving",
-                        att.follow_from, att.follow_to, FOLLOW_RETRY_DEADLINE)
+            self._redrive_log.emit(LOG.warning, "follow %s -> %s not applied within %ds -- re-driving",
+                                   att.follow_from, att.follow_to, FOLLOW_RETRY_DEADLINE)
 
         try:
             self._dispatch_and_arm_retry(att.follow_from, att.follow_to)
         except Exception as e:  # pylint: disable=broad-exception-caught
-            LOG.error("follow_update retry failed: %s", e)
+            self._retry_fail_log.emit(LOG.error, "follow_update retry failed: %s", e, exc_info=is_bug(e))
 
     def observe(self, rx):
         """Record a peer-ACK observation (capture thread; a lone ref-assign);

@@ -208,3 +208,20 @@ def test_nudge_send_failure_warns_are_throttled(lk, monkeypatch, caplog):
         n.maybe_nudge("100.64.4.7", "100.64.4.1")         # window passed -> warns again
 
     assert len([r for r in caplog.records if "ARP nudge failed" in r.getMessage()]) == 2
+
+
+@pytest.mark.parametrize("failure", [(TypeError("a bug"), True), (OSError("send failed"), False)])
+def test_a_failed_nudge_send_shows_a_traceback_only_for_a_bug(lk, caplog, failure):
+    # The nudge keeps running past any failure, but a bug must not read like a send
+    # that the network refused: it carries its traceback, an expected OSError does not.
+    error, traceback = failure
+
+    def fail(*_a):
+        raise error
+    n = _nudge(lk, fail)
+
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        n.maybe_nudge("100.64.4.7", "100.64.4.1")
+
+    (line,) = [r for r in caplog.records if "ARP nudge failed" in r.getMessage()]
+    assert bool(line.exc_info) is traceback

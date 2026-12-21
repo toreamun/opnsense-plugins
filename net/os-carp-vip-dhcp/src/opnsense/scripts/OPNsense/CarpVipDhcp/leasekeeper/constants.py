@@ -178,9 +178,19 @@ CAPTURE_WARMUP = 0.5       # let the capture thread attach before the first send
 LOOP_ERROR_BACKOFF = 10    # wait after an unexpected main-loop error before retrying
 
 # Logging rate limits (seconds).
-# Min gap between WAN-untrusted parse-error DEBUG lines, so a malformed/spoof
-# storm cannot churn the log rotation.
+# Min gap between two "bpf frame decode error" warnings: an error the decoders let
+# escape may hit every frame, or be triggered by crafted WAN frames, and must not
+# churn the log rotation.
 PARSE_ERROR_LOG_INTERVAL = 10
+
+# Min gap between two tracebacks of a bug in a DHCP send, per client: every failed
+# send still logs its line, only the traceback is held back (a bug in the encoder
+# fails the same way on each attempt).
+BUG_TRACE_INTERVAL = 300
+
+# Min gap between two "follow_update request failed" lines, and between two "retry
+# failed" lines: a retry whose launch fails is tried again on the next maintenance tick.
+FOLLOW_FAIL_LOG_INTERVAL = 300
 LEASE_PULSE_INTERVAL = 3600    # emit a throttled "lease healthy" INFO pulse at most this often while bound
 
 # Steady-state default-route decision (owning / no-default) is DEBUG-logged at most

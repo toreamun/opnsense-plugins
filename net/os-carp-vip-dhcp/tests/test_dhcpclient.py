@@ -10,10 +10,10 @@ import types
 
 import pytest
 
-from conftest import CHADDR, CHADDR_STR, no_jitter
+from conftest import CHADDR, CHADDR_STR
 from keeper_helpers import (
-    _BOOTSTRAP, _REAL, _ScriptedEvent, _answering_client, _client, _dhcp_frame, _fake_clock, _messages, _renewed_by,
-    _reply, _temp_ack, _unanswered_client, no_pauses)
+    _BOOTSTRAP, _REAL, _answering_client, _client, _dhcp_frame, _fake_clock, _messages, _renewed_by,
+    _reply, _temp_ack, _unanswered_client, _wire_client, no_pauses)
 
 
 def test_timing_derived(lk):
@@ -507,40 +507,6 @@ def test_release_goes_to_the_server_that_last_extended_the_lease(lk):
 
 
 _BOOTP_AT = 14 + 20 + 8    # Ethernet + IPv4 + UDP headers ahead of the BOOTP header
-
-
-def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
-    """A DhcpClient whose own _send_dhcp runs and whose frames are encoded by the real
-    capture backend and kept in c.frames (c.kinds has each message type). Reply waits
-    come from `replies`, in order; a wait with no reply left, or a None, takes its whole
-    timeout on the fake clock. real_wait: the client's own reply wait runs instead, on a
-    _ScriptedEvent (c._reply_ready)."""
-    clock = _fake_clock(monkeypatch)
-    no_jitter(monkeypatch)
-    c = _client(lk)
-
-    capture = lk.BpfCapture("eth0", False, lambda _f: None, lambda _f: None)
-    c.frames, c.kinds, c.replies = [], [], list(replies)
-    capture._write = c.frames.append
-    c._capture = capture
-    del c._send_dhcp                       # _client's recorder; the class's method is back
-    send = c._send_dhcp
-
-    def send_dhcp(mtype, extra, ciaddr="0.0.0.0", **kwargs):
-        c.kinds.append(mtype)
-        send(mtype, extra, ciaddr, **kwargs)
-
-    def wait(_want, timeout, *_a):
-        rx = c.replies.pop(0) if c.replies else None
-        if rx is None:
-            clock["now"] += timeout
-        return rx
-    c._send_dhcp = send_dhcp
-    if real_wait:
-        c._reply_ready = _ScriptedEvent(clock)
-    else:
-        c._wait_for_dhcp_reply = wait
-    return c, clock
 
 
 def _secs(frames):

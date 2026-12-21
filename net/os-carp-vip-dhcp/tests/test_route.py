@@ -327,6 +327,19 @@ def test_liveness_exception_does_not_block(lk, monkeypatch):
     assert fake.gw == GW              # a broken probe must not block routing
 
 
+def test_a_broken_liveness_probe_is_logged_with_its_traceback(lk, monkeypatch, caplog):
+    def boom():
+        raise RuntimeError("probe broke")
+    rec, _ = _rec(lk, monkeypatch, "enforce", liveness_probe=boom)
+
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        rec.reconcile(True, True, GW)
+        rec.reconcile(True, True, GW)          # a second failure inside the window is throttled
+
+    (line,) = [r for r in caplog.records if "liveness probe failed" in r.getMessage()]
+    assert line.exc_info
+
+
 # ---- get-parsing edge cases ----
 
 def test_empty_table_reads_as_no_default(lk, monkeypatch):

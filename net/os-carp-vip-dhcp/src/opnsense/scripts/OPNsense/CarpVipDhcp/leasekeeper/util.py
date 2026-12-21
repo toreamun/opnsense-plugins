@@ -48,15 +48,15 @@ class RateLimit:
         self._suppressed += 1
         return False, 0
 
-    def emit(self, log_fn, fmt, *args):
+    def emit(self, log_fn, fmt, *args, **kwargs):
         """Log `fmt % args` through log_fn at most once per interval, appending a
         "(+N more suppressed)" note when calls were dropped since the last emit --
         so the throttle and the suppressed-count wording live in one place instead
-        of at each call site."""
+        of at each call site. Keyword arguments (exc_info) go on to log_fn."""
         ok, dropped = self.take()
         if ok:
             suffix = f" (+{dropped} more suppressed)" if dropped else ""
-            log_fn(fmt + "%s", *args, suffix)
+            log_fn(fmt + "%s", *args, suffix, **kwargs)
 
     def reset(self):
         """Start a fresh window: the next take() waits a full interval again. Used
@@ -64,6 +64,14 @@ class RateLimit:
         change), so the throttled periodic repeat should not fire right after it."""
         self._deadline = time.monotonic() + self._interval
         self._suppressed = 0
+
+
+def is_bug(err):
+    """True unless `err` is an OSError, the error a refused send, write or launch raises.
+    A handler that catches everything so the keeper keeps running logs exc_info=is_bug(e):
+    a failure the network or the system caused stays one line, anything else is a bug
+    in the keeper and carries the traceback to find it by."""
+    return not isinstance(err, OSError)
 
 
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")

@@ -87,9 +87,9 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         self._on_arp = on_arp
         self._gen = None               # the current _ReaderGeneration, or None when stopped
 
-        # Throttle the untrusted-input parse-error line: a malformed/spoof storm
-        # must not churn the log (DEBUG still hits disk regardless of the view).
-        self._parse_errs = RateLimit(PARSE_ERROR_LOG_INTERVAL)
+        # Throttle the decode-error line: a bug the untrusted input can trigger
+        # must not churn the log.
+        self._decode_errs = RateLimit(PARSE_ERROR_LOG_INTERVAL)
 
     @staticmethod
     def unavailable_reason() -> "str | None":
@@ -239,15 +239,17 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
             while not stop_event.is_set():
                 try:
                     readable, _, _ = select.select([fd, wake_reader], [], [])
-                except OSError:
+                except OSError as e:
+                    if not stop_event.is_set():
+                        LOG.warning("bpf select failed on %s -- capture thread exiting: %s", self.iface, e)
                     return
                 if wake_reader in readable:      # stop() rang -- loop condition ends us
                     continue
                 try:
                     data = os.read(fd, buflen)
-                except (OSError, ValueError):
+                except (OSError, ValueError) as e:
                     if not stop_event.is_set():
-                        LOG.warning("bpf read failed on %s -- capture thread exiting", self.iface)
+                        LOG.warning("bpf read failed on %s -- capture thread exiting: %s", self.iface, e)
                     return
                 for frame in bpf_frames(data):
                     self._dispatch(frame)
@@ -262,7 +264,8 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         """Decode one captured Ethernet frame and route it by ethertype to the
         keeper callback (via deliver_guarded, so a handler failure is labelled as
         such); an 802.1Q priority tag is stripped first (see ether_payload).
-        A parse error in the untrusted input is dropped (debug-logged)."""
+        The decoders return None for malformed input, so an exception out of them is
+        a bug: the frame is dropped and the error logged with its traceback, throttled."""
         decoded = None
         handler = None
         try:
@@ -274,8 +277,10 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
                 elif ethertype == ETHERTYPE_IPV4:
                     decoded, handler = decode_ipv4_bootp(payload), self._on_bootp
         except Exception as e:  # pylint: disable=broad-exception-caught
-            # Untrusted wire bytes: any decode failure is malformed input, not a bug.
-            self._parse_errs.emit(LOG.debug, "bpf frame parse error: %s", e)
+            # The decoders bounds-check untrusted bytes and return None for a malformed
+            # frame: whatever escapes them is a bug, which may hit every frame.
+            self._decode_errs.emit(LOG.warning, "bpf frame decode error -- dropping this frame: %s", e,
+                                   exc_info=True)
             return
 
         deliver_guarded(handler, decoded)

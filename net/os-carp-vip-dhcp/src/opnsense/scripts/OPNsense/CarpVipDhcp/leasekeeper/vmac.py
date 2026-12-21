@@ -272,16 +272,20 @@ def _other_carp_vhid(iface, vhid):
     return others[0] if others else None
 
 
-def _clear_marker(node):
+def _clear_marker(node, fail_log):
     """Clear the marker for `node`: a confirmed build, a confirmed absence or a confirmed
-    teardown by this keeper settles what the marker warns about."""
+    teardown by this keeper settles what the marker warns about. A marker that cannot be
+    removed keeps the status warning, so the reason is logged, through the `fail_log`
+    RateLimit: a healthy state clears the marker on every tick."""
     try:
         os.remove(_UNREMOVED_MARKER.format(node))
-    except OSError:
+    except FileNotFoundError:
         pass
+    except OSError as err:
+        fail_log.emit(LOG.warning, "vmac egress: could not clear the marker for %s: %s", node, err)
 
 
-def _set_marker(node):
+def _set_marker(node, fail_log):
     """Leave the marker for `node` (the same file vmac.sh leaves): a teardown this keeper
     could not confirm stays raised in the system status after the keeper is gone (a
     keeper removed by a per-keeper restart has no heartbeat the status reads)."""
@@ -289,7 +293,8 @@ def _set_marker(node):
         with open(_UNREMOVED_MARKER.format(node), "a", encoding="ascii"):
             pass
     except OSError as err:
-        LOG.debug("vmac egress: could not leave the marker for %s: %s", node, err)
+        # Without it the status does not warn that the rewrite may still be active.
+        fail_log.emit(LOG.warning, "vmac egress: could not leave the marker for %s: %s", node, err)
 
 
 def _static_refusal(chaddr, vhid, shared_iface):
@@ -348,6 +353,14 @@ class _Runtime:
     failed: "VmacState | None" = None     # a build failed with this: wait BUILD_RETRY_INTERVAL
 
 
+@dataclass
+class _MarkerLogs:
+    """The throttles of the two marker failures, apart so one cannot hide the other: a
+    healthy state clears the marker every tick, a failed teardown leaves it every tick."""
+    clear: RateLimit = field(default_factory=lambda: RateLimit(RECONCILE_LOG_INTERVAL))
+    set: RateLimit = field(default_factory=lambda: RateLimit(RECONCILE_LOG_INTERVAL))
+
+
 # A read of the interface's ether node that found no such node (no hooks to hold).
 _NO_ETHER = _Shown("", {}, {})
 
@@ -364,6 +377,7 @@ class VmacEgress:
         self._run = _Runtime()
         self._unreadable = UnreadableRole(UNREADABLE_ROLE_STRIKE_LIMIT)
         self._steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
+        self._marker_logs = _MarkerLogs()
         self._retry = RateLimit(BUILD_RETRY_INTERVAL)   # re-armed by each failed build
 
     def status(self):
@@ -453,7 +467,7 @@ class VmacEgress:
                 self._set_state(VmacState.TEARDOWN_FAILED)   # never "native" while it may still rewrite
                 return
         elif self._ours_on(ether) == {}:
-            _clear_marker(self._t.node)
+            _clear_marker(self._t.node, self._marker_logs.clear)
         self._set_state(refusal or VmacState.NATIVE)
 
     def _converge(self, presence):
@@ -499,7 +513,7 @@ class VmacEgress:
         if needs:
             self._teardown("not master at a keeper start or stop" if self.enabled else "option off")
         elif needs is False:
-            _clear_marker(self._t.node)
+            _clear_marker(self._t.node, self._marker_logs.clear)
 
     def _keeps_at_boundary(self, probe):
         """At a process boundary the graph stays only on a confirmed master of a config
@@ -568,7 +582,7 @@ class VmacEgress:
         changed = state != self._run.logged
         self._run.logged = state
         if state in _HEALTHY:
-            _clear_marker(self._t.node)
+            _clear_marker(self._t.node, self._marker_logs.clear)
             what = "rewriting the source MAC to " + self._t.mac if state is VmacState.BUILT else "native"
             log_at(changed, self._steady_log)("vmac egress on %s: %s", self._t.iface, what)
             return
@@ -725,12 +739,12 @@ class VmacEgress:
         held = self._ours_on(self._read_ether())
         if self._node_presence() in (_Presence.ABSENT, _Presence.FOREIGN) and held == {}:
             self._run.gates.teardown = False
-            _clear_marker(self._t.node)
+            _clear_marker(self._t.node, self._marker_logs.clear)
             if shut:   # nothing was there: nothing to report
                 LOG.info("vmac egress on %s: removed %s (%s)", self._t.iface, self._t.node, reason)
             return True
 
-        _set_marker(self._t.node)
+        _set_marker(self._t.node, self._marker_logs.set)
         if not self._run.gates.teardown:
             self._run.gates.teardown = True
             LOG.warning("vmac egress on %s: %s still present after shutdown (%s) -- retrying "

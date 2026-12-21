@@ -15,7 +15,7 @@ import pytest
 from fakes import FakeNgctl, NgKnobs
 from leasekeeper import vmac as vm
 from vmac_helpers import (
-    GETCONFIG, GETSTATS, NODE, SHOW_BUILT, SHOW_ETHER, SHOW_HALF, VHID, VMAC, WANTED, _built, _egress,
+    GETCONFIG, GETSTATS, NODE, SHOW_BUILT, SHOW_ETHER, SHOW_HALF, VHID, VMAC, WANTED, _built, _egress, _fake_clock,
     _real_other_carp_vhid, _use_fake_ngctl, _warnings)
 
 pytestmark = pytest.mark.usefixtures("alone_on_the_interface")   # no other CARP group unless a test says so
@@ -624,8 +624,68 @@ def test_a_failed_teardown_leaves_the_marker(lk, monkeypatch, tmp_path):
     assert NODE not in fake.nodes and not marker.exists()
 
 
-def test_a_marker_that_cannot_be_written_never_raises(monkeypatch, tmp_path):
+def test_a_marker_that_cannot_be_written_is_a_warning_and_never_raises(monkeypatch, tmp_path, caplog):
+    # Without the marker the status does not warn that the rewrite may still be active,
+    # so a marker that cannot be left is a warning, not a debug line.
     monkeypatch.setattr(vm, "_UNREMOVED_MARKER", str(tmp_path / "missing" / "m.{}"))
-    vm._set_marker(NODE)                 # no such directory: logged at debug, no raise
-    vm._clear_marker(NODE)
+
+    with caplog.at_level(logging.WARNING, logger="lease-keeper"):
+        vm._set_marker(NODE, vm.RateLimit(1))     # no such directory: no raise
+        vm._clear_marker(NODE, vm.RateLimit(1))
+
     assert not (tmp_path / "missing").exists()
+    (line,) = caplog.records
+    assert "could not leave the marker" in line.getMessage()
+
+
+def test_a_marker_already_gone_is_cleared_quietly(monkeypatch, tmp_path, caplog):
+    monkeypatch.setattr(vm, "_UNREMOVED_MARKER", str(tmp_path / "m.{}"))
+
+    with caplog.at_level(logging.DEBUG, logger="lease-keeper"):
+        vm._clear_marker(NODE, vm.RateLimit(1))
+
+    assert not caplog.records
+
+
+@pytest.mark.usefixtures("ng")
+def test_a_marker_that_cannot_be_cleared_is_logged_once_per_window(lk, monkeypatch, caplog):
+    # The marker keeps the system status warning that the vMAC may still be active.
+    # If it cannot be removed, the warning stays up and the log must say why; a healthy
+    # state clears it on every tick, so a lasting refusal is throttled, not logged per tick.
+    clock = _fake_clock(lk, monkeypatch)
+
+    def refuse(_path):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(vm.os, "remove", refuse)
+    e = _egress()
+
+    with caplog.at_level(logging.WARNING, logger="lease-keeper"):
+        e.reconcile(True)                # built: a healthy state clears the marker
+        e.reconcile(True)                # the next tick, inside the window
+        clock[0] += vm.RECONCILE_LOG_INTERVAL + 1
+        e.reconcile(True)                # the window has passed
+
+    lines = [r.getMessage() for r in caplog.records if "could not clear the marker" in r.getMessage()]
+    assert len(lines) == 2 and "Permission denied" in lines[0]
+    assert "(+1 more suppressed)" in lines[1]
+
+
+@pytest.mark.usefixtures("ng")
+def test_a_failed_clear_does_not_hide_a_failed_set(lk, monkeypatch, caplog):
+    # Clearing and leaving the marker are throttled apart: a clear that keeps failing
+    # in a healthy state must not hide that a later teardown could not leave it.
+    _fake_clock(lk, monkeypatch)
+
+    def refuse(_path):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(vm.os, "remove", refuse)
+    e = _egress()
+
+    with caplog.at_level(logging.WARNING, logger="lease-keeper"):
+        e.reconcile(True)                                  # healthy: the clear fails, logged
+        monkeypatch.setattr(vm, "_UNREMOVED_MARKER", "/nonexistent-dir/m.{}")
+        vm._set_marker(NODE, e._marker_logs.set)          # the set fails too, logged on its own
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("could not clear the marker" in m for m in messages)
+    assert any("could not leave the marker" in m for m in messages)

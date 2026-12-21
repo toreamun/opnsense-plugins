@@ -6,6 +6,8 @@ import select
 import struct
 import types
 
+import pytest
+
 from keeper_helpers import _keeper
 from leasekeeper import capture_bpf
 
@@ -94,12 +96,15 @@ def test_keeper_uses_bpf_capture(lk):
     assert isinstance(_keeper(lk)._capture, lk.BpfCapture)
 
 
-def test_parse_error_storm_collapses_to_one_debug_line(lk, monkeypatch, caplog):
-    # a storm of malformed frames must collapse to one throttled DEBUG line that
-    # reports how many it hid, not one line per frame (log-churn / spoof-storm guard).
-    def boom(*_a):
-        raise ValueError("boom")
-    monkeypatch.setattr("leasekeeper.capture_bpf.decode_arp", boom)
+def test_a_decoder_error_is_a_throttled_warning_with_its_traceback(lk, monkeypatch, caplog):
+    # The decoders bounds-check untrusted bytes and return None for a malformed frame;
+    # an exception that escapes them is a bug, IndexError included. It shows at the
+    # default log view with its traceback, and a storm of them (a bug may hit every
+    # frame, or a crafted frame may trigger it) collapses to one line per interval
+    # that reports how many it hid.
+    def bug(*_a):
+        raise IndexError("a bounds bug")
+    monkeypatch.setattr("leasekeeper.capture_bpf.decode_arp", bug)
     now = {"t": 100.0}
     monkeypatch.setattr(lk.time, "monotonic", lambda: now["t"])
     cap = lk.BpfCapture("eth0", False, lambda f: None, lambda f: None)
@@ -108,10 +113,33 @@ def test_parse_error_storm_collapses_to_one_debug_line(lk, monkeypatch, caplog):
     with caplog.at_level("DEBUG", logger="lease-keeper"):
         for _ in range(5):
             cap._dispatch(frame)
-        assert len([r for r in caplog.records if "bpf frame parse error" in r.getMessage()]) == 1
         now["t"] += lk.PARSE_ERROR_LOG_INTERVAL + 1
         cap._dispatch(frame)
 
-    lines = [r for r in caplog.records if "bpf frame parse error" in r.getMessage()]
-    assert len(lines) == 2
-    assert "more suppressed" in lines[1].getMessage()   # the suffix reports the hidden count
+    lines = [r for r in caplog.records if "bpf frame decode error" in r.getMessage()]
+    assert [r.levelname for r in lines] == ["WARNING", "WARNING"]
+    assert all(r.exc_info[0] is IndexError for r in lines)
+    assert "(+4 more suppressed)" in lines[1].getMessage()
+
+
+@pytest.mark.parametrize("fail_at", ["select", "read"])
+def test_a_reader_that_dies_says_why(lk, monkeypatch, caplog, fail_at):
+    # The capture thread ends on a select() or read() error, and the keeper then only
+    # sees that capture is down: the log line must carry the reason.
+    cap = lk.BpfCapture("eth0", False, lambda _f: None, lambda _f: None)
+
+    def fail(*_a):
+        raise OSError(errno.ENXIO, "Device not configured")
+    if fail_at == "select":
+        monkeypatch.setattr(select, "select", fail)
+    else:
+        monkeypatch.setattr(select, "select", lambda r, _w, _x: ([r[0]], [], []))
+        monkeypatch.setattr(os, "read", fail)
+    monkeypatch.setattr(os, "close", lambda _fd: None)
+    stop = types.SimpleNamespace(is_set=lambda: False)
+
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        cap._read_loop(fd=11, wake_reader=12, stop_event=stop, buflen=9000)
+
+    (line,) = caplog.records
+    assert "capture thread exiting" in line.getMessage() and "Device not configured" in line.getMessage()

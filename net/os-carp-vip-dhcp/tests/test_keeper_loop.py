@@ -759,3 +759,35 @@ def test_wake_ups_do_not_shorten_an_interruptible_sleep(lk, monkeypatch):
     start = clock["now"]
     assert k._wait_and_serve(30) is True
     assert clock["now"] - start >= 30
+
+
+def test_a_heartbeat_that_fails_after_a_main_loop_error_is_logged(lk, monkeypatch, caplog):
+    # After an unexpected main-loop error the keeper rewrites the heartbeat so CARP
+    # does not demote it. The write logs its own OSError; what else fails there is a
+    # bug in building the line, and it must reach the log, not vanish.
+    monkeypatch.setattr(lk.time, "sleep", lambda *_a, **_k: None)
+    monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
+    k = _keeper(lk)
+    k._probe_carp_master = lambda: True
+    k._capture.start = lambda: True
+    k._capture.stop = lambda: None
+    failing = {"hb": False}
+
+    def broken_step():
+        k._signals.request_stop()       # one pass, then shut down
+        failing["hb"] = True
+        raise RuntimeError("bad DHCP state")
+
+    def broken_hb():
+        if failing["hb"]:
+            failing["hb"] = False
+            raise TypeError("heartbeat bug")
+    k._maintain_step = broken_step
+    k._hb = broken_hb
+
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        assert k.run() == 0
+    k.close()
+
+    (line,) = [r for r in caplog.records if "heartbeat not rewritten" in r.getMessage()]
+    assert line.exc_info and "heartbeat bug" in str(line.exc_info[1])

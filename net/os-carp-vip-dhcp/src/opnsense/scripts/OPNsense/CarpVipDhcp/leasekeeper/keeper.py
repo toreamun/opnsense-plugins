@@ -749,7 +749,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 try:
                     self._hb()
                 except Exception:  # pylint: disable=broad-exception-caught
-                    pass   # the error above is logged; the next pass writes the heartbeat again
+                    # write_heartbeat logs its own OSError: what reaches here is a bug in
+                    # building the line, logged once per pass like the error above.
+                    LOG.warning("heartbeat not rewritten after the error above", exc_info=True)
                 self._sleep_unless_stopped(LOOP_ERROR_BACKOFF)
 
         # shutdown: relinquish an owned default unless we are the CARP master, so a

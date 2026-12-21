@@ -400,6 +400,51 @@ def _settings():
     return args
 
 
+def _clean_up_after_a_predecessor(args, vmac, backup_egress):
+    """Fail-stop: a crashed predecessor (backend now missing, or a bad arg) may have
+    left a default in the FIB, still redistributed by FRR, and its source-MAC graph.
+    Drop them here -- pure route(8) and ngctl, no capture backend. Not for --once."""
+    # The gate (a master keeps its default, a backup withdraws; probe only when the
+    # mode acts) lives in withdraw_unless_master. Skipped without a vhid.
+    if args.vhid:
+        # args.default_route_mode is already coerced (in _settings), so both reconcilers
+        # take it verbatim; the backup set is cleaned before the 0/0 withdraw inside
+        # withdraw_unless_master, the one sequence that spans the two reconcilers.
+        withdraw_unless_master(
+            DefaultRouteReconciler(args.default_route_mode),
+            BackupEgressReconciler(args.default_route_mode, backup_egress=backup_egress),
+            lambda: carp_master(args.iface, args.vhid))
+
+    # Same rule for the source-MAC rewrite, and without a vhid too (that keeper never
+    # builds, but a predecessor's node may be there): a crashed predecessor's graph is
+    # kept only on a confirmed master of a config the option can serve; off, only a
+    # leftover node of ours is removed.
+    vmac.teardown_unless_master(lambda: carp_master(args.iface, args.vhid), leftover=True)
+
+
+def _handle_signals(keeper):
+    """Stop on SIGINT/SIGTERM, nudge on SIGUSR1, recheck the CARP role on SIGUSR2. The
+    handlers only set a flag on the keeper -- no logging or other non-async-signal-safe
+    work; set_wakeup_fd (armed by main) wakes the loop at once."""
+    def _sig(*_):
+        keeper.request_stop()   # run() logs "stopped" when it exits
+    signal.signal(signal.SIGINT, _sig)
+    signal.signal(signal.SIGTERM, _sig)
+
+    # SIGUSR1/SIGUSR2 are POSIX-only (the daemon runs on FreeBSD); access them
+    # dynamically so a non-POSIX static-analysis host neither errors nor needs a
+    # suppression that is then flagged as useless where the attributes do exist.
+    def _sig_arp_nudge(*_):
+        # Operator-requested immediate ARP nudge (configd action / kill -USR1).
+        keeper.trigger_nudge()
+    signal.signal(getattr(signal, "SIGUSR1"), _sig_arp_nudge)
+
+    def _sig_carp(*_):
+        # CARP transition (rc.syshook.d/carp/50-carpvipdhcp sends SIGUSR2).
+        keeper.recheck_carp_role()
+    signal.signal(getattr(signal, "SIGUSR2"), _sig_carp)
+
+
 def main():
     """CLI entry point: parse args, wire up the Keeper and signals, run."""
     args = _settings()
@@ -425,27 +470,10 @@ def main():
             interface=args.backup_egress_interface or None,
             prefixes=_split_prefixes(args.backup_egress_prefixes))
 
-        # Fail-stop: a crashed predecessor (backend now missing, or a bad arg) may
-        # have left a default in the FIB, still redistributed by FRR. Drop it here --
-        # pure route(8), no capture backend -- BEFORE the backend preflight and the
-        # arg checks, each of which can return before Keeper.run() would. The gate
-        # (a master keeps its default, a backup withdraws; probe only when the mode
-        # acts) lives in withdraw_unless_master. Skipped for --once and no vhid.
-        if not args.once and args.vhid:
-            # args.default_route_mode is already coerced (above), so both reconcilers take
-            # it verbatim; the backup set is cleaned before the 0/0 withdraw inside
-            # withdraw_unless_master, the one sequence that spans the two reconcilers.
-            withdraw_unless_master(
-                DefaultRouteReconciler(args.default_route_mode),
-                BackupEgressReconciler(args.default_route_mode, backup_egress=backup_egress),
-                lambda: carp_master(args.iface, args.vhid))
-
-        # Same rule for the source-MAC rewrite, and without a vhid too (that keeper never
-        # builds, but a predecessor's node may be there): a crashed predecessor's graph is
-        # kept only on a confirmed master of a config the option can serve; off, only a
-        # leftover node of ours is removed.
+        # Before the backend preflight and the arg checks, each of which can return
+        # before Keeper.run() would.
         if not args.once:
-            vmac.teardown_unless_master(lambda: carp_master(args.iface, args.vhid), leftover=True)
+            _clean_up_after_a_predecessor(args, vmac, backup_egress)
 
         # Fail fast (with a logged reason) if the raw /dev/bpf backend cannot run
         # on this host (e.g. fcntl missing off FreeBSD).
@@ -485,26 +513,7 @@ def main():
                             "sees all traffic on the segment (opt-in fallback for NICs that "
                             "drop the gateway's unicast ARP reply otherwise)", args.iface)
 
-            def _sig(*_):
-                # Flag only -- no logging or other non-async-signal-safe work in the
-                # handler (like the SIGUSR1/2 handlers below). set_wakeup_fd wakes the
-                # loop at once; run() logs "stopped" when it exits.
-                keeper.request_stop()
-            signal.signal(signal.SIGINT, _sig)
-            signal.signal(signal.SIGTERM, _sig)
-
-            # SIGUSR1/SIGUSR2 are POSIX-only (the daemon runs on FreeBSD); access them
-            # dynamically so a non-POSIX static-analysis host neither errors nor needs a
-            # suppression that is then flagged as useless where the attributes do exist.
-            def _sig_arp_nudge(*_):
-                # Operator-requested immediate ARP nudge (configd action / kill -USR1).
-                keeper.trigger_nudge()
-            signal.signal(getattr(signal, "SIGUSR1"), _sig_arp_nudge)
-
-            def _sig_carp(*_):
-                # CARP transition (rc.syshook.d/carp/50-carpvipdhcp sends SIGUSR2).
-                keeper.recheck_carp_role()
-            signal.signal(getattr(signal, "SIGUSR2"), _sig_carp)
+            _handle_signals(keeper)
 
             if args.once:
                 return keeper.claim_once()   # --once never arms set_wakeup_fd; outer finally closes

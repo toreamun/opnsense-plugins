@@ -108,6 +108,9 @@ def _spy_main(monkeypatch, *argv, iface_args=False):
         def run(self):
             return 0
 
+        def claim_once(self):
+            return 0
+
         def close(self):
             pass
 
@@ -445,6 +448,21 @@ def test_split_prefixes_accepts_commas_and_whitespace():
     assert lease_keeper._split_prefixes("192.0.2.0/24,198.51.100.0/24") == both   # commas
     assert lease_keeper._split_prefixes("192.0.2.0/24, 198.51.100.0/24") == both  # mixed
     assert not lease_keeper._split_prefixes("") and not lease_keeper._split_prefixes(None)
+
+
+@pytest.mark.parametrize("argv, withdraws, tears_down", [
+    (("--vhid", "254"), True, True),              # a service with a vhid: both
+    ((), False, True),                            # no vhid: no default to own, but a node may be left
+    (("--vhid", "254", "--once"), False, False),  # --once is a wiring test: touches neither
+])
+def test_main_cleans_up_after_a_predecessor_only_as_a_service(monkeypatch, argv, withdraws, tears_down):
+    built = _spy_main(monkeypatch, "--request", "100.64.4.7", *argv, iface_args=True)
+    withdrawn = []
+    monkeypatch.setattr(lease_keeper, "withdraw_unless_master", lambda *_a: withdrawn.append(True))
+
+    assert lease_keeper.main() == 0
+    assert bool(withdrawn) is withdraws
+    assert ("teardown" in built["vmac"]) is tears_down
 
 
 def test_duplicate_start_guards_before_any_withdraw(monkeypatch):

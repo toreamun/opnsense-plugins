@@ -29,7 +29,7 @@ import logging
 from enum import StrEnum
 
 from .constants import DEFAULT_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
-from .syscmd import ROUTE, run
+from .syscmd import ROUTE, route_get, run
 from .util import _UNSET, _RateLimit, _sane_ipv4
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -538,10 +538,10 @@ class DefaultRouteReconciler:
         -- the common, quiet steady state on a backup -- rather than an error; a
         genuinely stuck route op is surfaced by the install/withdraw confirm, not
         by second-guessing this read."""
-        res = run([ROUTE, _NUMERIC, RouteCommand.GET, _AF_INET, _DEFAULT])
-        if res is None or res.returncode != 0:
+        out = route_get(_DEFAULT)
+        if out is None:
             return None
-        for line in res.stdout.splitlines():
+        for line in out.splitlines():
             stripped = line.strip()
             if stripped.startswith(_GATEWAY_FIELD):
                 return stripped[len(_GATEWAY_FIELD):].strip() or None

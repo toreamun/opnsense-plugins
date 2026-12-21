@@ -34,6 +34,10 @@ KLDSTAT = "/sbin/kldstat"
 NGCTL = "/usr/sbin/ngctl"
 CONFIGCTL = "/usr/local/sbin/configctl"
 
+# route(8) flags on every route command line.
+_ROUTE_NUMERIC = "-n"   # numeric output, no name resolution
+_ROUTE_INET = "-inet"   # IPv4 address family modifier; the v6 twin: -inet6
+
 
 def run(cmd, *, timeout=SUBPROC_TIMEOUT, quiet=False, stdin=None):
     """Run argv `cmd`, capturing output, bounded by `timeout`; return the
@@ -88,6 +92,14 @@ def netstat_routes_inet():
     """`netstat -rn -f inet` stdout -- the IPv4 routing table as text -- or None if it
     could not run or exited non-zero. Not quiet: a launch failure is logged here."""
     res = run([NETSTAT, "-rn", "-f", "inet"])
+    return res.stdout if res is not None and res.returncode == 0 else None
+
+
+def route_get(dest):
+    """`route -n get -inet <dest>` stdout -- the route to `dest` as `field: value` lines --
+    or None if it could not run or exited non-zero (no route: an empty table exits
+    non-zero). Not quiet: a launch failure is logged here."""
+    res = run([ROUTE, _ROUTE_NUMERIC, "get", _ROUTE_INET, dest])
     return res.stdout if res is not None and res.returncode == 0 else None
 
 

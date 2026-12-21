@@ -13,8 +13,8 @@ from enum import StrEnum
 
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import iface_ipv4
-from .route import _AF_INET, _NUMERIC, DefaultRouteMode, RouteCommand, _log_at, _route
-from .syscmd import ROUTE, ifconfig_inet_cidr, netstat_routes_inet, run
+from .route import DefaultRouteMode, RouteCommand, _log_at, _route
+from .syscmd import ifconfig_inet_cidr, netstat_routes_inet, route_get
 from .util import _UNSET, _RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -256,10 +256,10 @@ class BackupEgressReconciler:
         not active locally, so it resolves via the real interface, not lo0 -- the
         recommended VIP gateway is not caught. Never cached: a transient route-get failure
         must not permanently disable the guard, so the caller defers on None and re-checks."""
-        res = run([ROUTE, _NUMERIC, RouteCommand.GET, _AF_INET, gateway])
-        if res is None or res.returncode != 0:
+        out = route_get(gateway)
+        if out is None:
             return None   # could not determine -> caller defers rather than routing blind
-        for line in res.stdout.splitlines():
+        for line in out.splitlines():
             stripped = line.strip()
             if stripped.startswith("interface:"):
                 return stripped.split(":", 1)[1].strip() == "lo0"

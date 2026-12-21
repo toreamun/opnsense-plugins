@@ -14,7 +14,7 @@ from enum import StrEnum
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import iface_ipv4
 from .route import _AF_INET, _NUMERIC, DefaultRouteMode, RouteCommand, _log_at, _route
-from .syscmd import IFCONFIG, NETSTAT, ROUTE, run
+from .syscmd import NETSTAT, ROUTE, ifconfig_inet_cidr, run
 from .util import _UNSET, _RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -288,10 +288,8 @@ class BackupEgressReconciler:
         `ifconfig -f inet:cidr <iface> inet` so the address prints as A.B.C.D/NN
         (a direct prefix length) instead of the default hex netmask (0xffffff00),
         which ifprobe.iface_ipv4 then parses."""
-        res = run([IFCONFIG, "-f", "inet:cidr", iface, "inet"])
-        if res is None or res.returncode != 0:
-            return None
-        return iface_ipv4(res.stdout)
+        out = ifconfig_inet_cidr(iface)
+        return None if out is None else iface_ipv4(out)
 
     # ---- backup-egress FIB operations (idempotent, fail-safe on an unreadable table) ----
 

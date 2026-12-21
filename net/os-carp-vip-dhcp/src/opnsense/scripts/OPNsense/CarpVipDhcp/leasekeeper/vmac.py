@@ -47,7 +47,7 @@ from typing import NamedTuple
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import carp_roles
 from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, _UnreadableRole, _log_at
-from .syscmd import IFCONFIG, NGCTL, kmod_load, kmod_loaded, run
+from .syscmd import NGCTL, ifconfig, kmod_load, kmod_loaded, run
 from .util import MAC_RE, _RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -271,10 +271,10 @@ def _other_carp_vhid(iface, vhid):
     """Another CARP vhid on `iface` (its traffic would also leave from the lease MAC),
     None when there is none, _CARP_UNREADABLE when ifconfig could not be read (never
     taken for none: a master then handles it as an unreadable role)."""
-    res = run([IFCONFIG, iface], quiet=True)
-    if res is None or res.returncode != 0:
+    out = ifconfig(iface)
+    if out is None:
         return _CARP_UNREADABLE
-    others = sorted(v for v in carp_roles(res.stdout) if v != str(vhid))
+    others = sorted(v for v in carp_roles(out) if v != str(vhid))
     return others[0] if others else None
 
 

@@ -76,6 +76,14 @@ def ifconfig(iface=None, *, quiet=True):
     return res.stdout if res is not None and res.returncode == 0 else None
 
 
+def ifconfig_inet_cidr(iface):
+    """`ifconfig -f inet:cidr <iface> inet` stdout -- the IPv4 addresses as A.B.C.D/NN,
+    a direct prefix length instead of the default hex netmask -- or None if it could
+    not run or exited non-zero. Not quiet: a launch failure is logged here."""
+    res = run([IFCONFIG, "-f", "inet:cidr", iface, "inet"])
+    return res.stdout if res is not None and res.returncode == 0 else None
+
+
 def sysctl(name):
     """`sysctl -n <name>`: the CompletedProcess, or None if it could not run. Quiet:
     the status page reads an unreadable value as unknown and says so itself."""

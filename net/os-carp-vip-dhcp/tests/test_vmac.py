@@ -614,7 +614,7 @@ def test_a_failed_teardown_leaves_the_marker(lk, monkeypatch, tmp_path):
 
     # The keeper leaves the marker itself: it outlives the keeper (a per-keeper restart
     # that removed it leaves no heartbeat), and the system status raises it.
-    assert e.status() == vm.VmacState.TEARDOWN and marker.exists()
+    assert e.status() == vm.VmacState.TEARDOWN_FAILED and marker.exists()
 
     e.reconcile(False)                   # still failing: the marker stays
     assert marker.exists()

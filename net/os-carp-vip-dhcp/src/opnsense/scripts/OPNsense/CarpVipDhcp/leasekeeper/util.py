@@ -24,7 +24,7 @@ _UNSET = object()
 
 class _RateLimit:
     """Monotonic-time throttle for noisy, possibly attacker-driven log lines.
-    ready() returns (ok, suppressed): ok is True at most once per `interval`
+    take() returns (ok, suppressed): ok is True at most once per `interval`
     seconds, and suppressed is how many calls were dropped since the previous ok
     -- so a malformed-packet or spoof storm collapses to one line per interval
     that also reports how much it hid, instead of churning the log. Single-thread
@@ -36,7 +36,7 @@ class _RateLimit:
         self._deadline = 0.0   # monotonic; 0 => the first call is always allowed
         self._suppressed = 0
 
-    def ready(self):
+    def take(self):
         """(ok, suppressed): ok True at most once per interval; suppressed is 0
         while inside a window and, on the ok call, the count hidden since the
         previous ok."""
@@ -53,13 +53,13 @@ class _RateLimit:
         "(+N more suppressed)" note when calls were dropped since the last emit --
         so the throttle and the suppressed-count wording live in one place instead
         of at each call site."""
-        ok, dropped = self.ready()
+        ok, dropped = self.take()
         if ok:
             suffix = f" (+{dropped} more suppressed)" if dropped else ""
             log_fn(fmt + "%s", *args, suffix)
 
     def reset(self):
-        """Start a fresh window: the next ready() waits a full interval again. Used
+        """Start a fresh window: the next take() waits a full interval again. Used
         when another line has just conveyed the same state (an immediate INFO on a
         change), so the throttled periodic repeat should not fire right after it."""
         self._deadline = time.monotonic() + self._interval

@@ -47,7 +47,7 @@ from typing import NamedTuple
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import carp_roles
 from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, _UnreadableRole, _log_at
-from .syscmd import ifconfig, kmod_load, kmod_loaded, ngctl
+from .syscmd import ifconfig, kmod_load, kldstat_module, ngctl
 from .util import MAC_RE, _RateLimit, process_exists, read_pid
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -83,11 +83,11 @@ class VmacState(StrEnum):
     NO_ETHER_NODE = "refused:no-ether-node"
     HOOKS_TAKEN = "refused:hooks-taken"
     FOREIGN_NODE = "refused:foreign-node"
-    KLDLOAD = "failed:kldload"
-    BUILD = "failed:build"
-    READBACK = "failed:readback"
-    TEARDOWN = "failed:teardown"
-    NGCTL = "unavailable:ngctl"
+    KLDLOAD_FAILED = "failed:kldload"
+    BUILD_FAILED = "failed:build"
+    READBACK_FAILED = "failed:readback"
+    TEARDOWN_FAILED = "failed:teardown"
+    NGCTL_UNAVAILABLE = "unavailable:ngctl"
 
 
 # What each state means for the operator, appended to the line that enters it.
@@ -105,14 +105,14 @@ _WHY = {
     VmacState.NO_ETHER_NODE: "the interface has no netgraph ether node (not an Ethernet interface)",
     VmacState.HOOKS_TAKEN: "another netgraph node holds the interface's hooks",
     VmacState.FOREIGN_NODE: "a node of another type already uses the name",
-    VmacState.KLDLOAD: "the kernel modules ng_ether and ng_patch could not load",
-    VmacState.BUILD: "the netgraph build failed",
-    VmacState.READBACK: "the built graph did not read back as wanted; removed",
-    VmacState.TEARDOWN: "the rewrite could not be removed and may still be active; retrying every tick",
-    VmacState.NGCTL: "ngctl could not run",
+    VmacState.KLDLOAD_FAILED: "the kernel modules ng_ether and ng_patch could not load",
+    VmacState.BUILD_FAILED: "the netgraph build failed",
+    VmacState.READBACK_FAILED: "the built graph did not read back as wanted; removed",
+    VmacState.TEARDOWN_FAILED: "the rewrite could not be removed and may still be active; retrying every tick",
+    VmacState.NGCTL_UNAVAILABLE: "ngctl could not run",
 }
 _HEALTHY = (VmacState.BUILT, VmacState.NATIVE)
-_ERRORS = (VmacState.BUILD, VmacState.READBACK, VmacState.TEARDOWN)   # ERROR, the rest WARNING
+_ERRORS = (VmacState.BUILD_FAILED, VmacState.READBACK_FAILED, VmacState.TEARDOWN_FAILED)   # ERROR, the rest WARNING
 
 
 class _Presence(StrEnum):
@@ -244,7 +244,7 @@ def _enoent(res):
 def _patch_module_loaded():
     """True when ng_patch is in the kernel, so a patch node of ours can exist at all.
     Asked with kldstat, which changes nothing (an ngctl call can load ng_socket)."""
-    res = kmod_loaded("ng_patch")
+    res = kldstat_module("ng_patch")
     return res is not None and res.returncode == 0
 
 
@@ -398,7 +398,7 @@ class VmacEgress:
             # Our name cannot be read; a backup still reaches a wired node of ours by its hooks.
             if is_master is False and self._ours_on(self._read_ether()):
                 self._teardown("not master")
-            self._set_state(VmacState.NGCTL)
+            self._set_state(VmacState.NGCTL_UNAVAILABLE)
             return
 
         refusal = self._t.static_refusal or self._ensure_modules_loaded()
@@ -407,7 +407,7 @@ class VmacEgress:
             LOG.warning("vmac egress on %s: removing an unnamed patch node an interrupted "
                         "build left on %s", self._t.iface, self._t.ether)
             if not self._teardown("an interrupted build's leftover"):
-                self._set_state(VmacState.TEARDOWN)
+                self._set_state(VmacState.TEARDOWN_FAILED)
                 return
 
             # Confirmed: nothing of ours is left (a node of another type under our name stays).
@@ -450,7 +450,7 @@ class VmacEgress:
         could not read: a refused state is not a healthy one, and would keep it."""
         if presence in _OURS:
             if not self._teardown("not master" if refusal is None else str(refusal)):
-                self._set_state(VmacState.TEARDOWN)   # never "native" while it may still rewrite
+                self._set_state(VmacState.TEARDOWN_FAILED)   # never "native" while it may still rewrite
                 return
         elif self._ours_on(ether) == {}:
             _clear_marker(self._t.node)
@@ -467,9 +467,9 @@ class VmacEgress:
                 LOG.warning("vmac egress on %s: %s is not the wanted graph -- rebuilding",
                             self._t.iface, self._t.node)
             if not self._teardown("not the wanted graph"):
-                self._set_state(VmacState.TEARDOWN)
+                self._set_state(VmacState.TEARDOWN_FAILED)
                 return
-        if self._run.failed is not None and not self._retry.ready()[0]:
+        if self._run.failed is not None and not self._retry.take()[0]:
             # Each attempt puts a node on upper for a moment: not every tick. The token keeps
             # saying why the rewrite is not active (after an unknown or backup spell too).
             self._set_state(self._run.failed)
@@ -536,11 +536,11 @@ class VmacEgress:
         return None if presence is _Presence.UNREADABLE or held is None else False
 
     def _ensure_modules_loaded(self):
-        """Load ng_ether and ng_patch once (latched); KLDLOAD while they do not load."""
+        """Load ng_ether and ng_patch once (latched); KLDLOAD_FAILED while they do not load."""
         if not self._run.modules_loaded:
             loaded = [kmod_load(m) for m in _MODULES]
             if any(r is None or r.returncode != 0 for r in loaded):
-                return VmacState.KLDLOAD
+                return VmacState.KLDLOAD_FAILED
             self._run.modules_loaded = True
         return None
 
@@ -549,7 +549,7 @@ class VmacEgress:
         free, ours or an interrupted build's (cleaned before this check): NetFlow
         capture holds the same hooks."""
         if ether is None:
-            return VmacState.NGCTL
+            return VmacState.NGCTL_UNAVAILABLE
         if ether is _NO_ETHER:
             return VmacState.NO_ETHER_NODE
         for hook in _ETHER_HOOKS:
@@ -654,10 +654,10 @@ class VmacEgress:
         if res is None or res.returncode != 0:
             detail = ("ngctl did not finish" if res is None
                       else (res.stderr or res.stdout or "").strip() or f"exit {res.returncode}")
-            self._fail(VmacState.BUILD, detail)
+            self._fail(VmacState.BUILD_FAILED, detail)
             return
         if self._node_presence() is not _Presence.BUILT:
-            self._fail(VmacState.READBACK)
+            self._fail(VmacState.READBACK_FAILED)
             return
         LOG.info("vmac egress on %s: built %s (in -> %s.upper, out -> %s.lower), source MAC %s",
                  self._t.iface, self._t.node, self._t.ether, self._t.ether, self._t.mac)
@@ -676,7 +676,7 @@ class VmacEgress:
         report a teardown that could not be confirmed as such, and wait the retry
         interval before the next attempt."""
         self._retry.reset()
-        self._run.failed = state if self._teardown(f"a failed {state.partition(':')[2]}") else VmacState.TEARDOWN
+        self._run.failed = state if self._teardown(f"a failed {state.partition(':')[2]}") else VmacState.TEARDOWN_FAILED
         self._set_state(self._run.failed, detail)
 
     def _confirm_built(self):

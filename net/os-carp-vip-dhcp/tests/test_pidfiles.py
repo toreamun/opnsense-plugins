@@ -33,7 +33,7 @@ def _kill_refused(monkeypatch):
 
 
 def _status_alive(path):
-    return status.pid_alive(path) is not None
+    return status.live_pid(path) is not None
 
 
 def _dhclient_alive(path, monkeypatch):
@@ -46,7 +46,7 @@ def test_a_pid_of_zero_or_below_is_not_a_live_process(tmp_path, monkeypatch, con
     calls = _kill_succeeds(monkeypatch)
     pidfile = tmp_path / "x.vtnet0.pid"
     pidfile.write_text(content)
-    assert status.pid_alive(str(pidfile)) is None
+    assert status.live_pid(str(pidfile)) is None
     assert _dhclient_alive(str(pidfile), monkeypatch) is False
     assert not calls, "a group or every process was signalled"
 
@@ -64,7 +64,7 @@ def test_a_process_we_may_not_signal_is_alive_for_every_reader(tmp_path, monkeyp
     _kill_refused(monkeypatch)
     pidfile = tmp_path / "x.vtnet0.pid"
     pidfile.write_text("4242\n")
-    assert status.pid_alive(str(pidfile)) == 4242
+    assert status.live_pid(str(pidfile)) == 4242
     assert _dhclient_alive(str(pidfile), monkeypatch) is True
     with pytest.raises(SystemExit) as exit_:
         lease_keeper.acquire_pidfile(str(pidfile))

@@ -35,7 +35,7 @@ ARP_CONFIRM_INTERVALS = 3
 ARP_CONFIRM_FLOOR = 90
 
 
-def pid_alive(path):
+def live_pid(path):
     """The live pid recorded in the pidfile, or None (absent, unreadable or stale)."""
     try:
         pid = read_pid(path)
@@ -207,7 +207,7 @@ def request_options_label(setting):
         return "invalid"
 
 
-def vlan_pcp_label(setting):
+def vlan_pcp_value(setting):
     """The configured 802.1p priority as the keeper uses it: None for Disabled (blank)
     and for a value outside 0-7, which the keeper drops. 0 sets none of its own
     either; the GUI shows nothing for None or 0."""
@@ -230,7 +230,7 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
         vhid = rec.get("vhid", "")
         arp_nudge = _int_token(rec.get("arpnudge", "")) or 0
         kid = keeper_id(request)
-        pid = pid_alive(run_file(kid, "pid", run_dir))
+        pid = live_pid(run_file(kid, "pid", run_dir))
         entry = {
             "request": request,
             "iface": iface,
@@ -242,7 +242,7 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
             "demote_on_lease_loss": rec.get("demote", "0") == "1",
             "follow_ip": rec.get("follow", "0") == "1",
             "arp_nudge": arp_nudge,
-            "vlan_pcp": vlan_pcp_label(rec.get("vlanpcp", "")),
+            "vlan_pcp": vlan_pcp_value(rec.get("vlanpcp", "")),
             "send_options": send_options_label(rec),
             "request_options": request_options_label(rec.get("reqopts", "")),
             # Send from the lease MAC while master (experimental): whether it is on; its

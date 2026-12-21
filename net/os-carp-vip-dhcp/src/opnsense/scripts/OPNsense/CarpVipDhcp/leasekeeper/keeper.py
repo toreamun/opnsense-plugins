@@ -693,7 +693,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         held = self._held_address()
         if not held:
             return
-        ok, _ = self._pulse.ready()
+        ok, _ = self._pulse.take()
         if ok:
             LOG.info("lease healthy: %s on %s (lease %ss)", held, self._cfg.iface, self._dhcp.binding.lease_secs)
 

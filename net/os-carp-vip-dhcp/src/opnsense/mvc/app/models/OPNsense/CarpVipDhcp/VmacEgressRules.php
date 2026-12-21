@@ -114,7 +114,7 @@ class VmacEgressRules
      *                       address, 'ipaddrv6' => IPv6 type or address]
      * @return array         [field reference, message] for every requirement not met
      */
-    public static function check(array $keepers, array $vips, array $ifaces)
+    public static function errors(array $keepers, array $vips, array $ifaces)
     {
         $errors = [];
         $devices = [];

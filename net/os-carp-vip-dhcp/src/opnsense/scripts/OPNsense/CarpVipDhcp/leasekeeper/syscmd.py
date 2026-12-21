@@ -145,7 +145,7 @@ def configctl_follow_update(old_ip, new_ip, gw_args):
     spawn([CONFIGCTL, "-d", "carpvipdhcp", "follow_update", old_ip, new_ip, *gw_args])
 
 
-def kmod_loaded(name):
+def kldstat_module(name):
     """`kldstat -q -m <name>`: the CompletedProcess (exit 0 when the kernel module is
     loaded), or None if it could not run. Quiet: the caller reads a failure as not loaded."""
     return run([KLDSTAT, "-q", "-m", name], quiet=True)

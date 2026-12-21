@@ -54,7 +54,7 @@ function errors($keepers, $vips, $ifaces)
 {
     return array_map(function ($e) {
         return $e[0] . ': ' . $e[1];
-    }, VmacEgressRules::check($keepers, $vips, $ifaces));
+    }, VmacEgressRules::errors($keepers, $vips, $ifaces));
 }
 
 /* Exactly one error, on $field, whose message contains $needle. */

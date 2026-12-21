@@ -50,9 +50,9 @@ def test_rate_limit_throttles_and_reports_suppressed(lk, monkeypatch):
     now = {"t": 1000.0}
     monkeypatch.setattr(lk.time, "monotonic", lambda: now["t"])
     rl = lk._RateLimit(10)
-    assert rl.ready() == (True, 0)     # first call always allowed
-    assert rl.ready() == (False, 0)    # inside the window -> suppressed
-    assert rl.ready() == (False, 0)
+    assert rl.take() == (True, 0)     # first call always allowed
+    assert rl.take() == (False, 0)    # inside the window -> suppressed
+    assert rl.take() == (False, 0)
 
     now["t"] = 1011.0                  # past the interval
-    assert rl.ready() == (True, 2)     # allowed again, reporting the two it hid
+    assert rl.take() == (True, 2)     # allowed again, reporting the two it hid

@@ -268,7 +268,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         renewal = self.round
         late = not self._awaiting and not self._answered
         if late or (self._awaiting and renewal.active and renewal.unanswered):
-            ok, suppressed = (self._late_log if late else self._retry_log).ready()
+            ok, suppressed = (self._late_log if late else self._retry_log).take()
             if ok:
                 more = f" ({suppressed} more suppressed)" if suppressed else ""
                 LOG.info("DHCP reply%s: %s%s", " with no request waiting (late?)" if late else "",

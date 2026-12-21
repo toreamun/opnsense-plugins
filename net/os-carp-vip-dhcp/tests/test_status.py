@@ -300,34 +300,34 @@ def test_iface_names_empty_without_interfaces_section(tmp_path, monkeypatch):
     assert not status.iface_names()
 
 
-# ---- pid_alive: the live pid in a pidfile, or None. os.kill(pid, 0) is stubbed
+# ---- live_pid: the live pid in a pidfile, or None. os.kill(pid, 0) is stubbed
 # where it must succeed (signal 0 checks liveness on FreeBSD but terminates the
 # process on Windows, where the tests also run).
 
-def test_pid_alive_returns_live_pid(tmp_path, monkeypatch):
+def test_live_pid_returns_the_pid(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "kill", lambda pid, sig: None)   # pid is alive
     pidf = tmp_path / "live.pid"
     pidf.write_text("4242")
-    assert status.pid_alive(str(pidf)) == 4242
+    assert status.live_pid(str(pidf)) == 4242
 
 
-def test_pid_alive_none_when_process_gone(tmp_path, monkeypatch):
+def test_live_pid_none_when_process_gone(tmp_path, monkeypatch):
     def boom(pid, sig):
         raise ProcessLookupError                       # OSError: stale/foreign pid
     monkeypatch.setattr(os, "kill", boom)
     pidf = tmp_path / "stale.pid"
     pidf.write_text("999999")
-    assert status.pid_alive(str(pidf)) is None
+    assert status.live_pid(str(pidf)) is None
 
 
-def test_pid_alive_none_on_missing_file(tmp_path):
-    assert status.pid_alive(str(tmp_path / "absent.pid")) is None   # open -> OSError
+def test_live_pid_none_on_missing_file(tmp_path):
+    assert status.live_pid(str(tmp_path / "absent.pid")) is None   # open -> OSError
 
 
-def test_pid_alive_none_on_garbled_pidfile(tmp_path):
+def test_live_pid_none_on_garbled_pidfile(tmp_path):
     bad = tmp_path / "bad.pid"
     bad.write_text("not-a-pid")
-    assert status.pid_alive(str(bad)) is None                       # int() -> ValueError
+    assert status.live_pid(str(bad)) is None                       # int() -> ValueError
 
 
 # ---- main(): wire carp_states()/iface_names() into read_keepers, in that order.

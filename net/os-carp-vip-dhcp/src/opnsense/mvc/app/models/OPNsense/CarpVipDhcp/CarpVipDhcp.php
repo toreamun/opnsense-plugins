@@ -155,7 +155,7 @@ class CarpVipDhcp extends BaseModel
 
         // Send from the lease MAC while master (experimental): its requirements.
         list($vips, $ifaces) = self::vipsAndInterfaces();
-        foreach (VmacEgressRules::check(self::vmacKeepers($this), $vips, $ifaces) as $error) {
+        foreach (VmacEgressRules::errors(self::vmacKeepers($this), $vips, $ifaces) as $error) {
             $messages->appendMessage(new Message($error[1], $error[0]));
         }
 

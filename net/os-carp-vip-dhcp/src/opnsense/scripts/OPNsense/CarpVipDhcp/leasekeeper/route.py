@@ -123,7 +123,7 @@ def _log_at(changed, heartbeat):
     if changed:
         heartbeat.reset()
         return LOG.info
-    ok, _ = heartbeat.ready()
+    ok, _ = heartbeat.take()
     return LOG.debug if ok else _drop
 
 
@@ -229,7 +229,7 @@ class _ResyncGate:
             self._requested = False
             self._gate.reset()
             return True
-        ready, _ = self._gate.ready()
+        ready, _ = self._gate.take()
         return ready
 
 

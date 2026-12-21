@@ -24,7 +24,7 @@ from leasekeeper.codec import option_problem
 from leasekeeper.constants import DhcpOpt, DhcpOptName
 from leasekeeper.dhcpclient import _fmt_client_id, _fmt_send_option, _identity_options
 from leasekeeper.ifprobe import carp_roles
-from leasekeeper.syscmd import SYSCTL, ifconfig, run
+from leasekeeper.syscmd import ifconfig, sysctl
 
 CONFIG_XML = "/conf/config.xml"
 RUN_DIR = "/var/run"
@@ -263,7 +263,7 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
 
 def sysctl_int(name):
     """An integer sysctl, or None when unreadable."""
-    res = run([SYSCTL, "-n", name], quiet=True)
+    res = sysctl(name)
     if res is None or res.returncode != 0:
         return None
     try:

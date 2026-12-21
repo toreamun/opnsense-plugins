@@ -74,3 +74,9 @@ def ifconfig(iface=None, *, quiet=True):
     line, the inet address -- from the text."""
     res = run([IFCONFIG] + ([iface] if iface else []), quiet=quiet)
     return res.stdout if res is not None and res.returncode == 0 else None
+
+
+def sysctl(name):
+    """`sysctl -n <name>`: the CompletedProcess, or None if it could not run. Quiet:
+    the status page reads an unreadable value as unknown and says so itself."""
+    return run([SYSCTL, "-n", name], quiet=True)

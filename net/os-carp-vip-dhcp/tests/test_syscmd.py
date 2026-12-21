@@ -183,3 +183,80 @@ def test_the_program_path_rule_sees_what_it_should():
            'C = "/usr/local/etc/carpvipdhcp/keeper.conf"\n'
            'D = "see /sbin/route"\n')
     assert program_paths(src) == [(1, "/sbin/route"), (2, "/usr/local/sbin/configctl")]
+
+
+# The modules that still build their own command lines: they import run/spawn or a
+# program path from syscmd. Moving a command family behind a named syscmd operation
+# takes its names off this list; nothing may be added. When only syscmd builds
+# commands, the seam is whole and the list is empty. Keyed by path under the source.
+_STILL_BUILDING_COMMANDS = {
+    "leasekeeper/backup_egress.py": {"IFCONFIG", "NETSTAT", "ROUTE", "run"},
+    "leasekeeper/keeper.py": {"CONFIGCTL", "spawn"},
+    "leasekeeper/route.py": {"ROUTE", "run"},
+    "leasekeeper/vmac.py": {"IFCONFIG", "KLDLOAD", "KLDSTAT", "NGCTL", "run"},
+}
+_PROGRAMS = {name for name, value in vars(syscmd).items()
+             if name.isupper() and isinstance(value, str) and value.startswith("/")}
+_CMD_ROOT = _SRC / "opnsense/scripts/OPNsense/CarpVipDhcp"
+
+
+def _is_syscmd(module):
+    return module in ("syscmd", "leasekeeper.syscmd")
+
+
+def command_building_imports(src):
+    """The names `src` imports from syscmd that let it build a command line itself:
+    run, spawn and the program paths; "*" for a star import, "syscmd" for the module."""
+    names = set()
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.ImportFrom) and _is_syscmd(node.module):
+            names.update(a.name for a in node.names if a.name in ("run", "spawn", "*") or a.name in _PROGRAMS)
+        elif isinstance(node, ast.ImportFrom) and any(a.name == "syscmd" for a in node.names):
+            names.add("syscmd")   # the whole module: everything in it is reachable
+        elif isinstance(node, ast.Import) and any(_is_syscmd(a.name) for a in node.names):
+            names.add("syscmd")
+    return names
+
+
+def test_only_the_listed_modules_build_their_own_commands():
+    found = {}
+    for path in sorted(_CMD_ROOT.rglob("*.py")):
+        if path.name != "syscmd.py":
+            names = command_building_imports(path.read_text(encoding="utf-8"))
+            if names:
+                found[path.relative_to(_CMD_ROOT).as_posix()] = names
+    assert found == _STILL_BUILDING_COMMANDS
+
+
+def test_the_command_building_rule_sees_what_it_should():
+    src = ("from .syscmd import ROUTE, run, ifconfig, SUBPROC_TIMEOUT\n"
+           "from leasekeeper.syscmd import spawn\n"
+           "from .notsyscmd import run as other\n"
+           "from .route import RouteCommand\n")
+    assert command_building_imports(src) == {"ROUTE", "run", "spawn"}
+    assert command_building_imports("from leasekeeper import syscmd\n") == {"syscmd"}
+    assert command_building_imports("from . import syscmd\n") == {"syscmd"}
+    assert command_building_imports("import leasekeeper.syscmd\n") == {"syscmd"}
+    assert command_building_imports("from .syscmd import *\n") == {"*"}
+
+
+_PROCESS_STARTERS = re.compile(
+    r"\b(?:import subprocess|from subprocess import|os\.(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*)\()")
+
+
+def test_only_syscmd_starts_processes():
+    # Every command goes through syscmd, where the tests' recorder and real-command
+    # guard sit: a module that starts a process itself would bypass both.
+    found = [f"{path.relative_to(_SRC)}:{n}: {line.strip()}" for path in sorted(_SRC.rglob("*.py"))
+             if path.name != "syscmd.py"
+             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+             if _PROCESS_STARTERS.search(line) and not line.lstrip().startswith("#")]
+    assert not found, "a process started outside syscmd.py:\n" + "\n".join(found)
+
+
+def test_the_process_starter_rule_sees_what_it_should():
+    hits = [line for line in ("import subprocess", "from subprocess import run", "os.system('x')",
+                              "os.execv(p, a)", "os.posix_spawn(p, a, e)", "os.getpid()", "subprocess_like = 1")
+            if _PROCESS_STARTERS.search(line)]
+    assert hits == ["import subprocess", "from subprocess import run", "os.system('x')",
+                    "os.execv(p, a)", "os.posix_spawn(p, a, e)"]

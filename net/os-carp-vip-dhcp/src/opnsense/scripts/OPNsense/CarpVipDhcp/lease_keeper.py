@@ -90,7 +90,7 @@ LOG_BACKUPS = 3
 # keeper.conf keys and the argparse destinations they fill (template keys; see
 # keeperconf.py). "demote" is read only by the CARP status hook.
 _CONF_VALUES = {
-    "request": "request",
+    "request": "request_ip",
     "iface": "iface",
     "chaddr": "chaddr",
     "vhid": "vhid",
@@ -216,7 +216,7 @@ def _macs_valid(args):
     return True
 
 
-def _iface_shared(args):
+def _iface_has_other_keeper(args):
     """True when another keeper.conf record names this keeper's interface: its CARP VIP
     would send from this keeper's lease MAC too, and the interface has room for one
     source-MAC rewrite (vmac.py). Without --conf there is no other record to see."""
@@ -262,7 +262,7 @@ def _build_arg_parser():
     # _settings() checks them once the record is applied.
     ap.add_argument("--iface", default=None)
     ap.add_argument("--chaddr", default=None)
-    ap.add_argument("--request", default=None)
+    ap.add_argument("--request", dest="request_ip", default=None)
     ap.add_argument("--eth-src", default=None)
     ap.add_argument("--pidfile", default="/var/run/lease-keeper.pid")
     ap.add_argument("--hbfile", default="/var/run/lease-keeper.hb")
@@ -444,15 +444,15 @@ def main():
     # must exit HERE -- already running -- rather than clobber the owner's default
     # and only then discover it is the duplicate. Held across the withdraw and the
     # backend/arg checks; the finally releases it on every exit. --once is a wiring
-    # test: no guard and no FIB mutation, so it takes neither (pf stays None).
-    pf = None if args.once else acquire_pidfile(args.pidfile)
+    # test: no guard and no FIB mutation, so it takes neither (pidfile_path stays None).
+    pidfile_path = None if args.once else acquire_pidfile(args.pidfile)
     try:
         # Built before the fail-stop so the startup reconciler can clean the backup-egress
         # routes this feature manages when it is enabled (else a node coming up as master
         # with a stale /1 a crashed predecessor left would loop its egress).
         # The source-MAC rewrite (vmac.py), shared by the fail-stop below and the Keeper.
         vmac = VmacEgress(args.iface, args.chaddr, args.vhid, enabled=args.vmac_egress,
-                          shared_iface=_iface_shared(args))
+                          shared_iface=_iface_has_other_keeper(args))
         backup_egress = BackupEgressConfig(
             enabled=args.backup_egress,
             form=args.backup_egress_form,
@@ -476,7 +476,7 @@ def main():
             return ExitCode.CONFIG
 
         send_opts, request_codes, vendor_class, client_id, config_error = _dhcp_option_settings(args)
-        keeper = Keeper(args.iface, args.chaddr, args.request, args.eth_src,
+        keeper = Keeper(args.iface, args.chaddr, args.request_ip, args.eth_src,
                         hbfile=args.hbfile, release_on_exit=args.release_on_exit or args.once,
                         vhid=args.vhid, follow=args.follow,
                         vendor_class=vendor_class, client_id=client_id, hostname=args.hostname,
@@ -524,9 +524,9 @@ def main():
         finally:
             keeper.close()
     finally:
-        if pf and os.path.exists(pf):
+        if pidfile_path and os.path.exists(pidfile_path):
             try:
-                os.unlink(pf)
+                os.unlink(pidfile_path)
             except OSError:
                 pass
 

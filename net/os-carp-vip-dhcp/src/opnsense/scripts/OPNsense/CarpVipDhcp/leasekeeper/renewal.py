@@ -26,7 +26,7 @@ class RenewalHooks:
     a signal can set the flag between any two steps of the pass."""
     is_stopping: Callable[[], bool]
     wait_and_serve: Callable[[float], bool]           # the interruptible sleep; False on a stop
-    tick: Callable[..., object]              # the maintenance tick (its result is not used here)
+    maintenance_tick: Callable[..., object]  # the maintenance tick (its result is not used here)
     role_tick: Callable[[], object]          # poll the CARP role and commit a change
     lease_facts: Callable[[], tuple]         # what a renew may change, before it
     lease_extended: Callable[[str, tuple], None]   # a RENEW or REBIND landed a lease
@@ -64,7 +64,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
             if self._dhcp.acks_taken != acks:
                 return False
 
-            self._hooks.tick()
+            self._hooks.maintenance_tick()
         return not self._hooks.is_stopping()
 
     def run(self):
@@ -163,7 +163,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
 
             # Still holding the lease, for hours on a long one: the same upkeep as
             # _wait_for_t1 through the one shared tick, minus the "lease healthy" pulse.
-            self._hooks.tick(pulse=False)
+            self._hooks.maintenance_tick(pulse=False)
             if self._role.was_master is False:
                 return   # demoted (a failed probe keeps the last known role): stop transmitting
             if self._rebind_window_closed(rebind_deadline, rebinds, deadlines):

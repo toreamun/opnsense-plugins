@@ -21,8 +21,8 @@ LOG = logging.getLogger(LOGGER_NAME)
 
 class Heartbeat(NamedTuple):
     """What one heartbeat line reports; heartbeat_line() renders it."""
-    now: float
-    bound: str | None        # the held address, None while unbound
+    written_at: float
+    bound_ip: str | None     # the held address, None while unbound
     lease: int
     t1: int
     t2: int
@@ -30,7 +30,7 @@ class Heartbeat(NamedTuple):
     master: bool | None      # the CARP role, None before the first probe
     demote_now: bool
     nudge: tuple | None      # (last nudge epoch, last ARP reply epoch, gateway) when the nudge is on
-    pcperr: str | None       # why the VLAN priority could not be set
+    vlan_pcp_error: str | None   # why the VLAN priority could not be set
     config_error: bool
     vmac: str | None = None  # the source-MAC rewrite state, None when that option is off
 
@@ -51,7 +51,7 @@ def heartbeat_line(hb):
         The banner shows cfgerr and pcperr first, on both nodes.
     vmac: the source-MAC rewrite (vmac.VmacState: built, native, unknown, or why it is
         not active, such as refused:hooks-taken); only while that option is on."""
-    line = f"{int(hb.now)} bound={hb.bound or '-'} lease={hb.lease} t1={hb.t1} t2={hb.t2} src={hb.src}"
+    line = f"{int(hb.written_at)} bound={hb.bound_ip or '-'} lease={hb.lease} t1={hb.t1} t2={hb.t2} src={hb.src}"
     if hb.master is not None:
         line += f" master={1 if hb.master else 0}"
     line += f" demote_now={1 if hb.demote_now else 0}"
@@ -60,8 +60,8 @@ def heartbeat_line(hb):
         line += f" nudge={int(last_nudge)} arpok={int(last_reply)}"
         if gw:
             line += f" gw={gw}"
-    if hb.pcperr:
-        line += f" pcperr={hb.pcperr}"
+    if hb.vlan_pcp_error:
+        line += f" pcperr={hb.vlan_pcp_error}"
     if hb.config_error:
         line += " cfgerr=1"
     if hb.vmac:

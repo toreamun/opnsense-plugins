@@ -355,8 +355,8 @@ def test_heartbeat_carries_the_vmac_token_only_while_the_option_is_on(lk, tmp_pa
 
 
 def test_heartbeat_line_renders_the_vmac_token(lk):
-    base = {"now": 1, "bound": "100.64.4.7", "lease": 60, "t1": 30, "t2": 52, "src": "server",
-            "master": True, "demote_now": False, "nudge": None, "pcperr": None, "config_error": False}
+    base = {"written_at": 1, "bound_ip": "100.64.4.7", "lease": 60, "t1": 30, "t2": 52, "src": "server",
+            "master": True, "demote_now": False, "nudge": None, "vlan_pcp_error": None, "config_error": False}
     assert lk.heartbeat_line(lk.Heartbeat(**base)).rstrip().endswith("demote_now=0")
     line = lk.heartbeat_line(lk.Heartbeat(**base, vmac="refused:hooks-taken"))
     assert line.rstrip().endswith(" vmac=refused:hooks-taken")

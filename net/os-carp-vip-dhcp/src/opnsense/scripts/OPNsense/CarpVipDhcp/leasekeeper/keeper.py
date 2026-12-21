@@ -123,8 +123,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
         # ARP nudge component: owns the pacing and reachability state; the
         # keeper supplies the lease binding per nudge (_arp_nudge) and the
-        # CARP-role probe (via the _probe_role shim).
-        self._nudge = ArpNudge(self._capture, self._cfg.chaddr, arp_nudge, self._probe_role)
+        # CARP-role probe (via the _probe_is_master shim).
+        self._nudge = ArpNudge(self._capture, self._cfg.chaddr, arp_nudge, self._probe_is_master)
 
         # The only shared state a signal handler may write (invariant on the type).
         self._signals = SignalFlags()
@@ -135,7 +135,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # once) are injected late-bound, so a test can still stub
         # _probe_carp_master and the route/nudge collaborators need not exist yet.
         self._role = RoleWatcher(self._cfg.vhid,
-                                 probe=self._probe_role,
+                                 probe=self._probe_is_master,
                                  on_promote=self._on_carp_promote,
                                  on_change=self._hb)
 
@@ -311,9 +311,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if self._nudge.interval:
             nudge = (self._nudge.last_nudge, self._nudge.last_reply, self._nudge_target())
         write_heartbeat(self._cfg.hbfile, heartbeat_line(Heartbeat(
-            now=now, bound=self._held_address(), lease=self._dhcp.binding.lease_secs,
+            written_at=now, bound_ip=self._held_address(), lease=self._dhcp.binding.lease_secs,
             t1=t1, t2=t2, src=src, master=self._role.was_master, demote_now=self._should_demote(time.monotonic()),
-            nudge=nudge, pcperr=self._capture.vlan_pcp_error,
+            nudge=nudge, vlan_pcp_error=self._capture.vlan_pcp_error,
             config_error=self._config_error is not None, vmac=self._vmac.status())))
 
     def _should_demote(self, now):
@@ -372,7 +372,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     # ---- CARP role (master probe, transitions) ----
 
-    def _ifconfig(self) -> "str | None":
+    def _read_ifconfig(self) -> "str | None":
         """Captured `ifconfig <iface>` text, or None if the probe failed. Shared by
         the CARP-role probe and the carrier check so the ifconfig invocation, decode
         and error policy live in exactly one place.
@@ -398,10 +398,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the probe itself fails; no vhid configured -> True (nothing to gate on).
         Callers apply their own policy on a None probe -- the ARP nudge fails closed
         (no nudge unless a confirmed MASTER); the CARP-transition poll just skips.
-        Uses the warn-once _ifconfig(), unlike the standalone carp_master()."""
-        return carp_master_from_text(self._ifconfig(), self._cfg.vhid)
+        Uses the warn-once _read_ifconfig(), unlike the standalone carp_master()."""
+        return carp_master_from_text(self._read_ifconfig(), self._cfg.vhid)
 
-    def _probe_role(self) -> "bool | None":
+    def _probe_is_master(self) -> "bool | None":
         """The CARP-role probe as a callable hook, late-bound through the attribute so a
         test can stub _probe_carp_master. Shared by ArpNudge's is_master hook and the
         RoleWatcher probe injection."""
@@ -413,8 +413,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         read (probe failed, or the NIC reports no status line). Used by the
         unbound link-return fast path and the acquire carrier gate; a None
         result never disturbs the backoff and never holds an acquire. Parsing
-        lives in ifprobe.carrier_up; _ifconfig supplies the warn-once text."""
-        return carrier_up(self._ifconfig())
+        lives in ifprobe.carrier_up; _read_ifconfig supplies the warn-once text."""
+        return carrier_up(self._read_ifconfig())
 
     def _take_link_return(self):
         """While UNBOUND, detect a carrier down->up edge so the keeper re-DORAs at
@@ -470,7 +470,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         default-route reconcile, so a heartbeat tick, the SIGUSR2 edge and the
         REBIND loop never spawn two ifconfigs or let the poll and the reconcile
         drift apart. Returns the probed role for any further per-tick use (the ARP
-        nudge). Pass an already-probed role to skip the ifconfig."""
+        nudge). Pass an already-probed role to skip the ifconfig. On a role it can
+        read it also reconciles the vMAC egress rewrite and, through the default-route
+        step, the backup egress routes."""
         probed = master is UNSET
         if probed:
             master = self._probe_carp_master()
@@ -885,7 +887,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         return BoundLeasePass(self._dhcp, self._role, RenewalHooks(
             is_stopping=lambda: self._signals.stopping,
             wait_and_serve=self._wait_and_serve,
-            tick=self._maintenance_tick,
+            maintenance_tick=self._maintenance_tick,
             role_tick=self._role_tick,
             lease_facts=self._lease_facts,
             lease_extended=self._on_lease_extended))

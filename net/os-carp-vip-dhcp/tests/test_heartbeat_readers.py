@@ -24,9 +24,9 @@ NOW = 1_797_000_000
 
 
 def _hb(**kw):
-    fields = {"now": NOW, "bound": VIP, "lease": 1800, "t1": 900, "t2": 1575, "src": "server",
+    fields = {"written_at": NOW, "bound_ip": VIP, "lease": 1800, "t1": 900, "t2": 1575, "src": "server",
               "master": True, "demote_now": False, "nudge": (NOW - 10, NOW - 20, "192.0.2.1"),
-              "pcperr": "EPERM", "config_error": True, "vmac": "refused:hooks-taken"}
+              "vlan_pcp_error": "EPERM", "config_error": True, "vmac": "refused:hooks-taken"}
     return Heartbeat(**{**fields, **kw})
 
 
@@ -106,7 +106,7 @@ def test_status_reads_the_line_the_writer_writes():
     assert (got["vmac_state"], got["vmac_reason"]) == ("refused", "hooks-taken")
     assert got["mismatch"] is False
 
-    bare = _hb(bound=None, nudge=None, pcperr=None, config_error=False, vmac=None)
+    bare = _hb(bound_ip=None, nudge=None, vlan_pcp_error=None, config_error=False, vmac=None)
     unbound = status.parse_heartbeat_text(heartbeat_line(bare))
     assert unbound["bound_ip"] is None and unbound["config_error"] is False and unbound["vmac_state"] is None
 
@@ -118,7 +118,7 @@ def test_status_reads_the_line_the_writer_writes():
 @pytest.mark.parametrize("line, code", [
     (heartbeat_line(_hb(config_error=False)), 0),                       # master holding its lease
     (heartbeat_line(_hb(config_error=False, demote_now=True)), 1),       # asks for the demotion
-    (heartbeat_line(_hb(config_error=False, master=False, bound=None)), 0),   # a backup
+    (heartbeat_line(_hb(config_error=False, master=False, bound_ip=None)), 0),   # a backup
     (heartbeat_line(_hb()), 1),                                         # a configuration error
     (mismatch_line(NOW, "192.0.2.9", VIP), 1),
 ], ids=["held", "demote", "backup", "cfgerr", "mismatch"])

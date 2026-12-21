@@ -365,13 +365,13 @@ def test_ifconfig_probe_failure_warns_once_then_logs_recovery(lk, monkeypatch, c
     monkeypatch.setattr(lk.subprocess, "run", flaky)
 
     with caplog.at_level("INFO", logger="lease-keeper"):
-        assert keeper._ifconfig() is None      # first failure
-        assert keeper._ifconfig() is None      # still failing
+        assert keeper._read_ifconfig() is None      # first failure
+        assert keeper._read_ifconfig() is None      # still failing
         warns = [r for r in caplog.records if "probe failed" in r.getMessage()]
         assert len(warns) == 1                 # once per episode, not per call
 
         calls["fail"] = False
-        assert keeper._ifconfig() is not None  # recovered
+        assert keeper._read_ifconfig() is not None  # recovered
         assert any("probe recovered" in r.getMessage() for r in caplog.records)
 
 

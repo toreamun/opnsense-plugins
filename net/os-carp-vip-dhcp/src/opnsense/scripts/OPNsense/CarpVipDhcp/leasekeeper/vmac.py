@@ -418,6 +418,7 @@ class VmacEgress:
             if not self._teardown("an interrupted build's leftover"):
                 self._set_state(VmacState.TEARDOWN)
                 return
+
             # Confirmed: nothing of ours is left (a node of another type under our name stays).
             presence = _Presence.FOREIGN if presence is _Presence.FOREIGN else _Presence.ABSENT
             ether = self._read_ether()

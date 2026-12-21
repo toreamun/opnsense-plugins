@@ -36,16 +36,19 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
     def __init__(self, capture, chaddr, interval, is_master):
         self._capture = capture
         self.chaddr = chaddr
+
         # Interval floor so a typo cannot flood the segment; 0 = disabled.
         self.interval = max(ARP_NUDGE_MIN, interval) if interval else 0
         self._is_master = is_master    # callable -> True/False/None (None = probe failed)
 
         self.last_nudge = 0.0          # epoch of the last sent nudge (0 = never)
+
         # Reachability: the sniffer stamps last_reply when the gateway answers
         # a nudge (a lone atomic float write); the status page surfaces its age.
         self.last_reply = 0.0          # epoch of the gateway's last ARP reply (0 = none)
         self._logged_gw = None                # last nudge target we logged (log again on change)
         self._warned = False           # warned once about a missing nudge target
+
         # Throttle a failing send so a persistent fault stays periodically visible
         # (with a suppressed count) instead of spamming or latching fully silent.
         self._nudge_fail_log = _RateLimit(NUDGE_FAIL_LOG_INTERVAL)
@@ -87,6 +90,7 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
             #     VIP. Only the CARP master sends it (gated above).
             self._capture.send_arp_request(self.chaddr, yiaddr, gateway)
             self.last_nudge = time.time()
+
             # Log the first nudge (and any target change) at INFO so the default log
             # shows the nudge is active; routine repeats at DEBUG (they fire oftener
             # than DHCP renews). Whether the gateway actually answered is surfaced by
@@ -133,9 +137,11 @@ class _FollowAttempt:
 # follow_update marks a part of its gateway/prefix tail that does not change with
 # "-": configctl drops an empty argument, which would shift the ones after it.
 NO_CHANGE = "-"
+
 # The widest VIP prefix a lease may set: a wider mask (a forged or broken ACK) would
 # put a connected route over a large part of IPv4 on the WAN.
 MIN_VIP_BITS = 8
+
 # How often the watchdog re-drives a network-only update before it gives up.
 NET_REDRIVE_LIMIT = 3
 
@@ -178,11 +184,13 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         self.target = target           # the address this keeper is meant to hold
         self.follow = follow
         self._net = net                # configured prefix + gateway, the lease's reference
+
         # A refused change repeats (a network update's on every renew, a follow's on every
         # DORA or peer ACK): log each rate-limited, at the nudge-failure cadence, separately
         # so one cannot silence the other.
         self._net_problem_log = _RateLimit(NUDGE_FAIL_LOG_INTERVAL)
         self._follow_problem_log = _RateLimit(NUDGE_FAIL_LOG_INTERVAL)
+
         # (address, bits, router) of a lease whose network differs from the configuration, waiting
         # for a second lease (an early renew) to confirm it before anything changes.
         self._net_candidate = None
@@ -261,6 +269,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
             LOG.warning("ISP gave %s (VIP was %s) at %s -- following: updating the CARP VIP",
                         got, self.target, phase)
+
             # Follow the lease's prefix and gateway too, so outbound keeps working --
             # parity with what a plain DHCP interface does.
             self._attempt.gw_args = self._net_args(what, got, _mask_to_bits(rx.subnet_mask), rx.router,
@@ -279,6 +288,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                 # retry. Advancing would strand the daemon on `got` with the CARP
                 # VIP config still on the old address and no way to re-fire.
                 return False
+
             # A real follow was dispatched: arm the spoof-storm throttle now (only
             # on success -- arming before the dispatch would make a failed launch
             # throttle its own retry). Persisted so it survives the follow-induced
@@ -288,6 +298,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             self._net_candidate = None     # the follow carries the network args itself
             self._dhcp.adopt(rx)
             return True
+
         # Enforce: a fixed reservation must always return the target. A server that
         # keys on the client-id (option 61) also hands out another address while it
         # still holds the target for a different client identity, for example after
@@ -299,6 +310,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         self._hb_mismatch(got, self.target)
         if release_on_enforce:
             self._dhcp.release(got, rx.server_id)
+
             # DORA's OFFER phase already recorded a tentative yiaddr; drop it so
             # the run loop re-acquires instead of renewing the refused grant.
             self._dhcp.expire()
@@ -366,6 +378,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         """True (and say so) while the last follow is under MIN_FOLLOW_INTERVAL old:
         the spoof/flap-storm damper shared by a follow and a network update."""
         waited = time.time() - self._last_follow_time()
+
         # The stamp is wall-clock time (it must survive the restart a follow causes). A
         # stamp in the future means the clock was set back since: read it as the interval
         # having passed, or every follow would wait until the clock caught up with it.
@@ -415,6 +428,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                 self._renew()
             self._net_candidate = seen
             return
+
         # Confirmed. Throttled: keep the candidate, so the next lease applies it at once.
         if self._throttled(phase, f"network update for {self.target}"):
             return
@@ -438,6 +452,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             return True   # already asked for this address
         try:
             self._fire_follow_update(self.target, new_ip)
+
             # Only mark as handled once the request was actually dispatched, so a
             # dispatch that could not be launched is retried, not latched.
             self._attempt.followed_ip = new_ip
@@ -511,6 +526,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         if rx is None:
             return
         self._observed = None
+
         # The same address is not acted on: a backup corrects its network from its own
         # lease when it is promoted (a sniffed ACK for the address we hold does not
         # change the prefix or gateway).

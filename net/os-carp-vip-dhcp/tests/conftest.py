@@ -173,6 +173,7 @@ def _load(filename, modname):
     spec = importlib.util.spec_from_file_location(modname, path)
     assert spec and spec.loader, path
     module = importlib.util.module_from_spec(spec)
+
     # Register before exec: dataclasses (and anything else that resolves
     # annotations) looks the module up in sys.modules by __module__.
     sys.modules[modname] = module
@@ -187,6 +188,7 @@ def lk():
     entry point (../lease_keeper.py) re-exporting its whole API. Also exposes the
     subprocess and time modules the tests monkeypatch."""
     ns = types.SimpleNamespace()
+
     # In flatten order (a later module's re-export of an earlier one's name is fine).
     _flatten(ns, [importlib.import_module(f"leasekeeper.{name}") for name in (
         "constants", "util", "wire", "codec", "capture", "capture_bpf", "carp",

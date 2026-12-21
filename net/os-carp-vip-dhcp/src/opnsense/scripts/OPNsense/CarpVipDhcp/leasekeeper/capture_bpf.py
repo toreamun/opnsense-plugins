@@ -34,6 +34,7 @@ LOG = logging.getLogger(LOGGER_NAME)
 # loads there; BpfCapture.start() reports the missing module at runtime instead.
 try:
     import fcntl as _fcntl_module
+
     # Typed Any: the POSIX-only stubs would flag every ioctl call on the
     # non-POSIX hosts this guard exists for.
     fcntl: Any = _fcntl_module
@@ -78,12 +79,14 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         self.iface = iface
         self.promisc = promisc
         self.vlan_pcp = vlan_pcp
+
         # Why the VLAN priority could not be set on the current descriptor (an errno
         # name), or None. Set by _configure on the main thread, read by the heartbeat.
         self.vlan_pcp_error = None
         self._on_bootp = on_bootp
         self._on_arp = on_arp
         self._gen = None               # the current _ReaderGeneration, or None when stopped
+
         # Throttle the untrusted-input parse-error line: a malformed/spoof storm
         # must not churn the log (DEBUG still hits disk regardless of the view).
         self._parse_errs = _RateLimit(PARSE_ERROR_LOG_INTERVAL)
@@ -122,6 +125,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
             LOG.error("bpf configure failed on %s: %s", self.iface, e)
             return False
         stop_event = threading.Event()
+
         # The reader owns fd and wake_reader and closes them when it exits; buflen
         # rides along as an arg so a later start()'s _configure never rebinds the
         # read size under a still-running old reader.
@@ -144,6 +148,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         # struct ifreq: the interface name in ifr_name[16] (16s) followed by the
         # 16-byte ifr_ifru union, unused here (16x pad).
         fcntl.ioctl(fd, BIOCSETIF, struct.pack("16s16x", self.iface.encode()))
+
         # The codec's frame offsets assume Ethernet; a PPPoE/tun WAN would make
         # both capture and injection meaningless. Fail loudly instead of leaving
         # only a "no DHCP OFFER" symptom.
@@ -151,23 +156,28 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         if dlt != DLT_EN10MB:
             raise OSError(f"{self.iface} is not Ethernet (bpf data-link type {dlt}); "
                           "the bpf backend supports Ethernet only")
+
         # Attach the capture filter right after the bind (and before the rest of
         # the tuning) so almost no unfiltered traffic can enter the buffer.
         program = b"".join(struct.pack("HBBI", *insn) for insn in _BPF_FILTER)
         program_buf = ctypes.create_string_buffer(program)   # kernel copies it during the ioctl
+
         # struct bpf_program is { u_int bf_len; struct bpf_insn *bf_insns; };
         # "@IQ" gives the native u_int + pointer layout on LP64.
         fcntl.ioctl(fd, BIOCSETF,
                     struct.pack("@IQ", len(_BPF_FILTER), ctypes.addressof(program_buf)))
+
         # Immediate mode: hand packets over as they arrive; the DHCP exchanges
         # wait on second-scale timeouts, so buffering a full block is not an option.
         fcntl.ioctl(fd, BIOCIMMEDIATE, struct.pack("I", 1))
+
         # Header-complete: our frames carry the CARP vMAC as the Ethernet source;
         # without this the kernel would overwrite it with the NIC's own MAC.
         fcntl.ioctl(fd, BIOCSHDRCMPLT, struct.pack("I", 1))
         self._set_vlan_pcp(fd)
         if self.promisc:
             fcntl.ioctl(fd, BIOCPROMISC)
+
         # bpf read(2) calls must request exactly the kernel buffer size.
         return struct.unpack("I", fcntl.ioctl(fd, BIOCGBLEN, b"\x00" * 4))[0]
 

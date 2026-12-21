@@ -77,6 +77,7 @@ class DhcpSend(NamedTuple):
 # (arp[6:2]=2). A boundary, not an optimization -- it keeps everything else (incl. the
 # segment's broadcast who-has flood) out of the Python parser.
 _DHCP_ARP_CLAUSE = f"(udp and (port {DHCP_SERVER_PORT} or port {DHCP_CLIENT_PORT})) or (arp and arp[6:2] = 2)"
+
 # The same clauses are repeated under `vlan 0` so an 802.1Q priority-tagged frame
 # (VID 0, see codec._ether_payload) is accepted like its untagged twin. libpcap's
 # `vlan` keyword shifts the offsets of everything after it by the 4-byte tag, so
@@ -129,6 +130,7 @@ def _parse_reply(frame) -> DhcpReply:
     # rather than dict(frame.options) so a multi-value option that decodes to a
     # 3+-tuple is still read by its first value (o[1]) instead of raising.
     opts = {o[0]: o[1] for o in frame.options if isinstance(o, tuple)}
+
     # An unset BOOTP address is 0.0.0.0 on the wire; normalize both to None so a
     # relay-less reply (giaddr) and a "no address" reply (yiaddr on a NAK, or a
     # broken/rogue reply) read as absent rather than as a truthy "0.0.0.0" -- in

@@ -224,6 +224,7 @@ def test_enforce_corrects_wrong_nexthop(lk, monkeypatch):
     rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW2)
     rec.reconcile(True, True, GW)
     assert fake.gw == GW
+
     # atomic replace via `route change`: no delete-then-add, so no no-default gap
     assert fake.verbs == [RouteCommand.GET, RouteCommand.CHANGE, RouteCommand.GET]
 
@@ -613,6 +614,7 @@ def test_backup_egress_idempotent_no_churn(lk, monkeypatch):
     rec.reconcile_backup_egress(False)
     n = len(fake.calls)
     rec.reconcile_backup_egress(False)                 # already correct
+
     # the second pass reads (own-check route get + netstat) but issues no route mutation.
     mutations = [c for c in fake.calls[n:] if c[0].endswith("route")
                  and c[2] in (RouteCommand.ADD, RouteCommand.CHANGE, RouteCommand.DELETE)]

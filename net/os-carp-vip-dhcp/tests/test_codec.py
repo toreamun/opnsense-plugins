@@ -83,6 +83,7 @@ def test_encode_bootp_request_renew_sets_ciaddr(lk):
 
 def test_ipv4_and_udp_checksums_validate(lk):
     dgram = lk._encode_ipv4_udp("100.64.4.7", "255.255.255.255", 68, 67, b"payload")
+
     # A correct ones-complement checksum makes the checksum-of-the-whole zero.
     assert lk._inet_checksum(dgram[:20]) == 0            # IP header
     udp_len = len(dgram) - 20
@@ -138,6 +139,7 @@ def test_decode_dhcp_options_truncations_never_raise(lk):
     assert lk._decode_dhcp_options(b"") == []
     assert lk._decode_dhcp_options(bytes([53])) == []                # length byte missing
     assert lk._decode_dhcp_options(bytes([53, 4, 5])) == []          # value truncated
+
     # a malformed value inside a known option is skipped; the walk continues
     assert lk._decode_dhcp_options(bytes([51, 2, 1, 2, 53, 1, 5])) == [("message-type", 5)]
     assert lk._decode_dhcp_options(bytes([53, 0])) == []             # empty message-type
@@ -163,6 +165,7 @@ def test_decode_ipv4_bootp_end_to_end(lk):
     assert frame.op == lk.BootpOp.REPLY and frame.xid == 0x1234
     assert frame.yiaddr == "100.64.4.7" and frame.giaddr == "100.64.4.9"
     assert frame.chaddr[:6] == CHADDR
+
     # ...and the frame satisfies the backend-neutral reply parser end to end.
     rx = lk._parse_reply(frame)
     assert rx.mtype == lk.ACK and rx.yiaddr == "100.64.4.7"
@@ -176,6 +179,7 @@ def test_decode_ipv4_bootp_bounds_by_udp_length(lk):
     payload = _bootp_reply(lk, options=bytes([53, 1, 5, 255]))
     dgram = bytearray(lk._encode_ipv4_udp("100.64.4.1", "255.255.255.255", 67, 68, payload))
     ihl = (dgram[0] & 0x0F) * 4
+
     # append attacker bytes that look like an option, then shrink UDP length to exclude them
     dgram += bytes([54, 4, 9, 9, 9, 9])
     dgram[2:4] = (len(dgram)).to_bytes(2, "big")                 # IP total covers the extra bytes
@@ -290,15 +294,19 @@ def test_ether_payload_strips_only_a_priority_tag(lk):
     dhcp = _dhcp_reply_frame(lk)
     untagged = lk._ether_payload(dhcp)
     assert untagged == (lk.ETHERTYPE_IPV4, dhcp[14:])
+
     # VID 0 with any priority (PCP) is priority-only per 802.1Q: strip, same result.
     assert lk._ether_payload(_tagged(dhcp, vid=0, pcp=5)) == untagged
     assert lk._ether_payload(_tagged(dhcp, vid=0, pcp=0)) == untagged
+
     # A real VLAN membership is not ours (even VID 1, and the top of the range).
     assert lk._ether_payload(_tagged(dhcp, vid=1)) is None
     assert lk._ether_payload(_tagged(dhcp, vid=4095, pcp=7)) is None
+
     # Truncated inside the tag / runt: dropped, not raised.
     assert lk._ether_payload(_tagged(dhcp)[:17]) is None
     assert lk._ether_payload(dhcp[:13]) is None
+
     # QinQ TPIDs are stacked tags, never a priority tag: rejected even with VID 0.
     assert lk._ether_payload(_tagged(dhcp, tpid=0x88A8)) is None
     assert lk._ether_payload(_tagged(dhcp, tpid=0x9100)) is None
@@ -369,6 +377,7 @@ def _run_bpf(program, pkt):
         if code in (0x15, 0x45):                          # jeq #k / jset #k, then jt or jf
             pc += jt if (acc == k if code == 0x15 else acc & k) else jf
             continue
+
         # Loads: (offset, width) for ldh [k], ldb [k], ldh [x + k], ldxb 4*([k]&0xf).
         off, width = {0x28: (k, 2), 0x30: (k, 1), 0x48: (idx + k, 2), 0xB1: (k, 1)}[code]
         if off + width > len(pkt):

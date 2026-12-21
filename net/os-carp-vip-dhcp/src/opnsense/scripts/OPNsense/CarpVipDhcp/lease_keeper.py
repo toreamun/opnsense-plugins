@@ -123,8 +123,10 @@ _CONF_FLAGS = {
     "backupegress": "backup_egress",
     "vmacegress": "vmac_egress",
 }
+
 # The 802.1p priorities (PCP); 0 sets none of its own.
 VLAN_PCP_VALUES = range(8)
+
 # The integer record fields: destination -> (what it is, its valid values or None for
 # any integer, what an invalid value leaves).
 _CONF_INTS = {
@@ -141,6 +143,7 @@ def acquire_pidfile(path):
     one; exits the process if another live instance holds it."""
     if not path:
         return None
+
     # Atomic create (O_EXCL) so two near-simultaneous starts can't both win.
     while True:
         try:
@@ -169,6 +172,7 @@ def acquire_pidfile(path):
                 else:
                     LOG.error("already running (pid %d, %s) -- exiting", old, path)
                     sys.exit(4)
+
             # Stale (dead pid or unreadable content): remove it and retry the create.
             try:
                 os.unlink(path)
@@ -268,6 +272,7 @@ def _build_arg_parser():
                     help="keeper.conf to read this keeper's settings from (with --keeper-id)")
     ap.add_argument("--keeper-id", default=None,
                     help="filesystem-safe id of the keeper.conf record to use (the request IP)")
+
     # --iface and --chaddr are required, but may come from the keeper.conf record;
     # _settings() checks them once the record is applied.
     ap.add_argument("--iface", default=None)
@@ -311,10 +316,12 @@ def _build_arg_parser():
     ap.add_argument("--wan-gateway", default=None, metavar="IP",
                     help="the one IPv4 gateway configured on the VIP's interface; a "
                          "following keeper moves it when the lease's router differs")
+
     # Accepted and ignored (bpf is the only backend): a daemon(8) supervisor started by
     # an older version may still carry --capture-backend on its command line, and its
     # next restart must run this script instead of exiting 2 and crash-looping.
     ap.add_argument("--capture-backend", help=argparse.SUPPRESS)
+
     # No argparse `choices` on the two enum args below: an unrecognised value is
     # coerced to a safe default with a warning in _settings() (see DefaultRouteMode /
     # BackupEgressForm .coerce), not rejected with exit 2 -- which daemon(8) -r
@@ -433,6 +440,7 @@ def main():
                 DefaultRouteReconciler(args.default_route_mode),
                 BackupEgressReconciler(args.default_route_mode, backup_egress=backup_egress),
                 lambda: carp_master(args.iface, args.vhid))
+
         # Same rule for the source-MAC rewrite, and without a vhid too (that keeper never
         # builds, but a predecessor's node may be there): a crashed predecessor's graph is
         # kept only on a confirmed master of a config the option can serve; off, only a

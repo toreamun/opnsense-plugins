@@ -113,6 +113,7 @@ def test_maintain_step_head_installs_when_bound(lk, monkeypatch):
     k._defroute = rec
     k._probe_carp_master = lambda: True
     k._dhcp.timing = lambda: (0, 100, "test")
+
     # stop right after the head reconcile
     monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", lambda _pass, _s: False)
     k._dhcp.binding.yiaddr = "100.64.4.7"      # bound (as if the acquire just completed)
@@ -131,6 +132,7 @@ def test_rebind_loop_drives_default_route_reconcile(lk, monkeypatch):
     k._probe_carp_master = lambda: True
     k._hb = lambda: None
     k._arp_nudge = lambda *_a, **_k: None
+
     # skip the T1 wait (its own reconcile too)
     monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", lambda _pass, _s: True)
     k._sleep_interruptible = lambda _s: True     # one REBIND step, no real sleep

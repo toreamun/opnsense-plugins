@@ -35,6 +35,7 @@ def test_follow_rejects_cross_class(lk, tmp_path):
 def test_follow_throttled_within_interval(lk, tmp_path):
     keeper = _follow_keeper(lk, tmp_path)
     assert keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True
+
     # A second follow inside MIN_FOLLOW_INTERVAL is deferred.
     assert keeper._follow.on_changed_address("100.64.4.61", _ack(lk, "100.64.4.61"), "DORA", True) is False
 
@@ -205,6 +206,7 @@ def test_follow_deferred_when_dispatch_launch_fails(lk, tmp_path, monkeypatch):
     assert keeper._follow.target == "100.64.4.7"           # target NOT advanced
     assert keeper._dhcp.binding.yiaddr == "100.64.4.7"     # binding NOT adopted
     assert keeper._follow._attempt.followed_ip is None     # not latched -> watchdog stays inert
+
     # The failed dispatch must NOT arm the follow throttle, or it would delay its
     # own retry by MIN_FOLLOW_INTERVAL. With the real throttle in place, the
     # immediate retry below only completes if the throttle was left disarmed.
@@ -289,6 +291,7 @@ def test_follow_across_subnet_with_mask(lk, tmp_path, caplog):
         assert keeper._follow.on_changed_address(
             "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1", mask="255.255.255.0"),
             "DORA", True) is True
+
     # gateway + prefix are handed to follow_update so outbound follows the new subnet
     assert keeper._follow._attempt.gw_args == ["100.64.4.1", "100.64.5.1", "24"]
     assert any("following across the subnet" in r.getMessage() for r in caplog.records)
@@ -300,6 +303,7 @@ def test_follow_gateway_change_without_mask_warns(lk, tmp_path, caplog):
     with caplog.at_level("ERROR", logger="lease-keeper"):   # no mask in the ACK
         keeper._follow.on_changed_address(
             "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1"), "DORA", True)
+
     # without a mask we can't set the prefix: address-only follow + a fix-by-hand warning
     assert keeper._follow._attempt.gw_args == []
     assert any("carried no subnet mask" in r.getMessage() for r in caplog.records)
@@ -325,6 +329,7 @@ def test_follow_update_repoints_the_gateway_in_the_gateways_model():
         code = re.sub(r"/\*.*?\*/|//[^\n]*", "", fh.read(), flags=re.S)
     assert "$repoint($config['OPNsense']['Gateways']['gateway_item'])" in code
     assert "$repoint($config['gateways']['gateway_item'])" in code
+
     # an explicit monitor address on the old gateway moves with it, and a gateway that
     # is already on the new address (a retry, HA sync) still gets routing reapplied
     assert code.count("['monitor'] = $new_gw") == 2   # on a repoint, and on an already-moved gateway

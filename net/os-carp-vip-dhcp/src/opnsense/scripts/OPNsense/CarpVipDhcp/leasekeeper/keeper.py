@@ -154,6 +154,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # A configuration error stops all DHCP (_config_error_step); logged here.
         problem, size = dhcp_options_check(id_opts, send_opts, request_codes)
         self._config_error = config_error or problem
+
         # (got, want, acks_taken) of a refused address, kept in the heartbeat (_hb_mismatch).
         self._mismatch = None
         if self._config_error is not None:
@@ -184,10 +185,12 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         mode = DefaultRouteMode.coerce(default_route_mode)
         self._defroute = DefaultRouteReconciler(mode)
         self._backup = BackupEgressReconciler(mode, backup_egress=backup_egress)
+
         # Source-MAC rewrite while master (experimental; vmac.py), built by main(). Inert when off.
         self._vmac = vmac if vmac is not None else VmacEgress(iface, self._cfg.chaddr, self._cfg.vhid)
 
         self.redora_wait = REDORA_MIN
+
         # Link-return fast path (only while UNBOUND): a carrier down->up edge
         # resets the backoff and re-DORAs at once, like dhclient's link-up ->
         # state_reboot. Its carrier state is grouped in _LinkState.
@@ -238,6 +241,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # (_deliver), so an unexpected failure here is logged and dropped there.
         if frame.op != BootpOp.REPLY:
             return
+
         # First-party path: a reply to OUR in-flight exchange (random xid,
         # regenerated per DORA). Parsed and fed to the waiting client sequence.
         # Replies are matched on xid (and, for the peer path below, chaddr) only.
@@ -249,10 +253,12 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if frame.xid == self._dhcp.xid:
             self._dhcp.feed(_parse_reply(frame))
             return
+
         # A reply to our MAC with another xid is not ours to use, but one that comes
         # during a renewal that fails is a clue: the failure lines count it.
         if self._dhcp.round.active and self._chaddr_matches(frame):
             self._dhcp.round.other_xid += 1
+
         # Not our xid. In follow mode, still watch for the PEER's ACK: both HA
         # nodes run an identical keeper on the SAME chaddr (the CARP virtual
         # MAC), so the peer's ACK reveals a changed ISP address one exchange
@@ -268,6 +274,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if not self._follow.follow or not self._dhcp.binding.yiaddr or not self._chaddr_matches(frame):
             return
         rx = _parse_reply(frame)
+
         # _sane_ipv4 here is only a cheap pre-filter to suppress a spurious
         # main-loop wake for an obviously-bogus peer ACK; it is NOT the
         # authoritative check. FollowPolicy re-validates plausibility (plus
@@ -351,6 +358,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         replaces this daemon with one bound to the new address."""
         cmd = ["/usr/local/sbin/configctl", "-d", "carpvipdhcp", "follow_update", old_ip, new_ip]
         cmd += gw_args   # [old_gw, new_gw, bits], "-" = unchanged part; empty = address only
+
         # Fire-and-forget via syscmd.spawn: this configctl triggers a service restart
         # that replaces this very daemon, so we must not wait on it. spawn does NOT
         # swallow a launch failure -- it raises, so FollowPolicy catches it, leaves the
@@ -444,6 +452,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             master = self._probe_carp_master()
         binding = self._dhcp.binding
         self._defroute.reconcile(master, binding.yiaddr is not None, binding.lease_router)
+
         # Backup egress needs the REAL CARP role: the unbound path drives the 0/0
         # withdraw with a fictional master=False (role-independent for 0/0), which would
         # wrongly install a backup route on a master-without-lease. probe_for_backup
@@ -661,6 +670,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the role, so a caller can stop transmitting on a demotion."""
         self._hb()
         self._follow.watchdog()   # re-drive a follow whose apply stalled
+
         # One CARP-role probe per tick, shared by the role poll, the route
         # reconcile (both via _role_tick) and the nudge below.
         master = self._role_tick(master)
@@ -698,6 +708,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
         # eth-src matters for L2 debugging but only when it differs from the chaddr.
         ethsrc = f", eth-src {self._cfg.eth_src}" if self._cfg.eth_src != self._cfg.chaddr else ""
+
         # The VLAN priority only when set (Disabled and 0 send none of their own), and
         # the Send Options by code and length only (a value may hold a credential).
         extras = ""
@@ -706,6 +717,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         send_summary = self._dhcp.send_options_summary()
         if send_summary:
             extras += f", send options {send_summary}"
+
         # The client-id is the ISP-visible identity when the server keys on option 61,
         # so state it here instead of leaving it to a packet capture.
         LOG.info("lease-keeper %s up on %s (vhid %s, default-route %s): "
@@ -796,6 +808,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # known role for it.
         probed = self._probe_carp_master()
         role = probed if probed is not None else self._role.was_master
+
         # Commit the role before dispatching, so a transition first seen at THIS gate
         # (a missed or coalesced SIGUSR2) is acted on now instead of being lost until
         # the node next binds. self._role.poll fires the promotion side effects (the
@@ -844,6 +857,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                     master=False, probe_for_backup=self._backup.enabled)
             self._unbound_wait(wait)
             return
+
         # Bound: own the default by CARP role, here at the loop head (reusing the
         # role the top-of-step gate already probed). _maintain_step is re-entered
         # after every transition (a just-acquired lease, a renew that changed the
@@ -886,6 +900,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         _unbound_wait after it has withdrawn the default of a node left unbound."""
         self._ensure_sniffer()  # a dead sniffer would silently fail every DORA
         self._hb()  # active but not holding yet -> publish bound=-
+
         # (The default-route withdraw for the unbound state is in _maintain_step,
         # after this attempt and before its wait.)
 
@@ -911,15 +926,18 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                      f"/{binding.mask_bits}" if binding.mask_bits else "none")
             self._hb()
             self._arp_nudge(force=True)
+
             # A fresh DORA supersedes a pending "renew asap" (e.g. a promotion that landed while
             # unbound): clear it first; the network check may re-arm it to confirm a change.
             self._role.cancel_renew()
             self._follow.check_network(Phase.DORA, binding.ack_bits, binding.ack_router)
             self.redora_wait = REDORA_MIN
+
             # Owning the default is the loop-head reconcile on the next _maintain_step
             # entry (now bound): _acquire_step returns straight to run(), which
             # re-enters at once, so the install is immediate without a call here.
             return None
+
         # A stop, or a demotion seen before a send (logged by the client), ended the
         # exchange: no failure and no backoff. The next loop pass exits, or takes the
         # passive backup path.

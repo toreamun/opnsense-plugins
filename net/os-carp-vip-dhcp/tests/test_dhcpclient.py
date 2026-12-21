@@ -188,6 +188,7 @@ def test_renew_omits_server_id_and_requested_addr(lk):
     for mtype, extra, ciaddr in c.sent:
         assert mtype == "request"
         assert ciaddr == "100.64.4.7"          # ciaddr MUST be the client's address
+
         # assert on the ACTUAL assembled option list, not the stubbed extras
         # (which are always empty here) -- so a regression that re-added
         # server_id to renew's opts would fail this.
@@ -250,6 +251,7 @@ def test_failed_dora_after_offer_timeout_clears_yiaddr(lk, monkeypatch):
 
     def reply(_want, _timeout, *_a):
         calls["n"] += 1
+
         # the first wait is the DISCOVER's OFFER; every REQUEST wait after it times out
         if calls["n"] == 1:
             return _reply(lk, lk.OFFER, "100.64.4.7", router="100.64.4.1")

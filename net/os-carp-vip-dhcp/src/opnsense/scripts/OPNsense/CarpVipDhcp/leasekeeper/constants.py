@@ -159,11 +159,13 @@ REBIND_POLL_STEP = 10      # how often to re-try RENEW during the REBIND window
 REBIND_PROGRESS_INTERVAL = 900   # at most one INFO line per this many seconds while REBIND goes unanswered
 REPLY_LOG_INTERVAL = 600   # at most one INFO line per this many seconds about an out-of-turn reply
 REDORA_MIN = 10            # initial wait after a failed acquire; also the hold-poll cadence while no carrier
+
 # Caps worst-case re-acquire lag at ~45s even if the link-return fast path (below)
 # is missed; the backoff doubles 10 -> 20 -> 40 -> 45.
 REDORA_MAX = 45            # max exponential-backoff wait after a failed acquire
 LINK_POLL_STEP = 3         # while UNBOUND, poll interface carrier this often (s) for the link-return fast path
 LINK_KICK_DEBOUNCE = 8     # min seconds between link-return re-DORA kicks (damps a flapping link)
+
 # How long a CARP master may be lease-less before the keeper judges it demote-worthy
 # (demote_ok heartbeat token, honoured by the CARP eligibility hook when demote=1). Long
 # enough to cover a normal promotion acquire (INIT-REBOOT sub-1s, a DORA plus one backoff
@@ -179,6 +181,7 @@ LOOP_ERROR_BACKOFF = 10    # wait after an unexpected main-loop error before ret
 # storm cannot churn the log rotation.
 PARSE_ERROR_LOG_INTERVAL = 10
 LEASE_PULSE_INTERVAL = 3600    # emit a throttled "lease healthy" INFO pulse at most this often while bound
+
 # Steady-state default-route decision (owning / no-default) is DEBUG-logged at most
 # this often while unchanged. Any actual change logs immediately at INFO; this only
 # throttles the per-tick "still the same" heartbeat so it does not dominate the log
@@ -204,6 +207,7 @@ T1_FACTOR = 0.5            # renew at this fraction of the lease (RFC default)
 T2_FACTOR = 0.875          # rebind by this fraction of the lease (RFC default)
 MIN_T1 = 30                # floor for the renew timer (very short leases)
 MIN_LEASE = 2 * MIN_T1     # floor for an accepted lease time, so a tiny (even hostile) opt-51 can't spin renews
+
 # A lease shorter than this (the server's own option 51, before the MIN_LEASE floor) is
 # temporary and ignored: a cable modem hands out such a stop-gap lease while it starts.
 # Configurable per keeper (minlease); 0 turns it off.

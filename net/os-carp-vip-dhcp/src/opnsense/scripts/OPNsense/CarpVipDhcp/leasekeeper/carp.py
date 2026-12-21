@@ -30,15 +30,18 @@ class RoleWatcher:
                  on_promote: "Callable[[], None]", on_change: "Callable[[], None]"):
         self._vhid = vhid
         self._probe = probe            # the keeper's CARP-master probe (late-bound; None = probe failed)
+
         # Promotion side effects (force ARP nudge + request default-route resync). poll()
         # calls it BEFORE committing was_master, so a promotion whose side effects raise
         # is seen (and retried) on the next poll. on_change runs after either transition,
         # once the role is committed (the keeper publishes its heartbeat with it).
         self._on_promote = on_promote
         self._on_change = on_change
+
         # None until the first definite probe (a vhid keeper is unknown until then); a
         # no-vhid keeper has no CARP role to watch and is the permanent sole master.
         self.was_master: "bool | None" = None if vhid else True
+
         # Raw latch / grace fields, managed through the methods below (renew_pending /
         # take_renew / cancel_renew / demote_ok); private so a caller cannot bypass the
         # role gate or shift the grace epoch by writing them directly.

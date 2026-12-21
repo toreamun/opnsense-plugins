@@ -45,6 +45,7 @@ def test_is_carp_master():
     assert ifprobe.is_carp_master(m, "199") is True
     assert ifprobe.is_carp_master(m, 199) is True                 # int vhid coerced
     assert ifprobe.is_carp_master("\tcarp: BACKUP vhid 199\n", "199") is False
+
     # Populated text, but the requested vhid is not in it -> False (the .get miss
     # path, distinct from the empty-text short-circuit below).
     assert ifprobe.is_carp_master("\tcarp: MASTER vhid 5 advbase 1\n", "199") is False

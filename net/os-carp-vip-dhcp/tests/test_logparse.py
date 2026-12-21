@@ -57,6 +57,7 @@ def test_main_parses_tags_and_orders(tmp_path, monkeypatch, capsys):
                         lambda: {"100_64_4_7": {"ip": "100.64.4.7", "vhid": "254"}})
     logparse.main()
     records = json.loads(capsys.readouterr().out)
+
     # newest-first: 12:34 WARNING, then 12:00 INFO, then the bare line (empty ts) last.
     assert [r["timestamp"] for r in records] == ["2026-07-06 12:34:56", "2026-07-06 12:00:00", ""]
     assert records[0]["level"] == "WARNING" and records[0]["message"] == "newer line"

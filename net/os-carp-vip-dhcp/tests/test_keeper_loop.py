@@ -42,20 +42,25 @@ def test_check_link_returned_edge(lk):
     k = _link_keeper(lk)
     seq = []
     k._iface_link_up = lambda: seq.pop(0)
+
     # initial unknown -> up is NOT a trigger (we were already up)
     seq[:] = [True]
     assert k._check_link_returned() is False
     assert k._link.up is True
+
     # up -> up: no trigger
     seq[:] = [True]
     assert k._check_link_returned() is False
+
     # up -> down: recorded, no trigger
     seq[:] = [False]
     assert k._check_link_returned() is False
     assert k._link.up is False
+
     # down -> up: TRIGGER
     seq[:] = [True]
     assert k._check_link_returned() is True
+
     # unreadable carrier never disturbs state
     k._iface_link_up = lambda: None
     assert k._check_link_returned() is False
@@ -80,6 +85,7 @@ def test_maintain_holds_acquire_without_carrier(lk, caplog):
         k._maintain_step()
     assert k.acquired == []                  # no DISCOVER burned on a dead link
     assert k._link.up is False
+
     # one INFO per down-episode, not per loop pass
     waits = [r for r in caplog.records if "no carrier" in r.getMessage()]
     assert len(waits) == 1
@@ -328,6 +334,7 @@ def test_release_carries_the_client_id(lk):
     keeper = _keeper(lk, client_id="mac", vendor_class="acme", hostname="fw1")
     opts = _release_options(keeper)
     assert (lk.DhcpOptName.CLIENT_ID, b"\x01" + CHADDR) in opts
+
     # Table 5: vendor class and hostname MUST NOT be in a RELEASE.
     names = [n for n, _ in opts]
     assert lk.DhcpOptName.VENDOR_CLASS_ID not in names
@@ -397,6 +404,7 @@ def test_default_route_forwards_role_bound_gateway(lk):
     k._dhcp.binding.lease_router = "100.64.4.1"
     k._reconcile_default_route(master=True)
     assert rec.calls == [(True, True, "100.64.4.1")]
+
     # the same tick also drives the backup-egress reconcile with the CARP role.
     assert brec.backup_egress_calls == [True]
 
@@ -538,6 +546,7 @@ def test_unbound_withdraws_when_acquire_does_not_bind(lk):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
     k._defroute = rec
+
     # Pin the CARP probe: the real one forks ifconfig, whose output (and so the
     # role) depends on the runner. None = unknown role, which reaches the same
     # role-independent acquire arm this test exercises on every OS.
@@ -556,6 +565,7 @@ def test_unbound_keeps_default_when_acquire_binds(lk):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
     k._defroute = rec
+
     # Pin the CARP probe: the real one forks ifconfig, whose output (and so the
     # role) depends on the runner. None = unknown role, which reaches the same
     # role-independent acquire arm this test exercises on every OS.

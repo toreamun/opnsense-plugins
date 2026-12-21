@@ -72,6 +72,7 @@ def main():
                 records.append({
                     "timestamp": "", "keeper": keeper, "vhid": vhid, "level": "", "message": line,
                 })
+
     # Newest first: the grid shows this order by default (the user can still
     # re-sort any column).
     records.sort(key=lambda record: record["timestamp"], reverse=True)

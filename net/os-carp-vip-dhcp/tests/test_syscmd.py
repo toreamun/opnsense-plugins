@@ -103,6 +103,7 @@ def test_spawn_launches_detached_with_devnull_stdio(monkeypatch):
     monkeypatch.setattr(syscmd.subprocess, "Popen", fake_popen)
     syscmd.spawn(["/usr/local/sbin/configctl", "x"])
     assert seen["cmd"] == ["/usr/local/sbin/configctl", "x"]
+
     # Detached into its own session, all stdio to /dev/null: the follow dispatch
     # must survive this daemon's own restart and leak nothing into the log.
     assert seen["kw"]["start_new_session"] is True

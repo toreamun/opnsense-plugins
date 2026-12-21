@@ -23,6 +23,7 @@ def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):
     monkeypatch.setattr(lease_keeper, "_setup_logging", lambda _logfile: None)
     monkeypatch.setattr(lease_keeper, "Keeper", keeper_cls)
     monkeypatch.setattr(lease_keeper.BpfCapture, "unavailable_reason", staticmethod(lambda: None))
+
     # No ng_patch in a non-FreeBSD kernel: what kldstat would answer, without running it.
     monkeypatch.setattr(sys.modules["leasekeeper.vmac"], "_patch_module_loaded", lambda: False)
     monkeypatch.setattr(lease_keeper.signal, "signal", lambda *_a: None)
@@ -478,6 +479,7 @@ def test_main_min_lease_time_from_keeper_conf(monkeypatch, tmp_path, caplog, cas
 def test_main_vmac_egress_from_keeper_conf_and_the_startup_sweep(monkeypatch, tmp_path, fields, enabled):
     rc, built = _conf_main(monkeypatch, tmp_path, _CONF_LINE + fields, "--keeper-id", "100_64_4_7")
     assert rc == 0
+
     # One VmacEgress on the keeper's identity: the startup fail-stop runs its leftover
     # sweep (kept on a master; off removes only a leftover node), then the Keeper gets it.
     assert built["vmac"]["args"] == ("vtnet0", "00:00:5e:00:01:fe", "254")

@@ -22,6 +22,7 @@ _PLUGIN = os.path.join(_HERE, "..")
 _SCRIPTS = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
 _HAS_SH = shutil.which("sh") is not None
 _UNDER_CI = os.environ.get("CI") == "true"
+
 # The shell scripts run for real (a POSIX sh, the fake ngctl as a subprocess): seconds each.
 pytestmark = [pytest.mark.skipif(not _HAS_SH and not _UNDER_CI, reason="needs a POSIX sh"),
               pytest.mark.real_time]
@@ -265,9 +266,11 @@ def test_an_unlisted_stop_tries_every_interface_ifconfig_lists(tmp_path, ether_r
     res = b.run('carpvipdhcp_vmac_stop_rule')
     assert "reading every Ethernet interface ifconfig lists instead" in res.stdout
     assert NODE not in b.after().nodes and _marker(b) is not confirmed
+
     # Unreadable with nothing found: marked at once and named in one log line, without
     # the removal's retries (the keepers wait for this stop).
     assert ("could not read vmac_igb0_100 at keeper stop" in res.stdout) is not confirmed
+
     # No ether node: nothing to read. igb0.100's hooks are as readable as vtnet0's.
     assert not _marker(b, "vmac_lo0") and _marker(b, "vmac_igb0_100") is not confirmed
 
@@ -354,6 +357,7 @@ def test_a_lying_shutdown_is_never_reported_as_removed(tmp_path):
 def test_a_wired_node_whose_name_cannot_be_read_goes_by_its_hooks(tmp_path, show):
     b = _Bench(tmp_path, _fake(show=show))
     res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+
     # Found through the ether node's hooks, shut down by that ID; then the name reads
     # "no such node", so the removal is confirmed.
     assert NODE not in b.after().nodes and b.after().nodes["vtnet0"].hooks == {}

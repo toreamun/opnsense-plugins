@@ -141,6 +141,7 @@ def test_keeper_conf_key_names_agree_across_readers():
     template = _read_plugin_file(
         "src/opnsense/service/templates/OPNsense/CarpVipDhcp/keeper.conf")
     emitted = set(re.findall(r"(\w+)=\{\{", template))
+
     # Guard the regex itself: the template really does emit the core keys.
     assert {"request", "iface", "chaddr", "defaultroutemode"} <= emitted
 

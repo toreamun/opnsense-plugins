@@ -21,6 +21,7 @@ def test_arp_nudge_component_direct(lk):
     n.maybe_nudge("100.64.4.7", "100.64.4.1")
     first = n.last_nudge
     assert first > 0   # master + due -> sent
+
     # the who-has goes out from (chaddr, leased IP) toward the gateway
     assert sent == [(CHADDR_STR, "100.64.4.7", "100.64.4.1")]
 
@@ -126,6 +127,7 @@ def test_sigusr1_flag_services_nudge_within_a_second(lk, caplog):
         keeper._sleep_interruptible(1)
     assert keeper._signals.take_nudge() is False   # loop already drained it
     assert keeper._nudge.last_nudge > 0
+
     # Operator-triggered nudges must be visible in the log (the README says so).
     assert any("manual ARP nudge" in r.getMessage() for r in caplog.records)
 

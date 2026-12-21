@@ -33,6 +33,7 @@ DHCP_MAGIC = b"\x63\x82\x53\x63"   # RFC 2131 options magic cookie
 BOOTP_HDR_LEN = 236          # fixed BOOTP header before the magic cookie
 BOOTP_MIN_PAYLOAD = 300      # RFC 1542 4.1 minimum BOOTP message; reference clients pad to it
 IPPROTO_UDP = 17
+
 # IP header TOS and TTL as FreeBSD dhclient sets them on every DHCP packet it sends,
 # broadcast and unicast alike (assemble_udp_ip_header in sbin/dhclient/packet.c), so
 # the keeper's frames match the native WAN DHCP client an ISP sees.
@@ -172,15 +173,18 @@ def _encode_ipv4_udp(src, dst, sport, dport, payload):
     of 0 means "none sent", so a sum that works out to 0 transmits as 0xFFFF
     (RFC 768)."""
     udp_len = UDP_HDR_LEN + len(payload)
+
     # UDP checksum pseudo-header (RFC 768): src+dst IPs, then a zero byte, the
     # protocol number and the UDP length -- u8/u8/u16 (BBH).
     pseudo = _ip4(src) + _ip4(dst) + struct.pack("!BBH", 0, IPPROTO_UDP, udp_len)
+
     # UDP header: src port, dst port, length, checksum -- four u16 (4H). Built
     # once with a zero checksum to sum over, then rebuilt with the real one.
     udp_fmt = "!4H"
     udp_hdr = struct.pack(udp_fmt, sport, dport, udp_len, 0)
     cksum = _inet_checksum(pseudo + udp_hdr + payload) or 0xFFFF
     udp_hdr = struct.pack(udp_fmt, sport, dport, udp_len, cksum)
+
     # IPv4 header, u8/u8/u16*3/u8/u8/u16 (BBHHHBBH): version/ihl, tos, total
     # length, id, flags/frag, ttl, proto, checksum (zeroed here, patched below).
     ip_hdr = (struct.pack("!BBHHHBBH", 0x45, IPV4_TOS, IP_HDR_LEN + udp_len, 0, 0, IPV4_TTL, IPPROTO_UDP, 0)
@@ -276,6 +280,7 @@ def _decode_arp(pkt) -> "ArpFrame | None":
     Ethernet/IPv4 ARP."""
     if len(pkt) < ARP_PKT_LEN or pkt[:len(_ARP_ETH_IPV4)] != _ARP_ETH_IPV4:
         return None
+
     # ARP field offsets: op 6:8, sender-IP (spa) 14:18, target-IP (tpa) 24:28.
     return ArpFrame(int.from_bytes(pkt[6:8], "big"), _ip4_str(pkt[14:18]), _ip4_str(pkt[24:28]))
 
@@ -294,6 +299,7 @@ def _decode_ipv4_bootp(pkt) -> "BootpFrame | None":
     is_unfragmented = (int.from_bytes(pkt[6:8], "big") & 0x3FFF) == 0   # no MF bit, no frag offset
     if not (is_udp and is_unfragmented):
         return None
+
     # Bound the BOOTP slice by the UDP length too, not just the IP total: a
     # datagram whose UDP length is shorter than the IP payload would otherwise
     # let trailing bytes be parsed as DHCP options. Trust the smallest of the
@@ -307,6 +313,7 @@ def _decode_ipv4_bootp(pkt) -> "BootpFrame | None":
     if len(bootp) < BOOTP_HDR_LEN + len(DHCP_MAGIC) or \
             bootp[BOOTP_HDR_LEN:BOOTP_HDR_LEN + len(DHCP_MAGIC)] != DHCP_MAGIC:
         return None
+
     # The options walk only pays off for server replies; on a shared segment
     # the filter also passes other clients' broadcast BOOTREQUESTs, which the
     # keeper drops on op anyway -- skip their TLV walk in this hot path.

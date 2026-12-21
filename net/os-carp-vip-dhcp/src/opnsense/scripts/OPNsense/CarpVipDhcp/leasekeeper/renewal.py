@@ -74,21 +74,25 @@ class BoundLeasePass:
         stops transmitting -- the next _maintain_step then handles the node
         passively."""
         binding = self._dhcp.binding
+
         # Maintain: wait until T1, then RENEW; bail early on stop. T1 and T2 are moments
         # on the lease clock (DhcpClient.deadlines, counted from the REQUEST the lease
         # came from); with an unknown age (a backup spell, a binding set directly) they
         # count from now, as before.
         t1, t2, src = self._dhcp.timing()
         t1_in, t2_in, _expiry_in = self._dhcp.seconds_to()
+
         # DEBUG: the plan repeats every cycle for a stable lease ("RENEW ok" carries it at INFO).
         LOG.debug("DHCP lease %ds; renew at T1=%ds (~%s), rebind by T2=%ds (~%s) (timing source: %s)",
                   binding.lease_secs, t1, _clock_at(t1_in), t2, _clock_at(t2_in), src)
+
         # A pending early renew (a promotion, a network-change check) is taken before the
         # wait: with T1 already past on the lease clock, the wait loop would not run. Not
         # on a stop: the latch stays, and the wait returns at once.
         self._renewed_early = not self._hooks.stopping() and self._role.take_renew()
         if not self._renewed_early and not self.hold_lease(max(0.0, t1_in)):
             return
+
         # Demoted during the wait: a renew now would move the shared vMAC; stay passive.
         if self._role.was_master is False:
             return
@@ -142,6 +146,7 @@ class BoundLeasePass:
         acks = self._dhcp.acks_taken
         while not self._hooks.stopping():
             remaining = rebind_deadline - time.monotonic()
+
             # Jittered: both nodes have identical lease timers and would otherwise
             # REBIND in lockstep. The deadline is re-checked after the sleep, so a
             # step that overshoots it sends no further REBIND.
@@ -153,6 +158,7 @@ class BoundLeasePass:
                 return
             if self._rebind_window_closed(rebind_deadline, rebinds, deadlines):
                 break   # before the tick: no ARP nudge for a lease at its end
+
             # Still holding the lease, for hours on a long one: the same upkeep as
             # _hold_lease through the one shared tick, minus the "lease healthy" pulse.
             self._hooks.tick(pulse=False)

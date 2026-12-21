@@ -95,6 +95,7 @@ def test_parsers_read_the_real_ngctl_text():
     ether = vm._parse_show(SHOW_ETHER)
     assert ether is not None and (ether.type, ether.hooks) == ("ether", {})
     assert vm._parse_show("ngctl: send msg: No such file or directory") is None
+
     # getconfig prints decimal values in its own field order and drops zero fields.
     assert vm._parse_config(GETCONFIG) == WANTED
     assert vm._parse_config("Args:\t{ count=0 }") is None
@@ -114,6 +115,7 @@ def test_patch_ops_put_the_lease_mac_in_the_source_field(vhid, ops):
 def test_patch_ops_of_any_mac_and_the_setconfig_text():
     assert vm._patch_ops("aa:bb:cc:dd:ee:ff") == ((6, 4, 1, 0xaabbccdd), (10, 2, 1, 0xeeff))
     assert vm._patch_ops("AA-BB-CC-DD-EE-FF") == ((6, 4, 1, 0xaabbccdd), (10, 2, 1, 0xeeff))
+
     # Exactly the command verified on the bench.
     assert vm._setconfig(VMAC) == ("{ count=2 csum_flags=0 relative_offset=0 ops=[ { mode=1 "
                                    "value=0x00005e00 length=4 offset=6 } { mode=1 value=0x0195 "
@@ -151,6 +153,7 @@ def test_off_is_inert(ng):
 def test_off_at_startup_removes_only_a_leftover_without_probing(ng):
     probed = []
     _egress(enabled=False).teardown_unless_master(lambda: probed.append(1), leftover=True)
+
     # kldstat, then our name and the interface's hooks (an unnamed leftover): no mutation.
     assert ng.verbs() == ["show", "show"] and not ng.mutations() and not probed
     assert ng.calls[0][0] == "/sbin/kldstat"
@@ -241,6 +244,7 @@ def test_a_definite_role_ends_the_unknown_episode(ng, caplog):
     assert _built(ng)
     with caplog.at_level(logging.DEBUG, logger="lease-keeper"):
         e.reconcile(True)
+
     # Back to the same healthy state after a blip: no INFO re-announcing it.
     assert not [r for r in caplog.records if r.levelno == logging.INFO]
 
@@ -386,6 +390,7 @@ def test_a_build_failing_midway_leaves_no_node(lk, monkeypatch, caplog, fail_aft
     with caplog.at_level(logging.WARNING, logger="lease-keeper"):
         e.reconcile(True)
         e.reconcile(True)                               # retried: still failing
+
     # Never a one-hook node left on upper (the self-demoting state); nothing unnamed either.
     assert fake.nodes["vtnet0"].hooks == {} and set(fake.nodes) == {"vtnet0"}
     assert e.status() == "failed:build"
@@ -425,6 +430,7 @@ def test_a_lying_shutdown_is_reported_and_retried(lk, monkeypatch, caplog):
         e.reconcile(False)
     assert sum(c[1:2] == ["shutdown"] for c in fake.calls) > first >= 1   # retried
     assert "still present after shutdown" in caplog.text
+
     # The node is still there: the token must not say native (the backup may be rewriting).
     assert NODE in fake.nodes and e.status() == "failed:teardown"
 
@@ -807,9 +813,11 @@ def test_every_state_has_its_status_page_text_and_banner_category():
         assert reason in reasons, f"{state}: no Status page text"
         assert category in categories, f"{state}: the banner never raises it"
     assert reasons == {s.partition(":")[2] for s in vm.VmacState if s not in healthy}
+
     # A stalled keeper's last state is never shown as active: the stale check comes first.
     line = volt.split("function vmacLine(k) {", 1)[1]
     assert 0 < line.index("k.hb_age > STALE_MAX_AGE") < line.index("state === 'built'")
+
     # unknown on a confirmed master (the CARP groups could not be read) is raised too.
     assert f"vmac={vm.VmacState.UNKNOWN}\\b" in php
 
@@ -971,6 +979,7 @@ def test_a_failed_teardown_leaves_the_marker(lk, monkeypatch, tmp_path):
     marker = tmp_path / f"carpvipdhcp-vmac.left.{NODE}"
     e = _egress()
     e.reconcile(False)
+
     # The keeper leaves the marker itself: it outlives the keeper (a per-keeper restart
     # that removed it leaves no heartbeat), and the system status raises it.
     assert e.status() == vm.VmacState.TEARDOWN and marker.exists()

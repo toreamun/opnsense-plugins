@@ -166,6 +166,7 @@ class BackupEgressReconciler:
             # form change that orphaned an old set (e.g. split -> prefixes) is cleaned
             # up here too -- a leftover /1 on the master would loop all egress.
             self._backup_remove(self._backup_removal_set(), changed)
+
         # UNRESOLVED: the gateway could not be worked out (warned, rising-edge); leave
         # the FIB as-is rather than tearing down a possibly-good route.
 
@@ -281,6 +282,7 @@ class BackupEgressReconciler:
                                   iface, prefixlen)
             return None
         net = ipaddress.ip_network(f"{own}/{prefixlen}", strict=False)
+
         # The peer is the other host of the /30 or /31 (the one that is not us).
         return next((str(host) for host in net.hosts() if str(host) != own), None)
 

@@ -113,6 +113,7 @@ class _FakeCapture:
 
 def _nudge_keeper(lk, arp_nudge=240, hbfile=None, **kwargs):
     keeper = _keeper(lk, hbfile=hbfile, arp_nudge=arp_nudge, **kwargs)
+
     # No-op send so the nudge succeeds without a real bpf fd. The ArpNudge holds its own
     # capture reference (bound at construction), so swap both.
     keeper._capture = keeper._nudge._capture = _FakeCapture()

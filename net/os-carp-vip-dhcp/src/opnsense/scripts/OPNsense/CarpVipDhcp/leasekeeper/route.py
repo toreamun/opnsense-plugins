@@ -261,21 +261,26 @@ class DefaultRouteReconciler:
         self._mode = DefaultRouteMode.coerce(mode)
         if unreadable_role_strikes < 1:
             raise ValueError("unreadable_role_strikes must be >= 1")
+
         # Fail-closed-on-unreadable-role decision (strikes + warn-once); see _on_unknown_role.
         self._unreadable = _UnreadableRole(unreadable_role_strikes)
+
         # liveness_probe: optional callable() -> bool|None gating the INSTALL side
         # (the split-brain guard). None (no callable) or a None result means "no
         # opinion" and never blocks; only an explicit False blocks. It must be
         # debounced by the caller -- a single transient miss must not read False,
         # or a healthy master would flap its default (see the README).
         self._liveness_probe = liveness_probe
+
         # Last (want, gateway) we logged, so a steady desired state is confirmed
         # once at INFO then repeats at DEBUG (see _log_at / _UNSET).
         self._last_desired = _UNSET
+
         # Throttle for the unchanged steady-state DEBUG heartbeat, so a quiet
         # backup/master does not log its (identical) decision every tick and churn
         # the log rotation. A change re-arms it (see _log_at).
         self._heartbeat = _RateLimit(RECONCILE_HEARTBEAT_INTERVAL)
+
         # Zebra-resync decision (see _reassert / request_resync): a CARP promotion
         # drives an immediate re-assert, and a periodic gate bounds the residual case
         # (a flap that did not move the CARP role) to one interval.
@@ -357,6 +362,7 @@ class DefaultRouteReconciler:
         if want:
             if have == gateway:
                 self._confirm_owned(changed, gateway)  # already correct -- no route change
+
                 # Already-correct FIB, but a redistributing router may have dropped
                 # the route from its own RIB on an interface flap; re-assert it
                 # (idempotently) when a resync is due so 0/0 keeps being advertised.
@@ -369,6 +375,7 @@ class DefaultRouteReconciler:
                 self._install(changed, gateway, replacing=have)
         else:
             reason = self._no_default_reason(blocked, is_master, holds_lease, bound)
+
             # A route-get failure (for any reason) also reads as None here, so we
             # skip the withdraw. Treating an unreadable table as "absent" is a
             # deliberate trade-off: an empty table -- the common quiet state on a
@@ -427,6 +434,7 @@ class DefaultRouteReconciler:
         have = self._fib_default_gateway()
         if have is None:
             return
+
         # take the warn-once ONLY now that we are actually withdrawing (past the
         # FIB-read guard), so a limit-hit tick that could not act does not swallow it.
         first_time = self._unreadable.take_warning()
@@ -453,6 +461,7 @@ class DefaultRouteReconciler:
             _log_at(changed, self._heartbeat)("[observe] would install default via %s%s", gateway,
                                               "" if replacing is None else f" (replacing {replacing})")
             return
+
         # Replace atomically with `route change`, not delete-then-add. A bench
         # check on FreeBSD 14.3 confirmed both halves: `route change` to an on-link
         # gateway swaps in place (no momentary no-default gap for FRR
@@ -480,6 +489,7 @@ class DefaultRouteReconciler:
                                               current, reason)
             return
         _route(RouteCommand.DELETE, _DEFAULT)
+
         # Confirm the FIB, not the exit code: a silently failed delete would leave
         # a backup advertising a black-hole default -- the one outcome this feature
         # exists to prevent -- so surface it at ERROR. The level-triggered

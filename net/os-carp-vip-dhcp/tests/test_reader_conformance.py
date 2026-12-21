@@ -64,6 +64,7 @@ def _sh_parse(line):
     out = subprocess.run(
         ["sh", "-c", script, "sh", _KEEPERCONF_SH, line],
         capture_output=True, text=True, check=True).stdout.splitlines()
+
     # One line per key and nothing else -- catches stray output that would
     # otherwise misalign or be silently dropped by zip().
     assert len(out) == len(_KEYS), f"expected {len(_KEYS)} lines, got {out!r}"

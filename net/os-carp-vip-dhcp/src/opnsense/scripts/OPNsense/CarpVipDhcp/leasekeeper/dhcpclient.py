@@ -85,16 +85,19 @@ class Lease:  # pylint: disable=too-many-instance-attributes
     t2_server: int | None = None   # server-provided rebinding time (DHCP opt 59)
     router: str | None = None      # default gateway (DHCP opt 3, fallback: server)
     mask_bits: int | None = None   # subnet prefix length from opt 1
+
     # The opt-3 gateway of the CURRENT lease, for the route reconciler: unlike the
     # sticky `router` above (kept as a nudge/logging hint), this is None when the
     # lease in hand did not itself supply a router, so a new lease that omits it is
     # never routed via the previous lease's (possibly wrong-subnet) gateway.
     lease_router: str | None = None
+
     # The mask (opt 1) and router (opt 3) of the LAST ACK only, None when that ACK
     # omitted them: the network check compares these, so an ACK without the options
     # cannot confirm a change the retained fields above still carry.
     ack_bits: int | None = None
     ack_router: str | None = None
+
     # Monotonic time of the REQUEST the lease is counted from (RFC 2131 4.4.5: "The
     # client records the local time at which the DHCPREQUEST message is sent"); None
     # when the age is unknown (no lease yet, or a backup spell: see Keeper).
@@ -194,10 +197,12 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         # client identity: RFC 2131 sections 2 and 4.2 require a client that sends
         # a client-id to send the same one in all subsequent messages.
         self._id_opts = list(options.id_opts)
+
         # The operator's Send Options as raw (code, bytes): in DISCOVER, REQUEST,
         # RENEW and REBIND; RELEASE carries only an option 61 among them (RFC 2131
         # table 5, see release() and client_id).
         self._send_opts = list(options.send_opts)
+
         # The Parameter Request List: Request Options first, then the keeper's own.
         self._prl = request_list(options.request_codes)
         self._should_stop = hooks.should_stop
@@ -212,10 +217,12 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.round = RenewalRound()      # the current renewal round (see renew())
         self._awaiting = False           # a request is out and its reply wait has not ended
         self._answered = False           # the last request sent got its reply
+
         # The two INFO reply lines (see feed) are throttled apart, so one cannot hide the
         # other; capture thread only.
         self._late_log = _RateLimit(REPLY_LOG_INTERVAL)
         self._retry_log = _RateLimit(REPLY_LOG_INTERVAL)
+
         # BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): monotonic start of the exchange,
         # the value the last DISCOVER carried, and a value pinned for REQUESTING.
         self._exchange_started = None
@@ -355,6 +362,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 # it is the operator's main clue for a rejected renew.
                 txt = _msg_text(rx.message)
                 reason = f" -- {txt}" if txt else ""
+
                 # A NAK to INIT-REBOOT means the server refuses the known address. Besides
                 # a lost reservation, a server that keys on the client-id does this while
                 # it holds the address for a different client identity.
@@ -405,6 +413,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.acks_taken += 1
         if rx.server_id and _sane_ipv4(rx.server_id):
             self.binding.server = rx.server_id
+
         # An ACK without a usable option 51 (missing, or shorter than its 4 octets and
         # so skipped by the decoder) gets a default lease, as dhclient does (its default
         # is 43200 s, ours DEFAULT_LEASE; a renewal keeps the held length); a lease time
@@ -422,6 +431,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.binding.router = rx.router or self.binding.router
         self.binding.mask_bits = _mask_to_bits(rx.subnet_mask) or self.binding.mask_bits
         self.binding.ack_bits, self.binding.ack_router = _mask_to_bits(rx.subnet_mask), rx.router
+
         # lease_router tracks the CURRENT lease's own gateway (see the field). A
         # fresh bind takes it verbatim from this ACK (None if the ACK omits opt 3,
         # so no default is installed via a stale gateway); a renew of the same
@@ -486,6 +496,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                     return True
             finally:
                 self._pinned_secs = None
+
         # A failed DORA (NAK / timeout after an OFFER) must not leave the
         # unconfirmed offered address in binding.yiaddr: _discover parks it there
         # so _request_offer can REQUEST it, but _maintain_step reads a set yiaddr
@@ -516,6 +527,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             if rx:
                 self.binding.yiaddr, self.binding.server = rx.yiaddr, rx.server_id
                 return True
+
             # DEBUG (not INFO): a single missed OFFER is routine; the acquire's
             # overall failure is summarised once by the run loop. xid included so
             # the exchange can be matched against a packet capture.
@@ -673,6 +685,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 self._absorb_reply(rx, self.binding.lease_secs, sent_at=sent_at)
                 return True
             self.round.unanswered += 1
+
             # DEBUG: a single missed renew ACK is routine; the run loop escalates
             # RENEW -> REBIND -> expiry and logs those outcomes.
             LOG.debug("no DHCP ACK to %s of %s (attempt %d, xid 0x%08x)",

@@ -29,7 +29,7 @@ import logging
 from enum import StrEnum
 
 from .constants import DEFAULT_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
-from .syscmd import ROUTE, route_get, run
+from .syscmd import route_command, route_get
 from .util import _UNSET, _RateLimit, _sane_ipv4
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -92,12 +92,10 @@ _DEFAULT = "default"
 # tick; only a stuck probe reaches this ceiling.
 DEFAULT_UNREADABLE_ROLE_STRIKES = 3
 
-_NUMERIC = "-n"              # numeric output, no name resolution
-_AF_INET = "-inet"          # IPv4 address family modifier; the v6 twin: -inet6
 _GATEWAY_FIELD = "gateway:"  # the field label parsed from `route get` output
 
 
-# ---- /sbin/route helpers (stateless; wrap syscmd.run; shared by both reconcilers) ----
+# ---- /sbin/route helpers (stateless; wrap syscmd.route_command; shared by both reconcilers) ----
 
 def _route(command, dest, gateway=None):
     """Issue a `/sbin/route` command (best effort); return the CompletedProcess (or
@@ -107,10 +105,7 @@ def _route(command, dest, gateway=None):
     rather than guessed from route(8)'s wording here. The return is for a caller whose
     FIB read-back cannot distinguish success (see _reassert), which checks the exit
     status instead."""
-    cmd = [ROUTE, _NUMERIC, command, _AF_INET, dest]
-    if gateway is not None:
-        cmd.append(gateway)
-    res = run(cmd)
+    res = route_command(command, dest, gateway)
     if res is not None and res.returncode != 0:
         LOG.debug("route %s %s exit %d: %s", command, dest, res.returncode,
                   (res.stderr or "").strip())

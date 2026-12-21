@@ -95,6 +95,16 @@ def netstat_routes_inet():
     return res.stdout if res is not None and res.returncode == 0 else None
 
 
+def route_command(command, dest, gateway=None):
+    """`route -n <command> -inet <dest> [<gateway>]` (add, change or delete): the
+    CompletedProcess, or None if it could not run. Not quiet: a launch failure is
+    logged here; a non-zero exit is the caller's to judge."""
+    cmd = [ROUTE, _ROUTE_NUMERIC, command, _ROUTE_INET, dest]
+    if gateway is not None:
+        cmd.append(gateway)
+    return run(cmd)
+
+
 def route_get(dest):
     """`route -n get -inet <dest>` stdout -- the route to `dest` as `field: value` lines --
     or None if it could not run or exited non-zero (no route: an empty table exits

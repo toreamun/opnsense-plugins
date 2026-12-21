@@ -8,7 +8,7 @@
 # a pidfile name from [A-Za-z0-9_].
 
 . "$(dirname "$0")/keeperconf.sh"
-pidfile=$(carpvipdhcp_run_file "$(carpvipdhcp_id "$1")" child.pid)
+pidfile=$(carpvipdhcp_run_file "$(carpvipdhcp_keeper_id "$1")" child.pid)
 
 if [ ! -f "${pidfile}" ]; then
     echo '{"status": "not_running"}'

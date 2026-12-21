@@ -42,8 +42,8 @@ def test_keeper_meta_reads_name_keyed_conf(tmp_path, monkeypatch):
     monkeypatch.setattr(logparse, "CONFFILE", str(conf))
 
     meta = logparse.keeper_meta()
-    assert meta["100_64_4_7"] == {"ip": "100.64.4.7", "vhid": "254"}
-    assert meta["100_64_4_8"] == {"ip": "100.64.4.8", "vhid": "253"}
+    assert meta["100_64_4_7"] == {"request": "100.64.4.7", "vhid": "254"}
+    assert meta["100_64_4_8"] == {"request": "100.64.4.8", "vhid": "253"}
 
 
 def test_main_parses_tags_and_orders(tmp_path, monkeypatch, capsys):
@@ -55,7 +55,7 @@ def test_main_parses_tags_and_orders(tmp_path, monkeypatch, capsys):
         "a bare continuation line with no timestamp\n")
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
     monkeypatch.setattr(logparse, "keeper_meta",
-                        lambda: {"100_64_4_7": {"ip": "100.64.4.7", "vhid": "254"}})
+                        lambda: {"100_64_4_7": {"request": "100.64.4.7", "vhid": "254"}})
 
     logparse.main()
     records = json.loads(capsys.readouterr().out)
@@ -113,7 +113,7 @@ def test_main_shows_rotated_lines_once_per_keeper(tmp_path, monkeypatch, capsys)
     (tmp_path / "carpvipdhcp-100_64_4_7.log.1").write_text("2026-07-06 11:00:00,100 INFO rotated\n")
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
     monkeypatch.setattr(logparse, "keeper_meta",
-                        lambda: {"100_64_4_7": {"ip": "100.64.4.7", "vhid": "254"}})
+                        lambda: {"100_64_4_7": {"request": "100.64.4.7", "vhid": "254"}})
 
     logparse.main()
     records = json.loads(capsys.readouterr().out)

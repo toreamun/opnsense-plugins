@@ -26,7 +26,7 @@ def keeper_meta():
     for rec in keeper_records(CONFFILE):
         request = rec.get("request", "")
         vhid = rec.get("vhid", "")
-        meta[keeper_id(request)] = {"ip": request, "vhid": vhid}
+        meta[keeper_id(request)] = {"request": request, "vhid": vhid}
     return meta
 
 
@@ -57,7 +57,7 @@ def main():
         match = _LOG_NAME_RE.match(os.path.basename(path))
         kid = match.group(1) if match else os.path.basename(path)
         info = meta.get(kid, {})
-        label = info.get("ip", kid)
+        label = info.get("request", kid)
         vhid = info.get("vhid", "")
 
         for line in keeper_lines(path):

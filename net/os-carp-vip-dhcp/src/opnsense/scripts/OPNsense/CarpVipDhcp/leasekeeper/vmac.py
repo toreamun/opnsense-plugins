@@ -170,7 +170,7 @@ def _patch_ops(mac):
             (10, 2, 1, int.from_bytes(raw[4:6], "big")))
 
 
-def _setconfig(mac):
+def _setconfig_arg(mac):
     """The `setconfig` argument for `mac`. getconfig prints the values back in decimal
     and drops zero fields, so the read-back compares parsed integers, never text."""
     ops = " ".join(f"{{ mode={mode} value=0x{value:0{length * 2}x} length={length} offset={offset} }}"
@@ -187,7 +187,7 @@ def _build_script(iface, mac):
     return (f"mkpeer {e}: patch upper {_HOOK_IN}\n"
             f"name {e}:upper {node}\n"
             f"connect {e}: {node}: lower {_HOOK_OUT}\n"
-            f"msg {node}: setconfig {_setconfig(mac)}\n")
+            f"msg {node}: setconfig {_setconfig_arg(mac)}\n")
 
 
 _HEADER_RE = re.compile(r"Name:\s+(\S+)\s+Type:\s+(\S+)(?:\s+ID:\s+([0-9A-Fa-f]+))?")
@@ -215,7 +215,7 @@ def _parse_show(text):
     return _Shown(header.group(2), hooks, ids, header.group(3) or "")
 
 
-def _fields(text):
+def _parse_int_fields(text):
     return {k: int(v, 0) for k, v in _FIELD_RE.findall(text)}
 
 
@@ -225,18 +225,18 @@ def _parse_config(text):
     m = _OPS_RE.search(text or "")
     if m is None:
         return None
-    head = _fields(text[:m.start()])
+    head = _parse_int_fields(text[:m.start()])
     ops = sorted((f.get("offset", 0), f.get("length", 0), f.get("mode", 0), f.get("value", 0))
-                 for f in map(_fields, _BRACED_RE.findall(m.group(1))))
+                 for f in map(_parse_int_fields, _BRACED_RE.findall(m.group(1))))
     return head.get("count", 0), head.get("csum_flags", 0), head.get("relative_offset", 0), tuple(ops)
 
 
 def _parse_dropped(text):
     """The Dropped counter of getstats text (a zero counter is not printed)."""
-    return _fields(text or "").get("Dropped", 0)
+    return _parse_int_fields(text or "").get("Dropped", 0)
 
 
-def _enoent(res):
+def _is_enoent(res):
     """True when an ngctl result failed because the node is not there."""
     return res.returncode != 0 and _ENOENT in (res.stderr or "") + (res.stdout or "")
 
@@ -329,7 +329,7 @@ class _Target:
 
 
 @dataclass
-class _Gates:
+class _VmacWarnGates:
     """Warn-once flags, each re-armed when its condition clears (like backup_egress._WarnGates)."""
     mismatched: bool = False        # our node was not the wanted graph (re-armed once built)
     dropped: bool = False     # ng_patch Dropped rose while built (re-armed on a rebuild)
@@ -342,7 +342,7 @@ class _Runtime:
     state: VmacState = VmacState.NATIVE
     logged: "VmacState | None" = None     # the last state logged: an UNKNOWN blip does not re-log
     modules_loaded: bool = False          # kldload succeeded once (then latched)
-    gates: _Gates = field(default_factory=_Gates)
+    gates: _VmacWarnGates = field(default_factory=_VmacWarnGates)
     dropped: int = 0                      # the last Dropped count seen while built
     hooks_owner: str = ""                 # who holds the hooks, for the refused:hooks-taken line
     failed: "VmacState | None" = None     # a build failed with this: wait BUILD_RETRY_INTERVAL
@@ -403,7 +403,7 @@ class VmacEgress:
 
         refusal = self._t.static_refusal or self._ensure_modules_loaded()
         ether = self._read_ether()
-        if self._unnamed_in(ether):
+        if self._has_unnamed_in(ether):
             LOG.warning("vmac egress on %s: removing an unnamed patch node an interrupted "
                         "build left on %s", self._t.iface, self._t.ether)
             if not self._teardown("an interrupted build's leftover"):
@@ -592,7 +592,7 @@ class VmacEgress:
         if res is None:
             return _Presence.UNREADABLE
         if res.returncode != 0:
-            return _Presence.ABSENT if _enoent(res) else _Presence.UNREADABLE
+            return _Presence.ABSENT if _is_enoent(res) else _Presence.UNREADABLE
         shown = _parse_show(res.stdout)
         if shown is None:
             return _Presence.UNREADABLE   # exit 0 but no header: never taken for a verdict
@@ -617,7 +617,7 @@ class VmacEgress:
         """The interface's ether node: _Shown when read, _NO_ETHER when there is no such
         node, None when it could not be read (never mistaken for clean hooks)."""
         res = ngctl("show", f"{self._t.ether}:")
-        if res is None or (res.returncode != 0 and not _enoent(res)):
+        if res is None or (res.returncode != 0 and not _is_enoent(res)):
             return None
         if res.returncode != 0:
             return _NO_ETHER
@@ -640,7 +640,7 @@ class VmacEgress:
         return {hook: peer.name for hook, peer in peers.items()
                 if peer is not None and self._is_ours(hook, peer)}
 
-    def _unnamed_in(self, ether):
+    def _has_unnamed_in(self, ether):
         """True when an unnamed patch node sits on the interface's hooks (an interrupted
         build in this or an earlier process): `ngctl show` of our name cannot see it."""
         return _UNNAMED in (self._ours_on(ether) or {}).values()
@@ -662,7 +662,7 @@ class VmacEgress:
         LOG.info("vmac egress on %s: built %s (in -> %s.upper, out -> %s.lower), source MAC %s",
                  self._t.iface, self._t.node, self._t.ether, self._t.ether, self._t.mac)
         self._run.dropped = 0
-        self._run.gates = _Gates()
+        self._run.gates = _VmacWarnGates()
         self._run.failed = None
 
         auto = ngctl("msg", f"{self._t.ether}:", "getautosrc")

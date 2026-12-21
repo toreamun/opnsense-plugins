@@ -128,10 +128,10 @@
     }
 
     function leaseTimeCell(k) {
-        if (!k.lease) {
+        if (!k.lease_seconds) {
             return '-';
         }
-        let txt = k.lease + ' s';
+        let txt = k.lease_seconds + ' s';
         if (k.t1) {
             let src = (k.timing_source === 'server')
                 ? "{{ lang._('from server (opt 58/59)') }}"
@@ -306,7 +306,7 @@
                     + '<td>' + nudgeCell(k) + '</td>'
                     + '<td>' + dash(k.chaddr)
                     + '<br><small class="text-muted">' + "{{ lang._('client identifier') }}" + ': '
-                    + dash(k.client_id) + '</small>' + vmacLine(k) + vlanPcpLine(k, data.vlan_mtag_pcp)
+                    + dash(k.client_id_label) + '</small>' + vmacLine(k) + vlanPcpLine(k, data.vlan_mtag_pcp)
                     + dhcpOptionsLines(k) + '</td>'
                     + '</tr>';
             });

@@ -24,13 +24,13 @@ log_dir="/var/log"
 # Shared keeper.conf line parser and keeper file names, also sourced by the CARP
 # status hook, so the readers cannot drift (and it is unit-tested against keeperconf.py).
 . /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/keeperconf.sh
-# The source-MAC rewrite's stop guard: carpvipdhcp_vmac_stop_rule. Guarded:
+# The source-MAC rewrite's stop guard: carpvipdhcp_vmac_stop_guard. Guarded:
 # during an upgrade from a version without vmac.sh the new rc.d can land first, and a
 # failed `.` would abort start, stop and status alike.
 if [ -f /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/vmac.sh ]; then
     . /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/vmac.sh
 else
-    carpvipdhcp_vmac_stop_rule() { :; }
+    carpvipdhcp_vmac_stop_guard() { :; }
 fi
 
 start_cmd="carpvipdhcp_start"
@@ -62,10 +62,10 @@ carpvipdhcp_start()
             echo "carpvipdhcp: skipping unparseable keeper.conf line" >&2
             continue
         fi
-        id=$(carpvipdhcp_id "${request}")
-        # When invoked for one keeper (svc_id set), skip every other keeper;
-        # empty svc_id starts them all (boot / reconfigure).
-        [ -n "${svc_id}" ] && [ "${id}" != "${svc_id}" ] && continue
+        id=$(carpvipdhcp_keeper_id "${request}")
+        # When invoked for one keeper (only_id set), skip every other keeper;
+        # empty only_id starts them all (boot / reconfigure).
+        [ -n "${only_id}" ] && [ "${id}" != "${only_id}" ] && continue
         pidfile=$(carpvipdhcp_run_file "${id}" pid)
         if p=$(carpvipdhcp_read_pid "${pidfile}") && kill -0 "${p}" 2>/dev/null; then
             continue
@@ -109,10 +109,10 @@ _signal_keepers()
 
 carpvipdhcp_stop()
 {
-    # One keeper only (svc_id set, e.g. a Services per-row Stop)? Stop just it.
-    if [ -n "${svc_id}" ]; then
-        carpvipdhcp_stop_id "${svc_id}"
-        echo "Stopped keeper ${svc_id}${carpvipdhcp_restarting:+ (for restart)}."
+    # One keeper only (only_id set, e.g. a Services per-row Stop)? Stop just it.
+    if [ -n "${only_id}" ]; then
+        carpvipdhcp_stop_id "${only_id}"
+        echo "Stopped keeper ${only_id}${carpvipdhcp_restarting:+ (for restart)}."
         return
     fi
     # Stop every keeper daemon, including strays whose pidfile was lost across an
@@ -133,13 +133,13 @@ carpvipdhcp_stop()
     # start rebuilds it on the master, so a restart, an Apply or a package upgrade
     # there opens a short window of own-MAC frames. Only on this all-keepers path: a
     # per-row Stop or a follow (stop_id) leaves it to the keeper and the CARP syshook.
-    carpvipdhcp_vmac_stop_rule
+    carpvipdhcp_vmac_stop_guard
     echo "Stopped ${stopped} keeper(s)${carpvipdhcp_restarting:+ (for restart)}."
 }
 
 carpvipdhcp_restart()
 {
-    # Both stop and start already honour svc_id (one keeper vs. all), so there is
+    # Both stop and start already honour only_id (one keeper vs. all), so there is
     # no need to re-branch here. carpvipdhcp_restarting makes stop's message say
     # the stop is part of a restart.
     carpvipdhcp_restarting=1
@@ -151,7 +151,7 @@ carpvipdhcp_restart()
 # supervisor first, so it does not respawn the child, then the child). Used by a
 # follow to retire the old-id keeper; follow_update.php then issues a separate
 # `start <new_id>` for the renamed line (a single `restart <old_id>` would skip
-# the new line, since start honours svc_id and old_id != new_id).
+# the new line, since start honours only_id and old_id != new_id).
 carpvipdhcp_stop_id()
 {
     tid="$1"
@@ -206,5 +206,5 @@ load_rc_config "${name}"
 # one, e.g. the Services overview per-row buttons and follow_update's re-bounce).
 # Empty = act on all keepers, exactly as before -- this is what boot (syshook)
 # and the service reconfigure use, so their path is unchanged.
-svc_id="$2"
+only_id="$2"
 run_rc_command "$1"

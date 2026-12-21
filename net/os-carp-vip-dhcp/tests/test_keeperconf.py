@@ -30,7 +30,7 @@ keeperconf = _load_keeperconf()
 
 
 def _records(text):
-    return list(keeperconf.keeper_records_text(text))
+    return list(keeperconf.keeper_records_from_text(text))
 
 
 def test_fields_are_keyed_by_name_not_position():

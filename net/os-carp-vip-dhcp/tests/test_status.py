@@ -20,7 +20,7 @@ def test_parse_heartbeat_bound():
     result = status.parse_heartbeat_text(
         "1783350773 bound=100.64.4.7 lease=1800 t1=900 t2=1575 src=derived\n")
     assert result["bound_ip"] == "100.64.4.7"
-    assert result["lease"] == 1800
+    assert result["lease_seconds"] == 1800
     assert result["t1"] == 900
     assert result["t2"] == 1575
     assert result["timing_source"] == "derived"
@@ -188,8 +188,8 @@ def test_read_keepers_client_id_field(tmp_path):
         "request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|vhid=254|cidmode=default\n"
         "request=100.64.4.8|iface=eth0|chaddr=00:00:5e:00:01:fd|vhid=253|cidmode=none\n")
     keepers = status.read_keepers({}, {}, conffile=str(conf), run_dir=str(tmp_path))
-    assert keepers[0]["client_id"] == "type 1 + 00:00:5e:00:01:fe"
-    assert keepers[1]["client_id"] == "none"
+    assert keepers[0]["client_id_label"] == "type 1 + 00:00:5e:00:01:fe"
+    assert keepers[1]["client_id_label"] == "none"
 
 
 def _write_hb(path, arpok_age, now):

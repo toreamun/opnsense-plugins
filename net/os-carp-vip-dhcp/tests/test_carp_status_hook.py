@@ -75,7 +75,7 @@ def _run(tmp_path, conf=None, hb=None, age=0):
 
     # keeperconf.sh names the run directory and lets the caller point it elsewhere.
     env = dict(os.environ, PATH=f"{_posix(bindir)}{os.pathsep}{os.environ.get('PATH', '')}",
-               CARPVIPDHCP_RUN=f"{d}/run")
+               CARPVIPDHCP_RUN_DIR=f"{d}/run")
     return subprocess.run(["sh", "-c", text], capture_output=True, text=True, check=False,
                           env=env).returncode
 

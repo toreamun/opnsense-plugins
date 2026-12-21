@@ -332,10 +332,10 @@ fclose($lockfh);
 // node. The daemon is keyed by a filesystem-safe id derived from its request IP,
 // so a follow renames it old_id -> new_id. We must stop old_id and start new_id
 // SEPARATELY: `restart <old_id>` would stop the old daemon but then
-// carpvipdhcp_start (honouring svc_id=old_id) skips the renamed new_ip line in
+// carpvipdhcp_start (honouring only_id=old_id) skips the renamed new_ip line in
 // keeper.conf -> 0 keepers started -> nothing renews the lease -> the WAN
 // silently blackholes at the next expiry. KeeperFiles::id is the mapping the rc
-// script's carpvipdhcp_id makes too (tests/test_keeper_files.py).
+// script's carpvipdhcp_keeper_id makes too (tests/test_keeper_files.py).
 $old_id = \OPNsense\CarpVipDhcp\KeeperFiles::id($old_ip);
 $new_id = \OPNsense\CarpVipDhcp\KeeperFiles::id($new_ip);
 $out = array();

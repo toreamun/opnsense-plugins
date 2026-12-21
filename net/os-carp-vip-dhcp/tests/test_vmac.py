@@ -59,10 +59,10 @@ def test_patch_ops_of_any_mac_and_the_setconfig_text():
     assert vm._patch_ops("AA-BB-CC-DD-EE-FF") == ((6, 4, 1, 0xaabbccdd), (10, 2, 1, 0xeeff))
 
     # Exactly the command verified on the bench.
-    assert vm._setconfig(VMAC) == ("{ count=2 csum_flags=0 relative_offset=0 ops=[ { mode=1 "
-                                   "value=0x00005e00 length=4 offset=6 } { mode=1 value=0x0195 "
-                                   "length=2 offset=10 } ] }")
-    assert vm._parse_config(vm._setconfig(VMAC)) == WANTED
+    assert vm._setconfig_arg(VMAC) == ("{ count=2 csum_flags=0 relative_offset=0 ops=[ { mode=1 "
+                                       "value=0x00005e00 length=4 offset=6 } { mode=1 value=0x0195 "
+                                       "length=2 offset=10 } ] }")
+    assert vm._parse_config(vm._setconfig_arg(VMAC)) == WANTED
 
 
 def test_node_names():
@@ -77,7 +77,7 @@ def test_build_script_is_order_b_in_one_session():
         "mkpeer vtnet0: patch upper in",
         "name vtnet0:upper vmac_vtnet0",
         "connect vtnet0: vmac_vtnet0: lower out",
-        f"msg vmac_vtnet0: setconfig {vm._setconfig(VMAC)}"]
+        f"msg vmac_vtnet0: setconfig {vm._setconfig_arg(VMAC)}"]
 
 
 # ---- inert when off ----

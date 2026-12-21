@@ -99,7 +99,7 @@ def test_status_reads_every_token_but_the_role():
 def test_status_reads_the_line_the_writer_writes():
     got = status.parse_heartbeat_text(heartbeat_line(_hb()))
     assert got["hb_epoch"] == NOW
-    assert (got["bound_ip"], got["lease"], got["t1"], got["t2"], got["timing_source"]) == \
+    assert (got["bound_ip"], got["lease_seconds"], got["t1"], got["t2"], got["timing_source"]) == \
         (VIP, 1800, 900, 1575, "server")
     assert (got["nudge_epoch"], got["arp_reply_epoch"], got["nudge_gateway"]) == (NOW - 10, NOW - 20, "192.0.2.1")
     assert (got["vlan_pcp_error"], got["config_error"]) == ("EPERM", True)

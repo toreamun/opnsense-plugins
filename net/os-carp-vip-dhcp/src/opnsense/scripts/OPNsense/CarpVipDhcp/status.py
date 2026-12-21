@@ -51,7 +51,7 @@ def _epoch_and_age(value):
     return epoch, (int(time.time()) - epoch if epoch else None)
 
 
-def _int_token(value):
+def _int_or_none(value):
     try:
         return int(value)
     except ValueError:
@@ -72,9 +72,9 @@ def _epoch_pair(value):
 # table row, in lockstep with what leasekeeper/heartbeat.py writes.
 _HB_TOKENS = {
     "bound": (("bound_ip",), lambda v: (None if v == "-" else v,)),
-    "lease": (("lease",), lambda v: (_int_token(v),)),
-    "t1": (("t1",), lambda v: (_int_token(v),)),
-    "t2": (("t2",), lambda v: (_int_token(v),)),
+    "lease": (("lease_seconds",), lambda v: (_int_or_none(v),)),
+    "t1": (("t1",), lambda v: (_int_or_none(v),)),
+    "t2": (("t2",), lambda v: (_int_or_none(v),)),
     "src": (("timing_source",), lambda v: (v,)),
     "nudge": (("nudge_epoch", "nudge_age"), _epoch_pair),
     "arpok": (("arp_reply_epoch", "arp_reply_age"), _epoch_pair),
@@ -92,7 +92,7 @@ def parse_heartbeat_text(raw):
     """Parse heartbeat text into the per-keeper status fields (all None / False
     when the text is empty or malformed) -- the pure parser, no file IO
     (parse_heartbeat reads the file)."""
-    result = {"bound_ip": None, "lease": None, "t1": None, "t2": None, "timing_source": None,
+    result = {"bound_ip": None, "lease_seconds": None, "t1": None, "t2": None, "timing_source": None,
               "mismatch": False, "mismatch_got": None, "mismatch_want": None,
               "hb_epoch": None, "hb_age": None, "nudge_epoch": None, "nudge_age": None, "nudge_gateway": None,
               "arp_reply_epoch": None, "arp_reply_age": None, "vlan_pcp_error": None,
@@ -155,7 +155,7 @@ def iface_names():
     return names
 
 
-def _dhcp_identity(rec):
+def _client_id_and_send_options(rec):
     """(client-id bytes or None, send options) for a keeper.conf record, built as
     the daemon builds them (keeperconf resolves the identity for both). Raises
     ValueError for exactly what the daemon refuses as a configuration error: an
@@ -191,7 +191,7 @@ def client_id_label(rec):
     when it sends none; "invalid" when the daemon refuses the record (it then
     sends no DHCP at all). Never the value itself, which may hold a credential."""
     try:
-        return fmt_client_id(_dhcp_identity(rec)[0])
+        return fmt_client_id(_client_id_and_send_options(rec)[0])
     except ValueError:
         return "invalid"
 
@@ -201,7 +201,7 @@ def send_options_label(rec):
     "60 (5 bytes), 77 (44 bytes)": never the values, which may hold a credential.
     "" when there are none; "invalid" for exactly what the daemon refuses."""
     try:
-        send_opts = _dhcp_identity(rec)[1]
+        send_opts = _client_id_and_send_options(rec)[1]
     except ValueError:
         return "invalid"
     return ", ".join(fmt_send_option(code, len(value)) for code, value in send_opts)
@@ -220,7 +220,7 @@ def vlan_pcp_value(setting):
     """The configured 802.1p priority as the keeper uses it: None for Disabled (blank)
     and for a value outside 0-7, which the keeper drops. 0 sets none of its own
     either; the GUI shows nothing for None or 0."""
-    pcp = _int_token(setting)
+    pcp = _int_or_none(setting)
     return pcp if pcp in range(8) else None
 
 
@@ -237,7 +237,7 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
         iface = rec.get("iface", "")
         chaddr = rec.get("chaddr", "")
         vhid = rec.get("vhid", "")
-        arp_nudge = _int_token(rec.get("arpnudge", "")) or 0
+        arp_nudge = _int_or_none(rec.get("arpnudge", "")) or 0
         kid = keeper_id(request)
         pid = live_pid(run_file(kid, "pid", run_dir))
         entry = {
@@ -245,7 +245,7 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
             "iface": iface,
             "iface_name": names.get(iface, iface),
             "chaddr": chaddr,
-            "client_id": client_id_label(rec),
+            "client_id_label": client_id_label(rec),
             "vhid": vhid,
             "carp_state": states.get(vhid) if vhid else None,
             "lease_policy": lease_policy(rec),

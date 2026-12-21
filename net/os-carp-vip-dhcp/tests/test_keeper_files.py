@@ -36,7 +36,7 @@ def _sh(*lines):
 @pytest.mark.parametrize("case", SPEC["cases"], ids=lambda c: c["request"] or "empty")
 def test_python_and_the_shell_give_a_request_the_same_id(case):
     assert keeperconf.keeper_id(case["request"]) == case["id"]
-    assert _sh(f"carpvipdhcp_id '{case['request']}'") == case["id"]
+    assert _sh(f"carpvipdhcp_keeper_id '{case['request']}'") == case["id"]
 
 
 @pytest.mark.parametrize("case, kind, path", _FILES, ids=lambda v: v if isinstance(v, str) else "")
@@ -52,7 +52,7 @@ def test_the_cases_cover_every_kind():
 
 def test_the_run_directory_is_the_same():
     assert keeperconf.RUN_DIR == SPEC["run_dir"]
-    assert _sh('printf %s "${CARPVIPDHCP_RUN}"') == SPEC["run_dir"]
+    assert _sh('printf %s "${CARPVIPDHCP_RUN_DIR}"') == SPEC["run_dir"]
 
     # The shell expands run_file '*' unquoted as a glob: the directory must hold no
     # whitespace or glob character (keeperconf.sh).

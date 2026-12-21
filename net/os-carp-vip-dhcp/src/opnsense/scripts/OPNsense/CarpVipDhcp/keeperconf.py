@@ -16,7 +16,7 @@ CLIENT_ID_MODES = ("default", "none", "options")
 
 def keeper_id(request_ip):
     """Filesystem-safe keeper id: the daemon's own fs_safe. keeperconf.sh
-    (carpvipdhcp_id) and KeeperFiles.php (id) are the shell and PHP counterparts;
+    (carpvipdhcp_keeper_id) and KeeperFiles.php (id) are the shell and PHP counterparts;
     tests/test_keeper_files.py holds them to the same ids."""
     return fs_safe(request_ip)
 
@@ -89,7 +89,7 @@ def parse_request_codes(raw):
     return [int(field) for field in fields]
 
 
-def keeper_records_text(text):
+def keeper_records_from_text(text):
     """Yield each active (non-comment) keeper.conf line in `text` as a {key: value}
     dict -- the pure parser, with no file IO (keeper_records reads the file).
 
@@ -112,10 +112,10 @@ def keeper_records_text(text):
 
 def keeper_records(path):
     """Yield each active keeper.conf record from the file at `path`. Yields nothing
-    when the file is absent or unreadable; the parsing lives in keeper_records_text."""
+    when the file is absent or unreadable; the parsing lives in keeper_records_from_text."""
     try:
         with open(path, encoding="utf-8") as f:
             text = f.read()
     except OSError:
         return
-    yield from keeper_records_text(text)
+    yield from keeper_records_from_text(text)

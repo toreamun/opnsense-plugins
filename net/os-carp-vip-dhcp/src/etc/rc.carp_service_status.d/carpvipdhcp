@@ -36,7 +36,7 @@ while IFS= read -r line || [ -n "${line}" ]; do
     carpvipdhcp_parse_line "${line}"
     [ -n "${request}" ] || continue
     [ "${demote}" = "1" ] || continue
-    hb=$(carpvipdhcp_run_file "$(carpvipdhcp_id "${request}")" hb)
+    hb=$(carpvipdhcp_run_file "$(carpvipdhcp_keeper_id "${request}")" hb)
     [ -f "${hb}" ] || exit 1
     mtime=$(stat -f %m "${hb}" 2>/dev/null || echo 0)
     age=$(( now - mtime ))

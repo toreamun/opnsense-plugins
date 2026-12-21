@@ -18,11 +18,11 @@
 # The run directory, shared with vmac.sh (same variable, same default); a test may
 # point it elsewhere. It must hold no whitespace or glob character: callers expand
 # carpvipdhcp_run_file '*' unquoted, as a glob.
-: "${CARPVIPDHCP_RUN:=/var/run}"
+: "${CARPVIPDHCP_RUN_DIR:=/var/run}"
 
-# carpvipdhcp_id <request>: the keeper's filesystem-safe id, every character but
+# carpvipdhcp_keeper_id <request>: the keeper's filesystem-safe id, every character but
 # [A-Za-z0-9] made '_'. printf, not echo, so no trailing newline becomes a '_'.
-carpvipdhcp_id()
+carpvipdhcp_keeper_id()
 {
     printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'
 }
@@ -32,7 +32,7 @@ carpvipdhcp_id()
 # the glob over every keeper, for an unquoted expansion.
 carpvipdhcp_run_file()
 {
-    printf '%s/carpvipdhcp-%s.%s' "${CARPVIPDHCP_RUN}" "$1" "$2"
+    printf '%s/carpvipdhcp-%s.%s' "${CARPVIPDHCP_RUN_DIR}" "$1" "$2"
 }
 
 # carpvipdhcp_read_pid <pidfile>: print the process id the file records; fail, printing

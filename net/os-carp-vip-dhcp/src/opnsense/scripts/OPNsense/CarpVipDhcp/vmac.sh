@@ -28,7 +28,7 @@
 : "${CARPVIPDHCP_NGCTL:=/usr/sbin/ngctl}"
 : "${CARPVIPDHCP_KLDSTAT:=/sbin/kldstat}"
 : "${CARPVIPDHCP_IFCONFIG:=/sbin/ifconfig}"
-: "${CARPVIPDHCP_RUN:=/var/run}"
+: "${CARPVIPDHCP_RUN_DIR:=/var/run}"
 
 # carpvipdhcp_vmac_node <ifnet>: our patch node's name (vmac_ + the ether node name,
 # the ifnet with '.' as '_'). An ifnet name is at most 15 characters, so this stays
@@ -120,9 +120,9 @@ carpvipdhcp_vmac_remove()
 # reads for 2 s before it marks.
 _carpvipdhcp_vmac_unmark()
 {
-    [ -e "${CARPVIPDHCP_RUN}/carpvipdhcp-vmac.left.$1" ] || return 0
+    [ -e "${CARPVIPDHCP_RUN_DIR}/carpvipdhcp-vmac.left.$1" ] || return 0
     _carpvipdhcp_vmac_scan "$1"
-    _carpvipdhcp_vmac_clean && rm -f "${CARPVIPDHCP_RUN}/carpvipdhcp-vmac.left.$1"
+    _carpvipdhcp_vmac_clean && rm -f "${CARPVIPDHCP_RUN_DIR}/carpvipdhcp-vmac.left.$1"
     return 0
 }
 
@@ -131,7 +131,7 @@ _carpvipdhcp_vmac_unmark()
 # POSIX sh, which here is the rc.d script or the syshook that sourced this file.
 _carpvipdhcp_vmac_mark()
 {
-    ( : > "${CARPVIPDHCP_RUN}/carpvipdhcp-vmac.left.$1" ) 2>/dev/null || :
+    ( : > "${CARPVIPDHCP_RUN_DIR}/carpvipdhcp-vmac.left.$1" ) 2>/dev/null || :
 }
 
 # _carpvipdhcp_vmac_settle <node> <why>: remove <node>, log the outcome, and set or clear
@@ -169,7 +169,7 @@ carpvipdhcp_vmac_carp_event()
     return 0
 }
 
-# carpvipdhcp_vmac_stop_rule: the rc.d stop guard (all keepers). Remove everything of
+# carpvipdhcp_vmac_stop_guard: the rc.d stop guard (all keepers). Remove everything of
 # ours: every vmac_* patch node, and what of ours is on the hooks of every ether node
 # that has a hook in use (the list says how many; one with none holds nothing of ours,
 # so a box with many VLANs costs no ngctl call per VLAN). Runs after the keepers
@@ -179,14 +179,14 @@ carpvipdhcp_vmac_carp_event()
 # is removed; one that cannot be read is marked at once, without the removal's retries
 # (ngctl is failing, and the keepers wait for this stop). The nodes with a marker are
 # tried in any case.
-carpvipdhcp_vmac_stop_rule()
+carpvipdhcp_vmac_stop_guard()
 {
     if ! carpvipdhcp_vmac_loaded; then
-        rm -f "${CARPVIPDHCP_RUN}"/carpvipdhcp-vmac.left.*    # no patch node can exist
+        rm -f "${CARPVIPDHCP_RUN_DIR}"/carpvipdhcp-vmac.left.*    # no patch node can exist
         return 0
     fi
     _vm_cands='' _vm_fallback='' _vm_unread=''
-    for _vm_n in "${CARPVIPDHCP_RUN}"/carpvipdhcp-vmac.left.*; do
+    for _vm_n in "${CARPVIPDHCP_RUN_DIR}"/carpvipdhcp-vmac.left.*; do
         [ -e "${_vm_n}" ] && _vm_cands="${_vm_cands} ${_vm_n##*/carpvipdhcp-vmac.left.}"
     done
     _vm_try=0

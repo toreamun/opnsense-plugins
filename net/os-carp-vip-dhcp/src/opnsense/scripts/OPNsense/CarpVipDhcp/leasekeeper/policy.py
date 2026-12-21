@@ -249,7 +249,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         except OSError as e:
             LOG.warning("could not persist follow timestamp: %s", e)
 
-    def on_changed_address(self, got, rx, phase, release_on_enforce):  # pylint: disable=too-many-return-statements
+    def on_changed_address(self, got, rx, phase, release_on_enforce):
         """An ACK arrived whose address differs from the one we hold/request.
 
         In follow mode: validate the address (sane, same routability class, from
@@ -258,59 +258,78 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         Returns True if we are now bound to `got`, False if the caller should
         re-acquire.
         """
-        if self.follow:
-            if not sane_ipv4(got):
-                LOG.error("%s: ACK yiaddr %r from server %s implausible -- not following",
-                          phase, got, rx.server_id)
-                return False
-            if not same_address_scope(self.target, got):
-                LOG.error("%s: refusing to follow %s -> %s across the private/public boundary "
-                          "(possible spoofed ACK from %s)", phase, self.target, got,
-                          rx.server_id)
-                return False
-            leased_from = self._dhcp.binding.server_id
-            if phase != Phase.REBIND and rx.server_id and leased_from and rx.server_id != leased_from:
-                LOG.error("%s: ACK from unexpected server %s (leased from %s) -- not following",
-                          phase, rx.server_id, leased_from)
-                return False
+        if not self.follow:
+            self._refuse_mismatch(got, rx, phase, release_on_enforce)
+            return False
 
-            what = f"follow {self.target} -> {got}"
-            if self._throttled(phase, what):
-                return False
+        what = f"follow {self.target} -> {got}"
+        return self._followable(got, rx, phase, what) and self._follow_to(got, rx, phase, what)
 
-            LOG.warning("ISP gave %s (VIP was %s) at %s -- following: updating the CARP VIP",
-                        got, self.target, phase)
+    def _followable(self, got, rx, phase, what):
+        """True if an ACK for `got` may move the VIP: a plausible address of the
+        target's routability class, not from another server than the one that
+        leased it (checked when both are known, and not at REBIND, where any server
+        may answer), and not inside the follow throttle. Each refusal is logged."""
+        if not sane_ipv4(got):
+            LOG.error("%s: ACK yiaddr %r from server %s implausible -- not following",
+                      phase, got, rx.server_id)
+            return False
 
-            # Follow the lease's prefix and gateway too, so outbound keeps working --
-            # parity with what a plain DHCP interface does.
-            self._attempt.gw_args = self._net_args(what, got, mask_to_bits(rx.subnet_mask), rx.router,
-                                                   old_router=self._dhcp.binding.last_router)
+        if not same_address_scope(self.target, got):
+            LOG.error("%s: refusing to follow %s -> %s across the private/public boundary "
+                      "(possible spoofed ACK from %s)", phase, self.target, got,
+                      rx.server_id)
+            return False
 
-            # _request_follow reads target as the old address, so remember it
-            # (for the retry watchdog) and fire before overwriting target.
-            self._attempt.follow_from = self.target
-            if not self._request_follow(got):
-                # The dispatch could not even be launched (e.g. fork/exec failure).
-                # Do NOT advance the target, adopt the binding, or arm the throttle
-                # below: leaving all three untouched means the next renewal ACK for
-                # `got` re-enters here and re-drives the follow promptly. The
-                # throttle is only for real, dispatched follows (a spoof/flap
-                # storm), so a never-dispatched attempt must not delay its own
-                # retry. Advancing would strand the daemon on `got` with the CARP
-                # VIP config still on the old address and no way to re-fire.
-                return False
+        leased_from = self._dhcp.binding.server_id
+        if phase != Phase.REBIND and rx.server_id and leased_from and rx.server_id != leased_from:
+            LOG.error("%s: ACK from unexpected server %s (leased from %s) -- not following",
+                      phase, rx.server_id, leased_from)
+            return False
 
-            # A real follow was dispatched: arm the spoof-storm throttle now (only
-            # on success -- arming before the dispatch would make a failed launch
-            # throttle its own retry). Persisted so it survives the follow-induced
-            # restart.
-            self._record_follow()
-            self.target = got
-            self._net_candidate = None     # the follow carries the network args itself
-            self._dhcp.adopt(rx)
-            return True
+        return not self._throttled(phase, what)
 
-        # Enforce: a fixed reservation must always return the target. A server that
+    def _follow_to(self, got, rx, phase, what):
+        """Dispatch the follow to `got` and adopt it. True once dispatched (or
+        already asked for); False when the dispatch could not be launched, with the
+        target, the binding and the throttle left as they were, so the next ACK for
+        `got` re-drives it."""
+        LOG.warning("ISP gave %s (VIP was %s) at %s -- following: updating the CARP VIP",
+                    got, self.target, phase)
+
+        # Follow the lease's prefix and gateway too, so outbound keeps working --
+        # parity with what a plain DHCP interface does.
+        self._attempt.gw_args = self._net_args(what, got, mask_to_bits(rx.subnet_mask), rx.router,
+                                               old_router=self._dhcp.binding.last_router)
+
+        # _request_follow reads target as the old address, so remember it
+        # (for the retry watchdog) and fire before overwriting target.
+        self._attempt.follow_from = self.target
+        if not self._request_follow(got):
+            # The dispatch could not even be launched (e.g. fork/exec failure).
+            # Do NOT advance the target, adopt the binding, or arm the throttle
+            # below: leaving all three untouched means the next renewal ACK for
+            # `got` re-enters here and re-drives the follow promptly. The
+            # throttle is only for real, dispatched follows (a spoof/flap
+            # storm), so a never-dispatched attempt must not delay its own
+            # retry. Advancing would strand the daemon on `got` with the CARP
+            # VIP config still on the old address and no way to re-fire.
+            return False
+
+        # A real follow was dispatched: arm the spoof-storm throttle now (only
+        # on success -- arming before the dispatch would make a failed launch
+        # throttle its own retry). Persisted so it survives the follow-induced
+        # restart.
+        self._record_follow()
+        self.target = got
+        self._net_candidate = None     # the follow carries the network args itself
+        self._dhcp.adopt(rx)
+        return True
+
+    def _refuse_mismatch(self, got, rx, phase, release_on_enforce):
+        """Enforce mode: the server gave another address than the target. Alarm,
+        publish the mismatch and, when asked, release the refused grant and forget it."""
+        # A fixed reservation must always return the target. A server that
         # keys on the client-id (option 61) also hands out another address while it
         # still holds the target for a different client identity, for example after
         # the client-id was changed, so name that cause next to the reservation one.
@@ -325,7 +344,6 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             # DORA's OFFER phase already recorded a tentative yiaddr; drop it so
             # the run loop re-acquires instead of renewing the refused grant.
             self._dhcp.forget_binding()
-        return False
 
     def _net_change(self, address, bits, router, old_router=None):
         """Compare a lease (its address, subnet mask as bits, opt 1, and router, opt 3)

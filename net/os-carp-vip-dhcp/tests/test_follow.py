@@ -32,6 +32,43 @@ def test_follow_rejects_cross_class(lk, tmp_path):
     assert keeper.fired == []
 
 
+def test_follow_rejects_an_implausible_address_of_the_same_class(lk, tmp_path):
+    # Link-local is "private" to the routability check, so a CGNAT VIP and a
+    # link-local ACK pass the class test; only the plausibility check stops it.
+    keeper = _follow_keeper(lk, tmp_path)
+    assert keeper._follow.on_changed_address("169.254.1.1", _ack(lk, "169.254.1.1"), "DORA", True) is False
+    assert keeper.fired == []
+    assert keeper._follow.target == "100.64.4.7"
+
+
+def test_follow_at_rebind_accepts_another_server(lk, tmp_path):
+    # At T2 any server may answer (RFC 2131 4.4.5), so the expected-server check
+    # that refuses the same ACK outside REBIND (test_follow_rejects_wrong_server)
+    # does not apply.
+    keeper = _follow_keeper(lk, tmp_path)
+    reply = _ack(lk, "100.64.4.60", server="100.64.4.9")
+    assert keeper._follow.on_changed_address("100.64.4.60", reply, "REBIND", True) is True
+    assert keeper.fired == ["100.64.4.60"]
+
+
+def test_a_dispatched_follow_is_redriven_from_the_old_address(lk, tmp_path, monkeypatch):
+    # The follow records where it came from, so the watchdog can re-drive
+    # old -> new through the real seam when the restart never replaced us.
+    keeper = _keeper(lk, follow=True)
+    keeper._follow._state_file = str(tmp_path / "follow_state")
+    keeper._dhcp.binding.server_id = "100.64.4.1"
+    keeper._dhcp.binding.yiaddr = "100.64.4.7"
+    calls = []
+    monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
+
+    assert keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True
+    assert len(calls) == 1
+    keeper._follow._attempt.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1
+    keeper._follow.watchdog()
+
+    assert [cmd[4:6] for cmd in calls] == [["100.64.4.7", "100.64.4.60"]] * 2
+
+
 def test_follow_throttled_within_interval(lk, tmp_path):
     keeper = _follow_keeper(lk, tmp_path)
     assert keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True

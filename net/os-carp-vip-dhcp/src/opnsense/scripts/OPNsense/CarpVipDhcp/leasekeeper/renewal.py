@@ -169,9 +169,20 @@ class BoundLeasePass:
             progress_at = self._rebind_progress(progress_at, rebind_deadline)
         if self._hooks.stopping():
             return   # the lease is still valid: a stop is not an expiry
-        LOG.error("DHCP lease expired (%s since the renewal began) -- re-acquiring (back to %s)",
-                  self._dhcp.round.summary(), Phase.DORA)
+        LOG.error("%s (%s since the renewal began) -- re-acquiring (back to %s)",
+                  self._give_up_reason(deadlines), self._dhcp.round.summary(), Phase.DORA)
         self._dhcp.expire()
+
+    @staticmethod
+    def _give_up_reason(deadlines):
+        """The head of the line that gives the lease up. The REBIND window usually closes
+        at T2, with part of the lease left: "expired" only when it has, on its clock."""
+        if deadlines is None:
+            return "DHCP lease given up at the end of its REBIND window, its expiry unknown"
+        left = deadlines[2] - time.monotonic()
+        if left <= 0:
+            return "DHCP lease expired"
+        return f"DHCP lease given up at the end of its REBIND window, {int(left)}s before it expires"
 
     @staticmethod
     def _rebind_window_closed(rebind_deadline, rebinds, deadlines):
@@ -194,7 +205,7 @@ class BoundLeasePass:
 
     def _rebind_progress(self, due, rebind_deadline):
         """While REBIND goes unanswered, an INFO log otherwise shows nothing between
-        "failed at T1" and "lease expired": once `due` has passed, say what was sent
+        "failed at T1" and the line that gives the lease up: once `due` has passed, say what was sent
         and what came back. Returns when the next such line is due."""
         now = time.monotonic()
         if now < due:

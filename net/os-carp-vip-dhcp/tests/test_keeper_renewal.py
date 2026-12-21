@@ -634,15 +634,15 @@ def test_a_backup_spell_makes_the_lease_age_unknown(lk, monkeypatch):
 
 def test_a_promoted_node_with_an_old_binding_renews_at_once(lk, monkeypatch, caplog):
     # guard: passes today. Backup for longer than the whole lease: on promotion the
-    # kept binding is renewed at once and retried for the usual window, and "lease
-    # expired" comes only when that window is out (matrix rows TMR-5 and REN-6).
+    # kept binding is renewed at once and retried for the usual window, and the lease
+    # is given up only when that window is out (matrix rows TMR-5 and REN-6).
     k, clock = _clock_keeper(lk, monkeypatch)
     with caplog.at_level("ERROR", logger="lease-keeper"):
         promoted = _backup_until(k, clock, k.t0 + 1000)
     assert k.exchanges[0] == promoted
     assert len(k.exchanges) > 1
-    expired = [r.created for r in caplog.records if "lease expired" in r.getMessage()]
-    assert len(expired) == 1 and expired[0] >= promoted + 225
+    given_up = [r.created for r in caplog.records if "lease given up" in r.getMessage()]
+    assert len(given_up) == 1 and given_up[0] >= promoted + 225
 
 
 def test_an_infinite_lease_has_a_usable_clock(lk, monkeypatch):
@@ -662,10 +662,52 @@ def test_the_failure_lines_count_requests_and_replies(lk, monkeypatch, caplog):
     with caplog.at_level("WARNING", logger="lease-keeper"):
         k._maintain_step()
     failed = _messages(caplog, "failed at T1", logging.WARNING)
-    expired = _messages(caplog, "DHCP lease expired", logging.ERROR)
-    assert len(failed) == 1 and len(expired) == 1
+    given_up = _messages(caplog, "DHCP lease given up", logging.ERROR)
+    assert len(failed) == 1 and len(given_up) == 1
     assert re.search(rf"\({lk.RENEW_ATTEMPTS} REQUESTs, no reply\)", failed[0])
-    assert re.search(rf"\({len(k.requests) - 1} REQUESTs, no reply since", expired[0])
+    assert re.search(rf"\({len(k.requests) - 1} REQUESTs, no reply since", given_up[0])
+
+
+def test_a_lease_given_up_at_t2_is_not_logged_as_expired(lk, monkeypatch, caplog):
+    # Lease 600 s, nothing answers: REBIND ends at T2 (525 s) and the lease is given up
+    # with about 75 s of it left. The line said "DHCP lease expired" for a lease that
+    # was still valid; it says what happened and how much was left.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        k._maintain_step()
+    assert k._dhcp.binding.yiaddr is None
+    left = k.t0 + 600 - clock["now"]
+    assert 0 < left <= 75
+    assert not _messages(caplog, "lease expired", logging.ERROR)
+    [line] = _messages(caplog, "given up", logging.ERROR)
+    assert line.startswith("DHCP lease given up at the end of its REBIND window, "
+                           f"{int(left)}s before it expires (")
+    assert line.endswith(f"since the renewal began) -- re-acquiring (back to {lk.Phase.DORA})")
+
+
+def test_a_lease_of_unknown_age_given_up_says_its_expiry_is_unknown(lk, monkeypatch, caplog):
+    # Backup past the whole lease: its age is forgotten, so when the window from the
+    # promotion closes the keeper cannot say whether the lease has expired.
+    k, clock = _clock_keeper(lk, monkeypatch)
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        _backup_until(k, clock, k.t0 + 1000)
+    assert k._dhcp.binding.yiaddr is None
+    assert not _messages(caplog, "lease expired", logging.ERROR)
+    [line] = _messages(caplog, "given up", logging.ERROR)
+    assert line.startswith("DHCP lease given up at the end of its REBIND window, its expiry unknown (")
+
+
+def test_a_rebind_window_cut_at_the_expiry_ends_as_an_expiry(lk, monkeypatch, caplog):
+    # An early renew at 560 s: its window is cut at the expiry (600 s), and when it
+    # closes the lease has run out: that line still says "expired".
+    k, clock = _clock_keeper(lk, monkeypatch)
+    clock["now"] = k.t0 + 560
+    k._role.request_renew()
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        k._maintain_step()
+    assert clock["now"] >= k.t0 + 600
+    assert not _messages(caplog, "given up", logging.ERROR)
+    assert len(_messages(caplog, "DHCP lease expired (", logging.ERROR)) == 1
 
 
 def test_rebind_reports_progress_at_info_at_most_every_15_minutes(lk, monkeypatch, caplog):
@@ -743,7 +785,7 @@ def test_a_late_wake_past_t2_still_sends_one_rebind_before_the_lease_is_given_up
     assert k.exchanges[0] < k.t0 + 600
     assert k._dhcp.binding.yiaddr is None
     assert len(_messages(caplog, "past T2", logging.WARNING)) == 1
-    assert _messages(caplog, "DHCP lease expired", logging.ERROR)
+    assert _messages(caplog, "DHCP lease given up", logging.ERROR)
 
 
 def test_a_late_wake_on_a_short_lease_still_rebinds_before_the_expiry(lk, monkeypatch):
@@ -794,6 +836,7 @@ def test_a_demotion_during_the_late_rebind_keeps_the_lease_and_sends_nothing(lk,
     assert k.requests == [k.t0]                            # the REBIND sent nothing
     assert k._dhcp.binding.yiaddr == "100.64.4.7"          # kept for the next promotion
     assert not _messages(caplog, "DHCP lease expired", logging.ERROR)
+    assert not _messages(caplog, "DHCP lease given up", logging.ERROR)
 
 
 def test_a_wake_after_the_expiry_sends_nothing_for_the_dead_lease(lk, monkeypatch, caplog):

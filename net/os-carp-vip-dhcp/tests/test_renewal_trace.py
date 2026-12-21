@@ -181,9 +181,11 @@ def test_trace_renew_unanswered_then_rebind_answered(lk, monkeypatch):
     _check("REBIND_ANSWERED", trace, REBIND_ANSWERED)
 
 
-def test_trace_unanswered_to_the_expiry(lk, monkeypatch):
+def test_trace_unanswered_until_t2(lk, monkeypatch):
+    # Nothing answers: RENEW at T1, REBIND until T2, then the lease is given up before
+    # its expiry: when the last exchange, begun just before T2, has run its retries.
     trace = _run(lk, monkeypatch, lease=120)    # T1 60, T2 105, expiry 120
-    _check("UNANSWERED_TO_EXPIRY", trace, UNANSWERED_TO_EXPIRY)
+    _check("UNANSWERED_UNTIL_T2", trace, UNANSWERED_UNTIL_T2)
 
 
 def test_trace_nak_to_renew(lk, monkeypatch):
@@ -358,7 +360,7 @@ REBIND_ANSWERED = [
     '  347.0 end bound=100.64.4.7 master=True',
 ]
 
-UNANSWERED_TO_EXPIRY = [
+UNANSWERED_UNTIL_T2 = [
     '    2.0 log DEBUG DHCP lease 120s; renew at T1=60s (~t+60), rebind by T2=105s (~t+105) (timing source: '
     'derived)',
     '    2.0 sleep 30',
@@ -400,8 +402,8 @@ UNANSWERED_TO_EXPIRY = [
     '  113.0 no reply in 3',
     '  113.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
     '  113.0 role tick',
-    '  113.0 log ERROR DHCP lease expired (9 REQUESTs, no reply since the renewal began) -- re-acquiring (back to '
-    'DORA)',
+    '  113.0 log ERROR DHCP lease given up at the end of its REBIND window, 7s before it expires (9 REQUESTs, no '
+    'reply since the renewal began) -- re-acquiring (back to DORA)',
     '  113.0 end bound=None master=True',
 ]
 
@@ -641,8 +643,8 @@ EARLY_RENEW_UNANSWERED = [
     '   53.0 no reply in 3',
     '   53.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
     '   53.0 role tick',
-    '   53.0 log ERROR DHCP lease expired (9 REQUESTs, no reply since the renewal began) -- re-acquiring (back to '
-    'DORA)',
+    '   53.0 log ERROR DHCP lease given up at the end of its REBIND window, 67s before it expires (9 REQUESTs, no '
+    'reply since the renewal began) -- re-acquiring (back to DORA)',
     '   53.0 end bound=None master=True',
 ]
 

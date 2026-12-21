@@ -157,6 +157,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
         # (got, want, acks_taken) of a refused address, kept in the heartbeat (_hb_mismatch).
         self._mismatch = None
+
         if self._config_error is not None:
             LOG.error("configuration error: %s -- the keeper sends no DHCP until the keeper "
                       "settings are fixed", self._config_error)
@@ -821,6 +822,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # extra ifconfig); a None/unknown role is a no-op (the transmit fail-safe below).
         self._role.poll(role)
         self._vmac.reconcile(probed)   # before a blocking acquire; the RAW probe (None stays unknown)
+
         if self._config_error is not None:
             self._config_error_step(role)
             return

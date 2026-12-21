@@ -164,6 +164,7 @@ def withdraw_unless_master(default_route, backup_egress, probe):
     if not default_route.enabled:
         return    # off is fully inert: no FIB read/write, no probe.
     backup_egress.withdraw_backup_egress()
+
     if probe() is True:
         return
     default_route.reconcile(is_master=False, bound=False, gateway=None)
@@ -258,6 +259,7 @@ class DefaultRouteReconciler:
         # as a plain string; coerce it, treating any unrecognised value as inert
         # OFF (never guess an active mode). Set-once: exposed read-only via `mode`.
         self._mode = DefaultRouteMode.coerce(mode)
+
         if unreadable_role_strikes < 1:
             raise ValueError("unreadable_role_strikes must be >= 1")
 

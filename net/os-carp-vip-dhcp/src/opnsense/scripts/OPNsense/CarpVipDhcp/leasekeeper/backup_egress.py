@@ -386,6 +386,7 @@ class BackupEgressReconciler:
             if state is None:
                 return   # writes issued but cannot confirm (already warned); re-check next tick
         self._record_backup_ownership(gateway, state, route_set)
+
         if not pending:
             if not collisions:
                 _log_at(changed, self._backup_heartbeat)(

@@ -382,6 +382,7 @@ def _settings():
     parser = _build_arg_parser()
     args = parser.parse_args()
     _setup_logging(args.logfile)
+
     if bool(args.conf) != bool(args.keeper_id):
         LOG.critical("--conf and --keeper-id must be given together -- the lease keeper cannot start")
         sys.exit(2)
@@ -395,6 +396,7 @@ def _settings():
         args = parser.parse_args()
     args.default_route_mode = DefaultRouteMode.coerce(args.default_route_mode)
     args.backup_egress_form = BackupEgressForm.coerce(args.backup_egress_form)
+
     if not args.iface or not args.chaddr:
         LOG.critical("no interface or client MAC (chaddr) given -- the lease keeper cannot start")
         sys.exit(2)

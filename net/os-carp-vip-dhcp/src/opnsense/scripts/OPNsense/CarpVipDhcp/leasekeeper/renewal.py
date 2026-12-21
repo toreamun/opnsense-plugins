@@ -118,6 +118,7 @@ class BoundLeasePass:
             return
         rebind_deadline = self._rebind_deadline(deadlines, t2 - t1)
         prior = self._hooks.lease_facts()   # snapshot to report what a renew changed
+
         if deadlines is not None and now >= rebind_deadline:
             # Past T2 (a stalled loop), still valid until the expiry: REBIND at once.
             # (With an unknown age the window runs from now and cannot have passed.)

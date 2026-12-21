@@ -194,6 +194,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         # (address, bits, router) of a lease whose network differs from the configuration, waiting
         # for a second lease (an early renew) to confirm it before anything changes.
         self._net_candidate = None
+
         if follow and net.bits is None:
             # Not an error (an older template, or a VIP without a prefix), but the
             # prefix then does not follow the lease: say so once.

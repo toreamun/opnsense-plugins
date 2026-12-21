@@ -29,7 +29,7 @@ import logging
 from enum import StrEnum
 
 from .constants import DEFAULT_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
-from .syscmd import run
+from .syscmd import ROUTE, run
 from .util import _UNSET, _RateLimit, _sane_ipv4
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -92,7 +92,6 @@ _DEFAULT = "default"
 # tick; only a stuck probe reaches this ceiling.
 DEFAULT_UNREADABLE_ROLE_STRIKES = 3
 
-_ROUTE = "/sbin/route"
 _NUMERIC = "-n"              # numeric output, no name resolution
 _AF_INET = "-inet"          # IPv4 address family modifier; the v6 twin: -inet6
 _GATEWAY_FIELD = "gateway:"  # the field label parsed from `route get` output
@@ -108,7 +107,7 @@ def _route(command, dest, gateway=None):
     rather than guessed from route(8)'s wording here. The return is for a caller whose
     FIB read-back cannot distinguish success (see _reassert), which checks the exit
     status instead."""
-    cmd = [_ROUTE, _NUMERIC, command, _AF_INET, dest]
+    cmd = [ROUTE, _NUMERIC, command, _AF_INET, dest]
     if gateway is not None:
         cmd.append(gateway)
     res = run(cmd)
@@ -536,7 +535,7 @@ class DefaultRouteReconciler:
         -- the common, quiet steady state on a backup -- rather than an error; a
         genuinely stuck route op is surfaced by the install/withdraw confirm, not
         by second-guessing this read."""
-        res = run([_ROUTE, _NUMERIC, RouteCommand.GET, _AF_INET, _DEFAULT])
+        res = run([ROUTE, _NUMERIC, RouteCommand.GET, _AF_INET, _DEFAULT])
         if res is None or res.returncode != 0:
             return None
         for line in res.stdout.splitlines():

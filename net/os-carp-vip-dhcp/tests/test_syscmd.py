@@ -6,8 +6,11 @@ on the difference (route/status branch on None; FollowPolicy re-drives on a rais
 so both are pinned here alongside the ifconfig() helper. Comments over docstrings.
 """
 # pylint: disable=missing-function-docstring
+import ast
+import re
 import subprocess
 import types
+from pathlib import Path
 
 import pytest
 
@@ -152,3 +155,31 @@ def test_ifconfig_none_on_launch_failure(monkeypatch):
         raise OSError("no ifconfig")
     monkeypatch.setattr(syscmd.subprocess, "run", boom)
     assert syscmd.ifconfig() is None
+
+
+_PROGRAM = re.compile(r"/(?:s?bin|usr/s?bin|usr/local/s?bin)/[A-Za-z0-9_.-]+")
+_SRC = Path(__file__).resolve().parent.parent / "src"
+
+
+def program_paths(src):
+    """(line, text) of every string constant in `src` that is or starts with the
+    absolute path of a program."""
+    return [(n.lineno, n.value) for n in ast.walk(ast.parse(src))
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and _PROGRAM.match(n.value)]
+
+
+def test_program_paths_are_written_only_in_syscmd():
+    # The programs the plugin runs are named once, in syscmd (IFCONFIG, ROUTE, ...):
+    # a path written anywhere else is a second copy that can drift.
+    found = [f"{path.relative_to(_SRC)}:{line}: {text}" for path in sorted(_SRC.rglob("*.py"))
+             if path.name != "syscmd.py" for line, text in program_paths(path.read_text(encoding="utf-8"))]
+    assert not found, "program path outside syscmd.py:\n" + "\n".join(found)
+
+
+def test_the_program_path_rule_sees_what_it_should():
+    src = ('A = "/sbin/route"\n'
+           'B = ["/usr/local/sbin/configctl", "-d"]\n'
+           '# "/sbin/ifconfig" in a comment\n'
+           'C = "/usr/local/etc/carpvipdhcp/keeper.conf"\n'
+           'D = "see /sbin/route"\n')
+    assert program_paths(src) == [(1, "/sbin/route"), (2, "/usr/local/sbin/configctl")]

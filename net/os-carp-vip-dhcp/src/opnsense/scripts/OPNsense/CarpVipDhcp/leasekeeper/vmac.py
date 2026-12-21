@@ -47,15 +47,11 @@ from typing import NamedTuple
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import carp_roles
 from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, _UnreadableRole, _log_at
-from .syscmd import run
+from .syscmd import IFCONFIG, KLDLOAD, KLDSTAT, NGCTL, run
 from .util import MAC_RE, _RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
 
-NGCTL = "/usr/sbin/ngctl"
-KLDLOAD = "/sbin/kldload"
-KLDSTAT = "/sbin/kldstat"
-IFCONFIG = "/sbin/ifconfig"
 _MODULES = ("ng_ether", "ng_patch")
 _NODE_PREFIX = "vmac_"
 _NODE_NAME_MAX = 31                       # NG_NODESIZ (32) less the terminating NUL

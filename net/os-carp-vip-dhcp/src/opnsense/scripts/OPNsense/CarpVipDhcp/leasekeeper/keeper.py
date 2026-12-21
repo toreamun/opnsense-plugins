@@ -27,7 +27,7 @@ from .backup_egress import BackupEgressReconciler
 from .renewal import BoundLeasePass, RenewalHooks
 from .route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
 from .signals import _SignalFlags
-from .syscmd import ifconfig, spawn
+from .syscmd import CONFIGCTL, ifconfig, spawn
 from .util import _UNSET, _RateLimit, _clock_at, _jittered, _sane_ipv4
 from .vmac import VmacEgress
 from .wire import _parse_reply
@@ -356,7 +356,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         path touches a system binary lives here in the orchestration layer, not
         in the decision module. Fire-and-forget: the resulting service restart
         replaces this daemon with one bound to the new address."""
-        cmd = ["/usr/local/sbin/configctl", "-d", "carpvipdhcp", "follow_update", old_ip, new_ip]
+        cmd = [CONFIGCTL, "-d", "carpvipdhcp", "follow_update", old_ip, new_ip]
         cmd += gw_args   # [old_gw, new_gw, bits], "-" = unchanged part; empty = address only
 
         # Fire-and-forget via syscmd.spawn: this configctl triggers a service restart

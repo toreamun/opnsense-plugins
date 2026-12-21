@@ -13,8 +13,8 @@ from enum import StrEnum
 
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import iface_ipv4
-from .route import _AF_INET, _NUMERIC, _ROUTE, DefaultRouteMode, RouteCommand, _log_at, _route
-from .syscmd import run
+from .route import _AF_INET, _NUMERIC, DefaultRouteMode, RouteCommand, _log_at, _route
+from .syscmd import IFCONFIG, NETSTAT, ROUTE, run
 from .util import _UNSET, _RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -75,9 +75,6 @@ class _WarnGates:
     fib_unreadable: bool = False   # netstat could not read the routing table
     collision: bool = False        # a backup prefix is present via a foreign next hop
 
-
-_NETSTAT = "/usr/bin/netstat"
-_IFCONFIG = "/sbin/ifconfig"
 
 # The /1-split: two half-internet routes that together cover 0.0.0.0/0 but are each
 # more specific than it (so they win over any default) and are not the default (so
@@ -258,7 +255,7 @@ class BackupEgressReconciler:
         not active locally, so it resolves via the real interface, not lo0 -- the
         recommended VIP gateway is not caught. Never cached: a transient route-get failure
         must not permanently disable the guard, so the caller defers on None and re-checks."""
-        res = run([_ROUTE, _NUMERIC, RouteCommand.GET, _AF_INET, gateway])
+        res = run([ROUTE, _NUMERIC, RouteCommand.GET, _AF_INET, gateway])
         if res is None or res.returncode != 0:
             return None   # could not determine -> caller defers rather than routing blind
         for line in res.stdout.splitlines():
@@ -291,7 +288,7 @@ class BackupEgressReconciler:
         `ifconfig -f inet:cidr <iface> inet` so the address prints as A.B.C.D/NN
         (a direct prefix length) instead of the default hex netmask (0xffffff00),
         which ifprobe.iface_ipv4 then parses."""
-        res = run([_IFCONFIG, "-f", "inet:cidr", iface, "inet"])
+        res = run([IFCONFIG, "-f", "inet:cidr", iface, "inet"])
         if res is None or res.returncode != 0:
             return None
         return iface_ipv4(res.stdout)
@@ -452,7 +449,7 @@ class BackupEgressReconciler:
         `netstat -rn` has been stable for decades, whereas netstat's libxo(3) JSON key
         names are explicitly NOT a stable API across FreeBSD releases -- so the text is
         the more robust substrate for this one parse, not the less."""
-        res = run([_NETSTAT, "-rn", "-f", "inet"])
+        res = run([NETSTAT, "-rn", "-f", "inet"])
         if res is None or res.returncode != 0:
             if not self._warn.fib_unreadable:   # once per unreadable episode (re-armed below)
                 # Neutral wording: on install this defers the write, but on the master

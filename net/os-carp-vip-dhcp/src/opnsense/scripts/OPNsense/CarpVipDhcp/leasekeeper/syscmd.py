@@ -23,6 +23,17 @@ from .constants import LOGGER_NAME
 LOG = logging.getLogger(LOGGER_NAME)
 SUBPROC_TIMEOUT = 5
 
+# The programs the plugin runs, by absolute path (FreeBSD base and OPNsense): the one
+# list of them, so a path is written once and a reader sees every external command here.
+IFCONFIG = "/sbin/ifconfig"
+ROUTE = "/sbin/route"
+NETSTAT = "/usr/bin/netstat"
+SYSCTL = "/sbin/sysctl"
+KLDLOAD = "/sbin/kldload"
+KLDSTAT = "/sbin/kldstat"
+NGCTL = "/usr/sbin/ngctl"
+CONFIGCTL = "/usr/local/sbin/configctl"
+
 
 def run(cmd, *, timeout=SUBPROC_TIMEOUT, quiet=False, stdin=None):
     """Run argv `cmd`, capturing output, bounded by `timeout`; return the
@@ -61,5 +72,5 @@ def ifconfig(iface=None, *, quiet=True):
     Quiet by default: the callers (CARP-role probe, CARP-state map) each apply
     their own error policy, and the caller parses the field it needs -- the CARP
     line, the inet address -- from the text."""
-    res = run(["/sbin/ifconfig"] + ([iface] if iface else []), quiet=quiet)
+    res = run([IFCONFIG] + ([iface] if iface else []), quiet=quiet)
     return res.stdout if res is not None and res.returncode == 0 else None

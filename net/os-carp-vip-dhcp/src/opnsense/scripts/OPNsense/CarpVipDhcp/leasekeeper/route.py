@@ -356,15 +356,7 @@ class DefaultRouteReconciler:
         if want:
             if have == gateway:
                 self._confirm_owned(changed, gateway)  # already correct -- no route change
-
-                # Already-correct FIB, but a redistributing router may have dropped
-                # the route from its own RIB on an interface flap; re-assert it
-                # (idempotently) when a resync is due so 0/0 keeps being advertised.
-                if self._mode == DefaultRouteMode.ENFORCE and self._resync.due():
-                    if not self._reassert(gateway):
-                        # The change did not run; keep the desync on the books so the
-                        # next tick retries rather than waiting out the periodic gate.
-                        self._resync.request()
+                self._reassert_when_due(gateway)
             else:
                 self._install(changed, gateway, replacing=have)
         else:
@@ -384,6 +376,18 @@ class DefaultRouteReconciler:
                 self._confirm_no_default(changed, reason)  # already absent
             else:
                 self._withdraw(changed, have, reason)
+
+    def _reassert_when_due(self, gateway):
+        """Already-correct FIB, but a redistributing router may have dropped the route
+        from its own RIB on an interface flap: re-assert it (idempotently) when a resync
+        is due, so 0/0 keeps being advertised. Enforce mode only."""
+        if self._mode != DefaultRouteMode.ENFORCE or not self._resync.due():
+            return
+
+        if not self._reassert(gateway):
+            # The change did not run; keep the desync on the books so the next tick
+            # retries rather than waiting out the periodic gate.
+            self._resync.request()
 
     @staticmethod
     def _no_default_reason(blocked, is_master, holds_lease, bound):

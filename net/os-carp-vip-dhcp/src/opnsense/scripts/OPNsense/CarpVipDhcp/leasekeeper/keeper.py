@@ -66,7 +66,7 @@ class _LinkState:
     """WAN-carrier state for the unbound link-return fast path (main-loop only).
     up: last carrier seen (None = not probed). ifconfig_failed: gate to log an
     ifconfig probe failure once per episode. kick_at: epoch of the last
-    link-return kick (debounce). returned: set by _sleep_interruptible on a
+    link-return kick (debounce). returned: set by _wait_and_serve on a
     carrier return while unbound."""
     up: "bool | None" = None
     ifconfig_failed: bool = False
@@ -152,7 +152,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                           min_lease_time=min_lease_time),
             hooks=DhcpHooks(
                 should_stop=lambda: self._signals.stopping,
-                is_backup=self._role.poll_backup,
+                is_backup=self._role.poll_is_backup,
                 ensure_sniffer=self._ensure_sniffer,
                 on_changed_address=self._on_changed_address))
 
@@ -195,14 +195,14 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # Source-MAC rewrite while master (experimental; vmac.py), built by main(). Inert when off.
         self._vmac = vmac if vmac is not None else VmacEgress(iface, self._cfg.chaddr, self._cfg.vhid)
 
-        self.redora_wait = REDORA_MIN
+        self.redora_backoff = REDORA_MIN
 
         # Link-return fast path (only while UNBOUND): a carrier down->up edge
         # resets the backoff and re-DORAs at once, like dhclient's link-up ->
         # state_reboot. Its carrier state is grouped in _LinkState.
         self._link = _LinkState()
 
-        # Wake pipe for the maintain-loop sleep: _sleep_interruptible selects on
+        # Wake pipe for the maintain-loop sleep: _wait_and_serve selects on
         # the read end, and _wake_loop() writes one byte to make it return at
         # once instead of waiting out the 1s tick. Woken from two places: the
         # capture thread on an observed peer ACK (so the follow fires in
@@ -416,7 +416,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         lives in ifprobe.carrier_up; _ifconfig supplies the warn-once text."""
         return carrier_up(self._ifconfig())
 
-    def _check_link_returned(self):
+    def _take_link_return(self):
         """While UNBOUND, detect a carrier down->up edge so the keeper re-DORAs at
         once instead of waiting out the backoff (mirrors dhclient link-up ->
         state_reboot). Returns True only on a *seen-down* -> up transition, debounced
@@ -527,7 +527,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
         self._hb()
         self._arp_nudge(force=True)
-        self._follow.check_network(phase, binding.ack_bits, binding.ack_router)
+        self._follow.reconcile_network(phase, binding.ack_bits, binding.ack_router)
 
     # ---- ARP nudge ----
 
@@ -596,14 +596,14 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     # ---- main loop / sleeps ----
 
-    def _sleep(self, secs):
+    def _sleep_unless_stopped(self, secs):
         slept = 0
         while slept < secs and not self._signals.stopping:
             time.sleep(1)
             slept += 1
         return slept
 
-    def _sleep_interruptible(self, secs, poll_link=True):
+    def _wait_and_serve(self, secs, poll_link=True):
         """Sleep up to secs (1s steps). Return False early on stop. Also services an
         operator-requested immediate nudge (SIGUSR1) and a CARP-transition re-check
         (SIGUSR2) so both act within a second instead of at the next heartbeat tick.
@@ -640,8 +640,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 self._hb()   # publish the new nudge age right away for the status page
 
             # A pending peer-ACK observation follows now (rationale + the
-            # dual-master window it closes: FollowPolicy.check_observed).
-            self._follow.check_observed()
+            # dual-master window it closes: FollowPolicy.process_observed).
+            self._follow.process_observed()
 
             # Link-return fast path: only while UNBOUND (and not the passive-backup
             # hold, which cannot act on it), poll carrier every few seconds; a
@@ -649,7 +649,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # _maintain_step re-DORA immediately (the bound path skips this).
             if poll_link and self._dhcp.binding.yiaddr is None and time.monotonic() >= next_link_poll:
                 next_link_poll = time.monotonic() + LINK_POLL_STEP
-                if self._check_link_returned():
+                if self._take_link_return():
                     self._link.returned = True
                     return not self._signals.stopping
 
@@ -710,7 +710,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # die, if the interface is briefly unavailable at startup.
         while not self._signals.stopping and not self._capture.start():
             LOG.warning("capture start failed -- retrying in %ds", SNIFFER_RETRY)
-            self._sleep(SNIFFER_RETRY)
+            self._sleep_unless_stopped(SNIFFER_RETRY)
 
         # eth-src matters for L2 debugging but only when it differs from the chaddr.
         ethsrc = f", eth-src {self._cfg.eth_src}" if self._cfg.eth_src != self._cfg.chaddr else ""
@@ -731,7 +731,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                  __version__, self._cfg.iface, self._cfg.vhid or "none", self._defroute.mode,
                  self._cfg.chaddr, ethsrc, _fmt_client_id(self._dhcp.client_id), extras,
                  self._follow.target or "any")
-        self._role.log_initial()
+        self._role.seed_initial_role()
         time.sleep(SNIFFER_WARMUP)
 
         while not self._signals.stopping:
@@ -746,7 +746,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                     self._hb()
                 except Exception:  # pylint: disable=broad-exception-caught
                     pass   # the error above is logged; the next pass writes the heartbeat again
-                self._sleep(LOOP_ERROR_BACKOFF)
+                self._sleep_unless_stopped(LOOP_ERROR_BACKOFF)
 
         # shutdown: relinquish an owned default unless we are the CARP master, so a
         # keeper restart on a master does not flap 0/0 (the rationale and the accepted
@@ -782,7 +782,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         flap the master's return path. So it just holds whatever binding it has and
         does the same steady upkeep as a master waiting out T1 (heartbeat, role
         poll, default route + backup egress, and follow convergence via the sleep's
-        check_observed, which needs a kept binding), minus the renew. On promotion the sleep breaks and the
+        process_observed, which needs a kept binding), minus the renew. On promotion the sleep breaks and the
         _maintain_step gate reopens: a backup still keeping the binding from an
         earlier spell as master (the takeover hint, not reported as held; see
         _held_address) routes at once, a lease-less one after a single DORA.
@@ -792,7 +792,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         unknown here (see DhcpClient.deadlines)."""
         self._dhcp.binding.acquired_at = None
         self._maintenance_tick(master=False)
-        self._sleep_interruptible(HB_REFRESH, poll_link=False)
+        self._wait_and_serve(HB_REFRESH, poll_link=False)
 
     def _config_error_step(self, role):
         """A keeper with a configuration error sends no DHCP, on either node: it
@@ -800,7 +800,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the default route), so the banner shows the cause. It holds no lease, so a
         master withdraws its default as on any lost lease."""
         self._maintenance_tick(master=role)
-        self._sleep_interruptible(HB_REFRESH, poll_link=False)
+        self._wait_and_serve(HB_REFRESH, poll_link=False)
 
     def _maintain_step(self):
         """One iteration of the maintain loop. Returns to run() (which loops again)
@@ -865,7 +865,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 self._reconcile_default_route(
                     master=False, probe_for_backup=self._backup.enabled)
 
-            self._unbound_wait(wait)
+            self._apply_unbound_wait(wait)
             return
 
         # Bound: own the default by CARP role, here at the loop head (reusing the
@@ -884,22 +884,22 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         keeper's methods now: a test that replaced one of them is seen by this pass."""
         return BoundLeasePass(self._dhcp, self._role, RenewalHooks(
             stopping=lambda: self._signals.stopping,
-            sleep=self._sleep_interruptible,
+            wait_and_serve=self._wait_and_serve,
             tick=self._maintenance_tick,
             role_tick=self._role_tick,
             lease_facts=self._lease_facts,
             lease_extended=self._on_lease_extended))
 
-    def _wait_unbound(self, secs):
+    def _wait_for_link_return(self, secs):
         """Sleep up to secs while UNBOUND, watching for the WAN carrier to
         return. Returns True (and resets the re-DORA backoff) if the link-return
         fast path fired during the sleep, so the caller re-acquires at once
         instead of waiting out the backoff (matches native dhclient)."""
         self._link.returned = False
-        self._sleep_interruptible(secs)
+        self._wait_and_serve(secs)
         if self._link.returned:
             LOG.info("WAN link returned while unbound -- re-acquiring now")
-            self.redora_wait = REDORA_MIN
+            self.redora_backoff = REDORA_MIN
             return True
         return False
 
@@ -907,7 +907,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         """The unbound arm of the maintain loop: hold while there is no carrier,
         otherwise try one acquire. Returns the wait that should follow before the next
         attempt (an _UnboundWait or None); the caller runs it with
-        _unbound_wait after it has withdrawn the default of a node left unbound."""
+        _apply_unbound_wait after it has withdrawn the default of a node left unbound."""
         self._ensure_sniffer()  # a dead sniffer would silently fail every DORA
         self._hb()  # active but not holding yet -> publish bound=-
 
@@ -940,8 +940,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # A fresh DORA supersedes a pending "renew asap" (e.g. a promotion that landed while
             # unbound): clear it first; the network check may re-arm it to confirm a change.
             self._role.cancel_renew()
-            self._follow.check_network(Phase.DORA, binding.ack_bits, binding.ack_router)
-            self.redora_wait = REDORA_MIN
+            self._follow.reconcile_network(Phase.DORA, binding.ack_bits, binding.ack_router)
+            self.redora_backoff = REDORA_MIN
 
             # Owning the default is the loop-head reconcile on the next _maintain_step
             # entry (now bound): _acquire_step returns straight to run(), which
@@ -953,15 +953,15 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # passive backup path.
         if self._signals.stopping or self._dhcp.ended_as_backup:
             return None
-        LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self.redora_wait)
+        LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self.redora_backoff)
         return _UnboundWait.BACKOFF
 
-    def _unbound_wait(self, wait):
+    def _apply_unbound_wait(self, wait):
         """The wait _acquire_step asked for: the carrier hold (REDORA_MIN), or the jittered
         re-DORA backoff, doubled up to REDORA_MAX unless the link-return fast path cut it
         short. Both end early when the carrier comes back."""
         if wait is _UnboundWait.HOLD:
-            self._wait_unbound(REDORA_MIN)
+            self._wait_for_link_return(REDORA_MIN)
         elif wait is _UnboundWait.BACKOFF:
-            if not self._wait_unbound(_jittered(self.redora_wait)):
-                self.redora_wait = min(self.redora_wait * 2, REDORA_MAX)
+            if not self._wait_for_link_return(_jittered(self.redora_backoff)):
+                self.redora_backoff = min(self.redora_backoff * 2, REDORA_MAX)

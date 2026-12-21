@@ -167,8 +167,8 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
             rebinds.append(clock["now"])
         clock["now"] += lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT   # no answer to any attempt
         return False
-    monkeypatch.setattr(k, "_sleep_interruptible", sleep)
-    monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", lambda _pass, _secs: True)   # T1 reached
+    monkeypatch.setattr(k, "_wait_and_serve", sleep)
+    monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _secs: True)   # T1 reached
     monkeypatch.setattr(k._dhcp, "timing", lambda: (0, window, "test"))
     monkeypatch.setattr(k._dhcp, "renew", renew)
     return k, clock, sends, rebinds
@@ -334,7 +334,7 @@ def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
         clock["now"] += tick
         return master
     if not real_sleep:
-        monkeypatch.setattr(k, "_sleep_interruptible", sleep)
+        monkeypatch.setattr(k, "_wait_and_serve", sleep)
     monkeypatch.setattr(k, "_maintenance_tick", maintenance_tick)
 
     dhcp.binding.yiaddr = None

@@ -25,14 +25,14 @@ class RenewalHooks:
     """What the pass needs from the keeper. stopping() is read each time it is called:
     a signal can set the flag between any two steps of the pass."""
     stopping: Callable[[], bool]
-    sleep: Callable[[float], bool]           # the interruptible sleep; False on a stop
+    wait_and_serve: Callable[[float], bool]           # the interruptible sleep; False on a stop
     tick: Callable[..., object]              # the maintenance tick (its result is not used here)
     role_tick: Callable[[], object]          # poll the CARP role and commit a change
     lease_facts: Callable[[], tuple]         # what a renew may change, before it
     lease_extended: Callable[[str, tuple], None]   # a RENEW or REBIND landed a lease
 
 
-class BoundLeasePass:
+class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry point, run()
     """One pass over a held lease (see the module docstring). Built for each pass, so
     its state (whether the T1 wait was cut short by an early renew) starts fresh."""
 
@@ -42,7 +42,7 @@ class BoundLeasePass:
         self._hooks = hooks
         self._renewed_early = False   # the T1 wait was cut short by an early renew
 
-    def hold_lease(self, secs):
+    def _wait_for_t1(self, secs):
         """Sleep up to secs while holding a lease, rewriting the heartbeat every
         HB_REFRESH so a healthy keeper never looks stale (leases can be hours and
         the CARP demotion hook only sees heartbeat freshness). Returns False early
@@ -59,7 +59,7 @@ class BoundLeasePass:
                 self._renewed_early = True
                 return not self._hooks.stopping()
 
-            if not self._hooks.sleep(min(HB_REFRESH, deadline - time.monotonic())):
+            if not self._hooks.wait_and_serve(min(HB_REFRESH, deadline - time.monotonic())):
                 return False
             if self._dhcp.acks_taken != acks:
                 return False
@@ -90,7 +90,7 @@ class BoundLeasePass:
         # wait: with T1 already past on the lease clock, the wait loop would not run. Not
         # on a stop: the latch stays, and the wait returns at once.
         self._renewed_early = not self._hooks.stopping() and self._role.take_renew()
-        if not self._renewed_early and not self.hold_lease(max(0.0, t1_in)):
+        if not self._renewed_early and not self._wait_for_t1(max(0.0, t1_in)):
             return
 
         # Demoted during the wait: a renew now would move the shared vMAC; stay passive.
@@ -130,7 +130,7 @@ class BoundLeasePass:
             if self._dhcp.renew():
                 self._hooks.lease_extended(Phase.RENEW, prior)
                 return
-            if self._exchange_over(Phase.RENEW):
+            if self._settle_unanswered_exchange(Phase.RENEW):
                 return
             LOG.warning("DHCP %s failed %s (%s) -- %s", Phase.RENEW,
                         "on the early renew" if self._renewed_early else "at T1", self._dhcp.round.summary(),
@@ -152,7 +152,7 @@ class BoundLeasePass:
             # Jittered: both nodes have identical lease timers and would otherwise
             # REBIND in lockstep. The deadline is re-checked after the sleep, so a
             # step that overshoots it sends no further REBIND.
-            if remaining > 0 and not self._hooks.sleep(_jittered(min(REBIND_POLL_STEP, remaining))):
+            if remaining > 0 and not self._hooks.wait_and_serve(_jittered(min(REBIND_POLL_STEP, remaining))):
                 break
             if self._dhcp.acks_taken != acks:
                 # The sleep took a lease of its own (a follow from the peer's ACK): this
@@ -162,7 +162,7 @@ class BoundLeasePass:
                 break   # before the tick: no ARP nudge for a lease at its end
 
             # Still holding the lease, for hours on a long one: the same upkeep as
-            # hold_lease through the one shared tick, minus the "lease healthy" pulse.
+            # _wait_for_t1 through the one shared tick, minus the "lease healthy" pulse.
             self._hooks.tick(pulse=False)
             if self._role.was_master is False:
                 return   # demoted (a failed probe keeps the last known role): stop transmitting
@@ -172,7 +172,7 @@ class BoundLeasePass:
             if self._dhcp.renew(rebind=True):
                 self._hooks.lease_extended(Phase.REBIND, prior)
                 return
-            if self._exchange_over(Phase.REBIND):
+            if self._settle_unanswered_exchange(Phase.REBIND):
                 return
             progress_at = self._rebind_progress(progress_at, rebind_deadline)
 
@@ -235,17 +235,17 @@ class BoundLeasePass:
         deadline = time.monotonic() + window
         return deadline if deadlines is None else min(deadline, deadlines[2])
 
-    def _exchange_over(self, phase):
+    def _settle_unanswered_exchange(self, phase):
         """After a RENEW or REBIND without an ACK: True on a NAK (the lease is revoked), a
         stop or a demotion. _role_tick commits the demotion, so a promotion right after it
         arms an early renew instead of a whole new T1 wait on this old lease."""
         if not self._dhcp.binding.yiaddr:   # renew() drew a NAK and forgot the binding
-            self._on_lease_revoked(phase)
+            self._log_lease_revoked(phase)
             return True
         self._hooks.role_tick()
         return self._hooks.stopping() or self._role.was_master is False
 
-    def _on_lease_revoked(self, phase):
+    def _log_lease_revoked(self, phase):
         """A RENEW or REBIND (the Phase) drew a DHCPNAK: renew() has already
         forgotten the binding (RFC 2131 4.4.5 -> INIT, not keep REBINDing a refused
         address), so the next _maintain_step entry is unbound and its loop-head

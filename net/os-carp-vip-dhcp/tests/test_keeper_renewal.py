@@ -17,7 +17,7 @@ def test_hold_returns_early_for_asap_renew(lk):
     keeper = _nudge_keeper(lk)
     keeper._role._renew_asap = True
     start = time.time()
-    assert keeper._bound_lease_pass().hold_lease(60) is True   # returns as if T1 elapsed -> caller renews
+    assert keeper._bound_lease_pass()._wait_for_t1(60) is True   # returns as if T1 elapsed -> caller renews
     assert time.time() - start < 2
     assert keeper._role._renew_asap is False
 
@@ -33,7 +33,7 @@ def test_demotion_during_t1_wait_skips_renew(lk, monkeypatch):
         k._role.was_master = False                      # demoted during the wait
         return True
 
-    monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", hold)
+    monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", hold)
     renews = []
     monkeypatch.setattr(k._dhcp, "renew", lambda *a, **kw: renews.append(1) or True)
 
@@ -49,13 +49,13 @@ def test_demotion_during_rebind_stops_transmit(lk, monkeypatch):
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._role.was_master = True
     monkeypatch.setattr(k, "_probe_carp_master", lambda: True)
-    monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", lambda _pass, _secs: True)     # T1 elapsed, still master
+    monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _secs: True)     # T1 elapsed, still master
     monkeypatch.setattr(k._dhcp, "timing", lambda: (1, 4, "server"))
 
     def sleep(*_a, **_kw):
         k._probe_carp_master = lambda: False                      # demoted during REBIND
         return True
-    monkeypatch.setattr(k, "_sleep_interruptible", sleep)
+    monkeypatch.setattr(k, "_wait_and_serve", sleep)
     renews = []
     monkeypatch.setattr(k._dhcp, "renew", lambda *a, **kw: renews.append(kw.get("rebind", False)) or False)
 
@@ -107,16 +107,16 @@ def test_demotion_makes_renew_asap_inert(lk):
 
 
 @pytest.mark.real_time   # waits for a real wake-up, within a second
-def test_hold_lease_tick_drives_default_route_reconcile(lk):
+def test_wait_for_t1_tick_drives_default_route_reconcile(lk):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
     k._defroute = rec
     k._probe_carp_master = lambda: True
-    k._sleep_interruptible = lambda _s: True   # one chunk, no real sleep
+    k._wait_and_serve = lambda _s: True   # one chunk, no real sleep
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
 
-    k._bound_lease_pass().hold_lease(1)
+    k._bound_lease_pass()._wait_for_t1(1)
     assert (True, True, "100.64.4.1") in rec.calls
 
 
@@ -131,7 +131,7 @@ def test_maintain_step_head_installs_when_bound(lk, monkeypatch):
     k._dhcp.timing = lambda: (0, 100, "test")
 
     # stop right after the head reconcile
-    monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", lambda _pass, _s: False)
+    monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: False)
     k._dhcp.binding.yiaddr = "100.64.4.7"      # bound (as if the acquire just completed)
     k._dhcp.binding.lease_router = "100.64.4.1"
 
@@ -151,8 +151,8 @@ def test_rebind_loop_drives_default_route_reconcile(lk, monkeypatch):
     k._arp_nudge = lambda *_a, **_k: None
 
     # skip the T1 wait (its own reconcile too)
-    monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", lambda _pass, _s: True)
-    k._sleep_interruptible = lambda _s: True     # one REBIND step, no real sleep
+    monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
+    k._wait_and_serve = lambda _s: True     # one REBIND step, no real sleep
     k._dhcp.timing = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
@@ -189,18 +189,18 @@ def test_rebind_window_is_wall_time_not_the_sum_of_sleeps(lk, monkeypatch):
 
 def test_a_lease_taken_during_the_rebind_ends_the_rebind_of_the_old_one(lk, monkeypatch):
     # The REBIND loop's sleep can adopt a lease of its own (follow mode: the peer's ACK,
-    # observed, FollowPolicy.check_observed). The loop must not then give that new lease
+    # observed, FollowPolicy.process_observed). The loop must not then give that new lease
     # up at the old lease's deadline, nor keep rebinding as if the old one were running out.
     k, clock, _sends, rebinds = _rebind_window_keeper(lk, monkeypatch, window=60)
     adopted = []
 
-    def sleep(secs, **_kw):          # as _sleep_interruptible: the observation is taken in it
+    def sleep(secs, **_kw):          # as _wait_and_serve: the observation is taken in it
         clock["now"] += secs
         if not adopted:
             adopted.append(1)
             k._dhcp.adopt(_reply(lk, lk.ACK, "100.64.4.60", lease=3600))
         return True
-    monkeypatch.setattr(k, "_sleep_interruptible", sleep)
+    monkeypatch.setattr(k, "_wait_and_serve", sleep)
 
     k._maintain_step()
     assert adopted
@@ -219,7 +219,7 @@ def test_rebind_stops_on_a_committed_demotion_despite_a_failed_probe(lk, monkeyp
         k._role.poll(False)                             # the SIGUSR2 re-check saw backup
         k._probe_carp_master = lambda: None             # ... then the next probe fails
         return True
-    monkeypatch.setattr(k, "_sleep_interruptible", sleep)
+    monkeypatch.setattr(k, "_wait_and_serve", sleep)
 
     k._maintain_step()
     assert not rebinds
@@ -234,7 +234,7 @@ def test_stop_during_rebind_is_not_an_expiry(lk, monkeypatch, caplog):
     def sleep(_secs, **_kw):
         k._signals.request_stop()
         return False
-    monkeypatch.setattr(k, "_sleep_interruptible", sleep)
+    monkeypatch.setattr(k, "_wait_and_serve", sleep)
 
     with caplog.at_level(logging.DEBUG):
         k._maintain_step()
@@ -306,7 +306,7 @@ def test_renew_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     k._probe_carp_master = lambda: True
     k._hb = lambda: None
     k._arp_nudge = lambda *_a, **_k: None
-    monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", lambda _pass, _s: True)
+    monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
     k._acquire_step = lambda: None              # isolate the head on the unbound re-entry
     k._dhcp.timing = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
@@ -339,8 +339,8 @@ def test_rebind_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     k._probe_carp_master = lambda: True
     k._hb = lambda: None
     k._arp_nudge = lambda *_a, **_k: None
-    monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", lambda _pass, _s: True)
-    k._sleep_interruptible = lambda _s: True
+    monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
+    k._wait_and_serve = lambda _s: True
     k._acquire_step = lambda: None              # isolate the head on the unbound re-entry
     k._dhcp.timing = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
@@ -370,7 +370,7 @@ def test_renew_changed_gateway_reconciled_by_next_head(lk, monkeypatch):
     k._probe_carp_master = lambda: True
     k._hb = lambda: None
     k._arp_nudge = lambda *_a, **_k: None
-    monkeypatch.setattr(lk.BoundLeasePass, "hold_lease", lambda _pass, _s: True)
+    monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
     k._dhcp.timing = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
@@ -614,16 +614,16 @@ def test_an_unbound_sleep_ends_when_the_link_returns(lk, monkeypatch):
     def returned():
         polls.append(clock["now"])
         return len(polls) == 3
-    monkeypatch.setattr(k, "_check_link_returned", returned)
+    monkeypatch.setattr(k, "_take_link_return", returned)
 
     start = clock["now"]
-    assert k._sleep_interruptible(60) is True
+    assert k._wait_and_serve(60) is True
     assert k._link.returned is True
     assert [round(at - start) for at in polls] == [0, lk.LINK_POLL_STEP, 2 * lk.LINK_POLL_STEP]
 
     polls.clear()
     k._link.returned = False
-    assert k._sleep_interruptible(10, poll_link=False) is True
+    assert k._wait_and_serve(10, poll_link=False) is True
     assert not polls and k._link.returned is False
 
 

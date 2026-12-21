@@ -113,7 +113,7 @@ def test_a_keeper_with_a_config_error_sends_no_dhcp(lk, tmp_path, caplog):
     keeper = _keeper(lk, hbfile=str(hb), send_opts=[(53, b"\x01")])
     assert "reserved option 53" in caplog.text
 
-    keeper._sleep_interruptible = lambda *_a, **_k: False
+    keeper._wait_and_serve = lambda *_a, **_k: False
     keeper._maintain_step()
     assert not keeper.sent                       # no DISCOVER, nothing at all
     assert " cfgerr=1" in hb.read_text()         # the banner's cause, on this node

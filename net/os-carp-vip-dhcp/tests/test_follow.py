@@ -104,7 +104,7 @@ def test_observed_latest_wins(lk, tmp_path):
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.61"))
     assert keeper._follow._observed.yiaddr == "100.64.4.61"
 
-    keeper._follow.check_observed()
+    keeper._follow.process_observed()
     assert keeper.fired == ["100.64.4.61"]
     assert keeper._follow._observed is None
 
@@ -115,24 +115,24 @@ def test_observed_same_address_after_follow_is_dropped(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
     keeper._dhcp.binding.yiaddr = "100.64.4.61"   # we already hold the new address
     keeper._follow._observed = _ack(lk, "100.64.4.61")
-    keeper._follow.check_observed()
+    keeper._follow.process_observed()
     assert keeper.fired == []   # no redundant follow
     assert keeper._follow._observed is None
 
 
-def test_check_observed_drives_hardened_follow(lk, tmp_path):
+def test_process_observed_drives_hardened_follow(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
     keeper._follow._observed = _ack(lk, "100.64.4.60")
-    keeper._follow.check_observed()
+    keeper._follow.process_observed()
     assert keeper.fired == ["100.64.4.60"]
     assert keeper._follow.target == "100.64.4.60"
     assert keeper._follow._observed is None
 
 
-def test_check_observed_rejects_wrong_server(lk, tmp_path):
+def test_process_observed_rejects_wrong_server(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
     keeper._follow._observed = _ack(lk, "100.64.4.60", server="100.64.4.9")  # not our server
-    keeper._follow.check_observed()
+    keeper._follow.process_observed()
     assert keeper.fired == []          # same hardening as a first-party ACK
 
 
@@ -141,7 +141,7 @@ def test_observed_serviced_by_maintain_loop(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
     keeper._follow._observed = _ack(lk, "100.64.4.60")
     keeper._wake_loop()   # as the sniffer would -> loop returns at once
-    keeper._sleep_interruptible(1)
+    keeper._wait_and_serve(1)
     assert keeper.fired == ["100.64.4.60"]
     assert not _woken(keeper)   # the wake byte was drained -> the loop paces at 1s again
 
@@ -150,13 +150,13 @@ def test_observed_serviced_by_maintain_loop(lk, tmp_path):
 def test_peer_ack_wakes_and_is_serviced_end_to_end(lk, tmp_path):
     """The whole self-pipe chain in one go: a peer ACK arriving on the capture
     thread records the observation AND wakes the loop, the next
-    _sleep_interruptible services the follow, and the wake byte is drained so
+    _wait_and_serve services the follow, and the wake byte is drained so
     the loop does not then busy-spin (a leftover byte would make every
     subsequent select return at once)."""
     keeper = _observe_keeper(lk, tmp_path)
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))   # real observe + real _wake_loop
     assert _woken(keeper)                    # the capture thread woke the loop
-    keeper._sleep_interruptible(1)
+    keeper._wait_and_serve(1)
     assert keeper.fired == ["100.64.4.60"]   # ...and the loop serviced the follow
     assert not _woken(keeper)                # ...and drained the wake byte
 
@@ -391,10 +391,10 @@ def test_confirm_renew_makes_the_hold_loop_renew_at_once(lk, monkeypatch, tmp_pa
     k._follow._dispatch = lambda old, new, args: calls.append((old, new, list(args)))
     monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
     slept = []
-    monkeypatch.setattr(k, "_sleep_interruptible", lambda secs: slept.append(secs) or True)
+    monkeypatch.setattr(k, "_wait_and_serve", lambda secs: slept.append(secs) or True)
 
     k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())   # first sighting: renew asked
-    assert not calls and k._bound_lease_pass().hold_lease(3600) is True and not slept
+    assert not calls and k._bound_lease_pass()._wait_for_t1(3600) is True and not slept
     k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())   # the early renew's answer
     assert calls == [("100.64.4.7", "100.64.4.7", ["-", "-", "21"])]
 

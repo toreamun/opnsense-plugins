@@ -46,7 +46,7 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
         self._on_sleep, self._on_tick = on_sleep, on_tick
 
         dhcp = self.k._dhcp
-        monkeypatch.setattr(self.k, "_sleep_interruptible", self._sleep)
+        monkeypatch.setattr(self.k, "_wait_and_serve", self._sleep)
         monkeypatch.setattr(self.k, "_maintenance_tick", self._tick)
         real_role_tick = self.k._role_tick
 

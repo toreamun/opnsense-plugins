@@ -38,32 +38,32 @@ def test_iface_link_up_parsing(lk, monkeypatch):
     assert k._iface_link_up() is None
 
 
-def test_check_link_returned_edge(lk):
+def test_take_link_return_edge(lk):
     k = _link_keeper(lk)
     seq = []
     k._iface_link_up = lambda: seq.pop(0)
 
     # initial unknown -> up is NOT a trigger (we were already up)
     seq[:] = [True]
-    assert k._check_link_returned() is False
+    assert k._take_link_return() is False
     assert k._link.up is True
 
     # up -> up: no trigger
     seq[:] = [True]
-    assert k._check_link_returned() is False
+    assert k._take_link_return() is False
 
     # up -> down: recorded, no trigger
     seq[:] = [False]
-    assert k._check_link_returned() is False
+    assert k._take_link_return() is False
     assert k._link.up is False
 
     # down -> up: TRIGGER
     seq[:] = [True]
-    assert k._check_link_returned() is True
+    assert k._take_link_return() is True
 
     # unreadable carrier never disturbs state
     k._iface_link_up = lambda: None
-    assert k._check_link_returned() is False
+    assert k._take_link_return() is False
 
 
 def _gate_keeper(lk, carrier):
@@ -74,7 +74,7 @@ def _gate_keeper(lk, carrier):
     k._dhcp.acquire = lambda rip: (k.acquired.append(rip), False)[1]
     k._iface_link_up = lambda: carrier
     k._probe_carp_master = lambda: True      # no vhid: master, without a real ifconfig
-    k._sleep_interruptible = lambda secs: True
+    k._wait_and_serve = lambda secs: True
     return k
 
 
@@ -116,7 +116,7 @@ def _failing_acquire_keeper(lk, monkeypatch, carrier=True):
     k._ensure_sniffer = lambda: None
     k._iface_link_up = lambda: carrier
     k._dhcp.acquire = lambda rip: False
-    k._wait_unbound = lambda secs: (k.events.append(("wait", secs)), False)[1]
+    k._wait_for_link_return = lambda secs: (k.events.append(("wait", secs)), False)[1]
     k._dhcp.binding.yiaddr = None
     k._dhcp.binding.lease_router = "100.64.4.1"
     return k
@@ -171,7 +171,7 @@ def test_a_demotion_during_the_acquire_is_no_failure_and_starts_no_backoff(lk, m
     assert not sent
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
     assert not [e for e in k.events if e[0] == "wait"]
-    assert k.redora_wait == lk.REDORA_MIN
+    assert k.redora_backoff == lk.REDORA_MIN
 
 
 def test_a_later_acquire_the_server_leaves_unanswered_is_a_failure_again(lk, monkeypatch, caplog):
@@ -206,28 +206,28 @@ def test_bound_marks_carrier_up(lk):
 
 def test_carrier_wait_resumes_via_link_return(lk, caplog):
     k = _gate_keeper(lk, carrier=False)
-    k.redora_wait = 40
+    k.redora_backoff = 40
 
     def sleep_with_return(_secs):
         k._link.returned = True              # what the fast path sets on the edge
         return True
-    k._sleep_interruptible = sleep_with_return
+    k._wait_and_serve = sleep_with_return
 
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()
     assert any("re-acquiring now" in r.getMessage() for r in caplog.records)
-    assert k.redora_wait == lk.REDORA_MIN    # backoff reset for the immediate retry
+    assert k.redora_backoff == lk.REDORA_MIN    # backoff reset for the immediate retry
 
 
-def test_check_link_returned_debounce(lk, monkeypatch):
+def test_take_link_return_debounce(lk, monkeypatch):
     k = _link_keeper(lk)
     monkeypatch.setattr(lk.time, "time", lambda: 1000.0)
     k._iface_link_up = lambda: True
     k._link.up = False   # pretend we saw the link go down
 
-    assert k._check_link_returned() is True   # first down->up fires (kick_at was 0.0)
+    assert k._take_link_return() is True   # first down->up fires (kick_at was 0.0)
     k._link.up = False   # another down at the same instant
-    assert k._check_link_returned() is False  # debounced (now - kick_at = 0 < LINK_KICK_DEBOUNCE)
+    assert k._take_link_return() is False  # debounced (now - kick_at = 0 < LINK_KICK_DEBOUNCE)
 
 
 def test_on_dhcp_reply_captures_option56_message(lk):
@@ -500,7 +500,7 @@ def test_passive_backup_step_does_upkeep_without_transmit(lk, monkeypatch):
     k = _keeper(lk, vhid=254)
     calls = []
     monkeypatch.setattr(k, "_maintenance_tick", lambda master=None: calls.append(("tick", master)))
-    monkeypatch.setattr(k, "_sleep_interruptible", lambda *a, **kw: calls.append("sleep") or True)
+    monkeypatch.setattr(k, "_wait_and_serve", lambda *a, **kw: calls.append("sleep") or True)
     monkeypatch.setattr(k, "_acquire_step", lambda: calls.append("acquire"))
     monkeypatch.setattr(k._dhcp, "renew", lambda *a, **kw: calls.append("renew"))
 
@@ -552,7 +552,7 @@ def test_sigusr2_edge_drives_default_route_reconcile(lk):
     k._dhcp.binding.lease_router = "100.64.4.1"
 
     k._signals.request_recheck_role()          # what the CARP syshook's SIGUSR2 sets
-    k._sleep_interruptible(1)
+    k._wait_and_serve(1)
     assert rec.calls == [(True, True, "100.64.4.1")]   # reconciled on the failover edge
     assert probes["n"] == 1                             # one shared probe feeds poll + reconcile
 
@@ -757,5 +757,5 @@ def test_wake_ups_do_not_shorten_an_interruptible_sleep(lk, monkeypatch):
     monkeypatch.setattr(keeper_mod.select, "select", woken)
 
     start = clock["now"]
-    assert k._sleep_interruptible(30) is True
+    assert k._wait_and_serve(30) is True
     assert clock["now"] - start >= 30

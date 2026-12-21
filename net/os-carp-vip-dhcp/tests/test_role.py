@@ -113,7 +113,7 @@ def test_sigusr2_flag_rechecks_carp_role_within_a_second(lk):
     assert keeper._role._renew_asap is False
 
     keeper._signals.request_recheck_role()       # what the SIGUSR2 handler sets on a CARP event
-    keeper._sleep_interruptible(1)   # services the flag -> re-check -> transition
+    keeper._wait_and_serve(1)   # services the flag -> re-check -> transition
     assert keeper._signals.take_recheck_role() is False   # loop already drained it
     assert keeper._role._renew_asap is True     # backup->master: renew early
     assert keeper._nudge.last_nudge > 0         # and nudge immediately
@@ -141,7 +141,7 @@ def test_probe_glitch_falls_back_to_last_known_role(lk, monkeypatch):
 
 
 def test_promotion_wakes_passive_sleep(lk, monkeypatch):
-    # A CARP promotion during a sleep returns _sleep_interruptible early (via the
+    # A CARP promotion during a sleep returns _wait_and_serve early (via the
     # _renew_asap the role recheck sets), so a promoted passive backup starts its
     # acquire/renew at once instead of waiting out HB_REFRESH.
     k = _keeper(lk, vhid=254)
@@ -158,7 +158,7 @@ def test_promotion_wakes_passive_sleep(lk, monkeypatch):
 
     monkeypatch.setattr(k, "_role_tick", role_tick)
     start = time.monotonic()
-    ret = k._sleep_interruptible(30)               # would sleep 30s without the early return
+    ret = k._wait_and_serve(30)               # would sleep 30s without the early return
     assert ret is True
     assert time.monotonic() - start < 5            # returned promptly, not after 30s
 
@@ -242,19 +242,19 @@ def test_an_unreadable_role_does_not_stop_the_keepers_exchange(lk):
     assert k._dhcp._is_backup() is False
 
 
-def test_log_initial_carp_role_announces_and_seeds(lk, caplog):
+def test_seed_initial_role_announces_and_seeds(lk, caplog):
     k = _keeper(lk, vhid=254)
     k._probe_carp_master = lambda: True
     with caplog.at_level("INFO", logger="lease-keeper"):
-        k._role.log_initial()
+        k._role.seed_initial_role()
     assert k._role.was_master is True    # seeded so the first poll does not log a spurious transition
     assert any("initial CARP role for vhid 254: MASTER" in r.getMessage() for r in caplog.records)
 
 
-def test_log_initial_carp_role_skips_without_vhid(lk, caplog):
+def test_seed_initial_role_skips_without_vhid(lk, caplog):
     k = _keeper(lk)   # no vhid
     with caplog.at_level("INFO", logger="lease-keeper"):
-        k._role.log_initial()
+        k._role.seed_initial_role()
     assert not any("initial CARP role" in r.getMessage() for r in caplog.records)
 
 
@@ -265,7 +265,7 @@ def test_initial_unknown_carp_role_is_resolved_on_first_poll(lk, caplog):
     k = _keeper(lk, vhid=254)
     k._probe_carp_master = lambda: None
     with caplog.at_level("INFO", logger="lease-keeper"):
-        k._role.log_initial()
+        k._role.seed_initial_role()
     assert k._role.was_master is None
     assert any("initial CARP role for vhid 254: unknown" in r.getMessage() for r in caplog.records)
 
@@ -307,7 +307,7 @@ def test_a_substituted_role_never_reaches_the_rewrite(lk, monkeypatch, step):
     order = []
     keeper._vmac = _RecordingVmac(order)
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: None)
-    monkeypatch.setattr(keeper, "_sleep_interruptible", lambda *a, **k: None)
+    monkeypatch.setattr(keeper, "_wait_and_serve", lambda *a, **k: None)
     monkeypatch.setattr(keeper, "_reconcile_default_route", lambda *a, **kw: None)
 
     keeper._maintain_step()

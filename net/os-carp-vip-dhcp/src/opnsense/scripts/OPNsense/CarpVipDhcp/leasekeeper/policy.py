@@ -179,7 +179,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
     release the refused grant and stay unbound. Owns the target address
     (rewritten on a successful follow), the persisted follow throttle, the
     apply-retry watchdog, the peer-ACK observation handoff, and the check of
-    each lease's prefix and gateway against the configuration (check_network)."""
+    each lease's prefix and gateway against the configuration (reconcile_network)."""
 
     def __init__(self, target, follow, dhcp, *, hooks: FollowHooks, net: NetConfig = NetConfig()):
         self.target = target           # the address this keeper is meant to hold
@@ -215,7 +215,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         # A changed ISP address first seen in the PEER's ACK (both HA nodes run
         # an identical keeper on the same shared chaddr). The sniffer thread
         # records it via observe() -- a lone atomic ref-assign -- and the main
-        # thread consumes it in check_observed().
+        # thread consumes it in process_observed().
         self._observed = None
 
     def _last_follow_time(self):
@@ -392,7 +392,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             return True
         return False
 
-    def check_network(self, phase, bits, router):
+    def reconcile_network(self, phase, bits, router):
         """A lease for the address we already hold (a DORA, renew or rebind): when its
         subnet mask or router no longer match the VIP's network, correct the prefix
         and gateway without moving the address. Follow mode only.
@@ -445,7 +445,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
     def _follow_update(self, new_ip):
         """Ask configd to rewrite the CARP VIP (and this keeper's reference) from
-        the target to new_ip -- or, for a network-only update from check_network,
+        the target to new_ip -- or, for a network-only update from reconcile_network,
         to the same address with the gateway/prefix args -- then reconfigure.
         Fire-and-forget: the resulting service restart replaces this daemon with
         one bound to the new address.
@@ -512,15 +512,15 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
     def observe(self, rx):
         """Record a peer-ACK observation (capture thread; a lone ref-assign);
-        the main loop consumes it in check_observed().
+        the main loop consumes it in process_observed().
 
-        The read-then-clear in check_observed is not atomic against this store,
+        The read-then-clear in process_observed is not atomic against this store,
         so a peer ACK landing in that narrow window can be dropped. Accepted:
         the next peer ACK or our own renewal re-detects the change, and the 1s
         maintain tick keeps polling -- convergence is delayed, never lost."""
         self._observed = rx
 
-    def check_observed(self):
+    def process_observed(self):
         """Adopt an address change first seen in the PEER's DHCP ACK (same shared
         chaddr) without waiting for our own renewal timer. The sniffer only
         records the observation; the follow itself runs here on the main thread,

@@ -285,7 +285,7 @@ def test_maintain_step_demotion_publishes_backup_role_not_stale_demote_ok(lk, tm
     keeper._dhcp.binding.yiaddr = None
     keeper._role._unbound_master_since = time.monotonic() - (lk.DEMOTE_GRACE + 5)   # was demote-worthy as master
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: False)     # CARP just demoted us
-    monkeypatch.setattr(keeper, "_sleep_interruptible", lambda *a, **kw: True)
+    monkeypatch.setattr(keeper, "_wait_and_serve", lambda *a, **kw: True)
 
     keeper._maintain_step()
     content = hb.read_text()

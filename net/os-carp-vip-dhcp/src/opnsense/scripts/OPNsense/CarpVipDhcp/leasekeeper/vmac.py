@@ -117,17 +117,17 @@ _ERRORS = (VmacState.BUILD, VmacState.READBACK, VmacState.TEARDOWN)   # ERROR, t
 
 class _Presence(StrEnum):
     """What `ngctl show vmac_<e>:` found. ABSENT is the quiet backup's steady state;
-    HALF is any patch node of ours that is not exactly the wanted graph (one hook, a
+    MISMATCHED is any patch node of ours that is not exactly the wanted graph (one hook, a
     wrong peer, a wrong config); FOREIGN is a node of another type under our name;
     UNREADABLE means ngctl could not run or failed otherwise (no action either way)."""
     ABSENT = "absent"
     BUILT = "built"
-    HALF = "half"
+    MISMATCHED = "mismatched"
     FOREIGN = "foreign"
     UNREADABLE = "unreadable"
 
 
-_OURS = (_Presence.BUILT, _Presence.HALF)   # a patch node of ours that a teardown removes
+_OURS = (_Presence.BUILT, _Presence.MISMATCHED)   # a patch node of ours that a teardown removes
 
 
 class _Peer(NamedTuple):
@@ -331,7 +331,7 @@ class _Target:
 @dataclass
 class _Gates:
     """Warn-once flags, each re-armed when its condition clears (like backup_egress._WarnGates)."""
-    half: bool = False        # our node was not the wanted graph (re-armed once built)
+    mismatched: bool = False        # our node was not the wanted graph (re-armed once built)
     dropped: bool = False     # ng_patch Dropped rose while built (re-armed on a rebuild)
     teardown: bool = False    # a shutdown left the node (re-armed by a successful one)
 
@@ -393,7 +393,7 @@ class VmacEgress:
             self._on_unknown_role()
             return
         self._unreadable.reset()
-        presence = self._present()
+        presence = self._node_presence()
         if presence is _Presence.UNREADABLE:
             # Our name cannot be read; a backup still reaches a wired node of ours by its hooks.
             if is_master is False and self._ours_on(self._read_ether()):
@@ -401,7 +401,7 @@ class VmacEgress:
             self._set_state(VmacState.NGCTL)
             return
 
-        refusal = self._t.static_refusal or self._load_modules()
+        refusal = self._t.static_refusal or self._ensure_modules_loaded()
         ether = self._read_ether()
         if self._unnamed_in(ether):
             LOG.warning("vmac egress on %s: removing an unnamed patch node an interrupted "
@@ -461,12 +461,12 @@ class VmacEgress:
         if presence is _Presence.BUILT:
             self._confirm_built()
             return
-        if presence is _Presence.HALF:
-            if not self._run.gates.half:
-                self._run.gates.half = True
+        if presence is _Presence.MISMATCHED:
+            if not self._run.gates.mismatched:
+                self._run.gates.mismatched = True
                 LOG.warning("vmac egress on %s: %s is not the wanted graph -- rebuilding",
                             self._t.iface, self._t.node)
-            if not self._teardown("half-built"):
+            if not self._teardown("not the wanted graph"):
                 self._set_state(VmacState.TEARDOWN)
                 return
         if self._run.failed is not None and not self._retry.ready()[0]:
@@ -527,7 +527,7 @@ class VmacEgress:
         """True when a patch node of ours is there: found by name, or on the interface's
         hooks (an unnamed one, or ours when our name cannot be read). False when both
         were read and hold none; None when that could not be read."""
-        presence = self._present()
+        presence = self._node_presence()
         if presence in _OURS:
             return True
         held = self._ours_on(self._read_ether())
@@ -535,7 +535,7 @@ class VmacEgress:
             return True
         return None if presence is _Presence.UNREADABLE or held is None else False
 
-    def _load_modules(self):
+    def _ensure_modules_loaded(self):
         """Load ng_ether and ng_patch once (latched); KLDLOAD while they do not load."""
         if not self._run.modules_loaded:
             loaded = [kmod_load(m) for m in _MODULES]
@@ -583,7 +583,7 @@ class VmacEgress:
 
     # ---- graph operations ----
 
-    def _present(self):
+    def _node_presence(self):
         """Classify our node (see _Presence). BUILT needs exactly the two wanted hook
         rows and a getconfig equal to the wanted ops. Only "no such node" is ABSENT: any
         other ngctl failure is UNREADABLE, so a transient error never triggers a build
@@ -601,17 +601,17 @@ class VmacEgress:
         want = {_HOOK_IN: _Peer(self._t.ether, "ether", "upper"),
                 _HOOK_OUT: _Peer(self._t.ether, "ether", "lower")}
         if shown.hooks != want or self._t.static_refusal is not None:
-            return _Presence.HALF   # (a refused config is never "built": it is torn down)
+            return _Presence.MISMATCHED   # (a refused config is never "built": it is torn down)
         return self._config_presence()
 
     def _config_presence(self):
-        """BUILT when getconfig equals the wanted ops, HALF when it differs (a stale
+        """BUILT when getconfig equals the wanted ops, MISMATCHED when it differs (a stale
         config, such as an earlier lease MAC), UNREADABLE when ngctl failed."""
         cfg = ngctl("msg", f"{self._t.node}:", "getconfig")
         if cfg is None or cfg.returncode != 0:
             return _Presence.UNREADABLE
         wanted = (2, 0, 0, tuple(sorted(_patch_ops(self._t.mac))))
-        return _Presence.BUILT if _parse_config(cfg.stdout) == wanted else _Presence.HALF
+        return _Presence.BUILT if _parse_config(cfg.stdout) == wanted else _Presence.MISMATCHED
 
     def _read_ether(self):
         """The interface's ether node: _Shown when read, _NO_ETHER when there is no such
@@ -656,7 +656,7 @@ class VmacEgress:
                       else (res.stderr or res.stdout or "").strip() or f"exit {res.returncode}")
             self._fail(VmacState.BUILD, detail)
             return
-        if self._present() is not _Presence.BUILT:
+        if self._node_presence() is not _Presence.BUILT:
             self._fail(VmacState.READBACK)
             return
         LOG.info("vmac egress on %s: built %s (in -> %s.upper, out -> %s.lower), source MAC %s",
@@ -682,7 +682,7 @@ class VmacEgress:
     def _confirm_built(self):
         """A built graph: confirm, and warn once when Dropped rises (memory pressure in
         ng_patch, not a half-built graph: do not rebuild)."""
-        self._run.gates.half = False
+        self._run.gates.mismatched = False
         stats = ngctl("msg", f"{self._t.node}:", "getstats")
         if stats is not None and stats.returncode == 0:
             dropped = _parse_dropped(stats.stdout)
@@ -723,7 +723,7 @@ class VmacEgress:
                 ngctl("shutdown", f"[{ether.ids[hook]}]:")
 
         held = self._ours_on(self._read_ether())
-        if self._present() in (_Presence.ABSENT, _Presence.FOREIGN) and held == {}:
+        if self._node_presence() in (_Presence.ABSENT, _Presence.FOREIGN) and held == {}:
             self._run.gates.teardown = False
             _clear_marker(self._t.node)
             if shut:   # nothing was there: nothing to report

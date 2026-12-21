@@ -127,7 +127,7 @@ def test_sigusr1_flag_services_nudge_within_a_second(lk, caplog):
     keeper = _nudge_keeper(lk)
     keeper._signals.request_nudge()   # what the SIGUSR1 handler sets
     with caplog.at_level("INFO", logger="lease-keeper"):
-        keeper._sleep_interruptible(1)
+        keeper._wait_and_serve(1)
     assert keeper._signals.take_nudge() is False   # loop already drained it
     assert keeper._nudge.last_nudge > 0
 
@@ -153,7 +153,7 @@ def test_passive_backup_sends_no_nudge(lk, monkeypatch):
     k = _nudge_keeper(lk, arp_nudge=240)
     sends = []
     monkeypatch.setattr(k._nudge._capture, "send_arp_request", lambda *a, **kw: sends.append(a))
-    monkeypatch.setattr(k, "_sleep_interruptible", lambda *a, **kw: True)
+    monkeypatch.setattr(k, "_wait_and_serve", lambda *a, **kw: True)
     monkeypatch.setattr(k, "_reconcile_default_route", lambda *a, **kw: None)
 
     k._passive_backup_step()

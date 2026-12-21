@@ -18,8 +18,8 @@ def _net_keeper(lk, tmp_path, vip_bits=24, wan_gateway="100.64.4.1"):
 def _confirmed(keeper, phase, bits, router):
     """The same lease twice: the first shows the change (and asks for an early renew),
     the second -- the renew's answer -- confirms it."""
-    keeper._follow.check_network(phase, bits, router)
-    keeper._follow.check_network(phase, bits, router)
+    keeper._follow.reconcile_network(phase, bits, router)
+    keeper._follow.reconcile_network(phase, bits, router)
 
 
 # ---- the lease's prefix and gateway against the configured ones (issue #122) ----
@@ -29,9 +29,9 @@ def test_network_change_is_confirmed_by_an_early_renew_first(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
     renews = []
     keeper._follow._renew = lambda: renews.append(1)
-    keeper._follow.check_network("RENEW", 21, "100.64.4.1")
+    keeper._follow.reconcile_network("RENEW", 21, "100.64.4.1")
     assert keeper.fired == [] and renews == [1]          # nothing changed yet; renew asked
-    keeper._follow.check_network("RENEW", 21, "100.64.4.1")
+    keeper._follow.reconcile_network("RENEW", 21, "100.64.4.1")
     assert keeper.fired == ["100.64.4.7"] and renews == [1]
 
 
@@ -43,7 +43,7 @@ def test_alternating_server_answers_never_confirm(lk, tmp_path):
     renews = []
     keeper._follow._renew = lambda: renews.append(1)
     for bits in (21, 22, 21, 22, 21):
-        keeper._follow.check_network("RENEW", bits, "100.64.4.1")
+        keeper._follow.reconcile_network("RENEW", bits, "100.64.4.1")
     assert keeper.fired == [] and renews == [1]
 
 
@@ -59,15 +59,15 @@ def test_a_throttled_confirmation_is_applied_by_the_next_lease(lk, tmp_path):
 
     with open(keeper._follow._state_file, "w", encoding="utf-8") as f:
         f.write(str(int(time.time()) - lk.MIN_FOLLOW_INTERVAL - 1))
-    keeper._follow.check_network("RENEW", 21, "100.64.4.1")   # the next lease
+    keeper._follow.reconcile_network("RENEW", 21, "100.64.4.1")   # the next lease
     assert keeper.fired == ["100.64.4.7"] and renews == [1]
 
 
 def test_a_clean_lease_drops_the_candidate(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
-    keeper._follow.check_network("RENEW", 21, "100.64.4.1")   # candidate
-    keeper._follow.check_network("RENEW", 24, "100.64.4.1")   # the server went back
-    keeper._follow.check_network("RENEW", 21, "100.64.4.1")   # a new first sighting
+    keeper._follow.reconcile_network("RENEW", 21, "100.64.4.1")   # candidate
+    keeper._follow.reconcile_network("RENEW", 24, "100.64.4.1")   # the server went back
+    keeper._follow.reconcile_network("RENEW", 21, "100.64.4.1")   # a new first sighting
     assert keeper.fired == []
 
 
@@ -120,7 +120,7 @@ def test_follow_without_configured_network_keeps_the_old_rule(lk, tmp_path):
     assert keeper._follow._attempt.gw_args == []
 
 
-def test_check_network_renew_with_a_new_mask_corrects_the_prefix(lk, tmp_path, caplog):
+def test_reconcile_network_renew_with_a_new_mask_corrects_the_prefix(lk, tmp_path, caplog):
     # #122 case 1: same address, the renew brings another mask: correct the prefix
     # without moving the address.
     keeper = _net_keeper(lk, tmp_path)
@@ -132,35 +132,35 @@ def test_check_network_renew_with_a_new_mask_corrects_the_prefix(lk, tmp_path, c
     assert any("VIP prefix /24 -> /21" in r.getMessage() for r in caplog.records)
 
 
-def test_check_network_renew_with_a_new_router_moves_the_gateway(lk, tmp_path):
+def test_reconcile_network_renew_with_a_new_router_moves_the_gateway(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
     _confirmed(keeper, "RENEW", 24, "100.64.4.254")
     assert keeper._follow._attempt.gw_args == ["100.64.4.1", "100.64.4.254", "24"]
 
 
-def test_check_network_steady_lease_does_nothing(lk, tmp_path):
+def test_reconcile_network_steady_lease_does_nothing(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
     _confirmed(keeper, "RENEW", 24, "100.64.4.1")
     _confirmed(keeper, "RENEW", None, None)   # an ACK without opt 1/3
     assert keeper.fired == []
 
 
-def test_check_network_gateway_without_mask_is_left_alone(lk, tmp_path, caplog):
+def test_reconcile_network_gateway_without_mask_is_left_alone(lk, tmp_path, caplog):
     keeper = _net_keeper(lk, tmp_path)
     with caplog.at_level("ERROR", logger="lease-keeper"):
-        keeper._follow.check_network("RENEW", None, "100.64.5.1")
+        keeper._follow.reconcile_network("RENEW", None, "100.64.5.1")
     assert keeper.fired == []
     assert any("carried no subnet mask" in r.getMessage() for r in caplog.records)
 
 
-def test_check_network_only_in_follow_mode(lk, tmp_path):
+def test_reconcile_network_only_in_follow_mode(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
     keeper._follow.follow = False
     _confirmed(keeper, "RENEW", 21, "100.64.4.1")
     assert keeper.fired == []
 
 
-def test_check_network_leaves_an_in_flight_follow_alone(lk, tmp_path):
+def test_reconcile_network_leaves_an_in_flight_follow_alone(lk, tmp_path):
     # Right after a follow at DORA the configuration still has the old prefix; the
     # follow already carries the network args, so the check must not overwrite the
     # attempt (its watchdog retry needs the original old address).
@@ -172,7 +172,7 @@ def test_check_network_leaves_an_in_flight_follow_alone(lk, tmp_path):
     assert keeper._follow._attempt.follow_from == "100.64.4.7"
 
 
-def test_check_network_is_throttled_like_a_follow(lk, tmp_path):
+def test_reconcile_network_is_throttled_like_a_follow(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
     keeper._follow._record_follow()            # a follow just happened
     _confirmed(keeper, "RENEW", 21, "100.64.4.1")
@@ -308,7 +308,7 @@ def test_a_same_address_peer_ack_never_changes_the_network(lk, tmp_path):
     assert keeper._follow._observed is None and not _woken(keeper)
 
     keeper._follow.observe(_ack_gw(lk, "100.64.4.7", "100.64.4.254", mask="255.255.248.0"))
-    keeper._follow.check_observed()
+    keeper._follow.process_observed()
     assert keeper.fired == []
 
 
@@ -334,7 +334,7 @@ def test_refused_network_change_is_logged_rate_limited(lk, tmp_path, caplog):
     keeper = _net_keeper(lk, tmp_path)
     with caplog.at_level("ERROR", logger="lease-keeper"):
         for _ in range(3):
-            keeper._follow.check_network("RENEW", None, "100.64.5.1")
+            keeper._follow.reconcile_network("RENEW", None, "100.64.5.1")
     assert sum("carried no subnet mask" in r.getMessage() for r in caplog.records) == 1
 
 
@@ -343,7 +343,7 @@ def test_renew_with_new_mask_logs_it_and_checks_the_network(lk, tmp_path, caplog
     # to be silent) and handed to the network check.
     keeper = _net_keeper(lk, tmp_path)
     seen = []
-    keeper._follow.check_network = lambda phase, bits, router: seen.append((phase, bits, router))
+    keeper._follow.reconcile_network = lambda phase, bits, router: seen.append((phase, bits, router))
     keeper._dhcp.binding.lease_router = "100.64.4.1"
     keeper._dhcp.binding.mask_bits = 24
     prior = keeper._lease_facts()

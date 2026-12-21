@@ -576,8 +576,9 @@ class VmacEgress:
 
     def _set_state(self, state, detail=""):
         """Record the token; log a change of state once (ERROR for a failed build, read-
-        back or teardown, WARNING into another problem, INFO into a healthy state), the
-        unchanged repeat at DEBUG on the heartbeat."""
+        back or teardown, WARNING into another problem, INFO into a healthy state). An
+        unchanged healthy state repeats at DEBUG at most once per RECONCILE_LOG_INTERVAL
+        (log_at); an unchanged problem state is not logged again."""
         self._run.state = state
         changed = state != self._run.logged
         self._run.logged = state

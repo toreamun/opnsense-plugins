@@ -147,8 +147,9 @@ def fs_safe(s):
 
 
 def new_xid():
-    """A fresh random transaction id (nonzero 32-bit, regenerated per exchange
-    so stale replies cannot match)."""
+    """A fresh random transaction id (nonzero 32-bit), drawn for each acquire (DORA or
+    INIT-REBOOT) so replies to an earlier one cannot match; RENEW and REBIND keep the
+    xid of the acquire that bound the lease."""
     return random.randint(1, 0xFFFFFFFF)
 
 

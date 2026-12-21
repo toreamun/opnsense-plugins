@@ -7,11 +7,9 @@ pidfile and heartbeat file. Output:
     {"carp_demotion": <int|null>, "vlan_mtag_pcp": <int|null>,
      "keepers": [ {per-keeper status}, ... ]}
 
-The heartbeat file is written by lease_keeper.py in one of two forms:
-    <epoch> bound=<ip> lease=<seconds> t1=<seconds> t2=<seconds> src=<server|derived>
-            [master=<0|1>] demote_now=<0|1> [nudge=<epoch|0> arpok=<epoch|0> [gw=<ip>]]
-            [pcperr=<errno name>] [cfgerr=1]
-    <epoch> MISMATCH got=<ip> want=<ip>
+The heartbeat file is written by the keeper; its format is owned and documented
+by leasekeeper/heartbeat.py. _HB_TOKENS below lists the key=value tokens read
+here; a MISMATCH line is handled apart.
 """
 import json
 import time

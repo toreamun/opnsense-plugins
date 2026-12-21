@@ -140,7 +140,9 @@ class BackupEgressReconciler:
     def reconcile_backup_egress(self, is_master):
         """Keep the backup-egress route set present while this node is the CARP
         backup and absent while it is master (the inverse of the 0/0 it manages).
-        Call from the same tick as the default-route reconcile, after it. A no-op
+        Called in the same tick as the default-route reconcile, after it, except on
+        the unbound master/unknown arm, which settles it BEFORE the acquire (see
+        Keeper._maintain_step). A no-op
         unless the feature is enabled and the mode is observe/enforce (off is inert).
         is_master None (an unreadable role) touches nothing, like the 0/0 side."""
         if not self.enabled or is_master is None:
@@ -436,8 +438,9 @@ class BackupEgressReconciler:
         routes = inet_routes()
         if routes is None:
             if not self._warn.fib_unreadable:   # once per unreadable episode (re-armed below)
-                # Neutral wording: on install this defers the write, but on the master
-                # removal path the deletes ARE issued and only the confirm is deferred.
+                # Neutral wording: on both paths a read that fails before the writes
+                # (route adds / deletes) defers them, and one that fails after them
+                # defers only the confirm.
                 LOG.warning("backup egress: cannot read the routing table (netstat) -- route "
                             "state cannot be confirmed until it is readable")
                 self._warn.fib_unreadable = True

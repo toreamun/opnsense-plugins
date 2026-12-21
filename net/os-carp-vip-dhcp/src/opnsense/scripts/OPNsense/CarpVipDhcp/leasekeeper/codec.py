@@ -65,8 +65,8 @@ def _opt_text(v):
 
 
 # Outbound option encoders: option name -> (wire code, value encoder) for
-# exactly the options the keeper sends. These names ARE the keeper's option
-# vocabulary (BootpFrame.options and dhcp_options use them).
+# exactly the options the keeper sends (dhcp_options uses these names; a received
+# frame's BootpFrame.options carries the names _OPT_DECODERS gives).
 _OPT_ENCODERS = {
     DhcpOptName.MESSAGE_TYPE: (DhcpOpt.MESSAGE_TYPE, lambda v: bytes([_MTYPE_CODES[v]])),
     DhcpOptName.PARAM_REQ_LIST: (DhcpOpt.PARAM_REQ_LIST, bytes),   # list of option codes
@@ -247,9 +247,10 @@ def _decode_dhcp_options(data):
     with what was parsed so far. Never raises on malformed input.
 
     Option overload (option 52), where a server continues its options into the
-    BOOTP sname/file fields, is deliberately NOT handled: with the keeper's
-    6-entry parameter request list every reply fits the options field many
-    times over, so no server the keeper talks to overloads."""
+    BOOTP sname/file fields, is deliberately NOT handled: the keeper's parameter
+    request list is its own six codes plus whatever Request Options the operator
+    adds, so a reply normally fits the options field with room to spare and no
+    server the keeper talks to is expected to overload."""
     options = []
     pos = 0
     while pos < len(data):

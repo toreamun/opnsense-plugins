@@ -40,7 +40,10 @@ Security posture (this daemon parses untrusted WAN traffic as root):
   * Follow mode never rewrites the CARP VIP from a single ACK: the new address
     is validated (plausibility, routability class, expected server) and
     rate-throttled against flap/spoof storms (see FollowPolicy.on_changed_address).
-  * A parse error in the capture thread callback is dropped (debug-logged).
+  * On the capture thread a malformed frame is dropped silently (a malformed DHCP
+    option is skipped, the rest kept); a decoder exception drops the frame with a
+    throttled WARNING and its traceback, a handler exception with a WARNING and its
+    traceback (not throttled).
 
 Cooperating with ISP access-network policing (DHCP snooping, Dynamic ARP
 Inspection, IP source guard, per-subscriber MAC limits): the lease stays on the
@@ -89,7 +92,7 @@ LOG_MAX_BYTES = 512 * 1024
 LOG_BACKUPS = 3
 
 # keeper.conf keys and the argparse destinations they fill (template keys; see
-# keeperconf.py). "demote" is read only by the CARP status hook.
+# keeperconf.py). "demote" is read only by the CARP status hook and status.py.
 _CONF_VALUES = {
     "request": "request_ip",
     "iface": "iface",

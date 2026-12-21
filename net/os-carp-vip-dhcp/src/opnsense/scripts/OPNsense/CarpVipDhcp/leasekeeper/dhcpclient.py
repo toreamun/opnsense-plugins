@@ -193,9 +193,10 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.eth_src = eth_src
 
         # Optional DHCP request options (empty -> not sent); added to every
-        # DISCOVER/REQUEST/RENEW/REBIND/RELEASE so the server sees a consistent
-        # client identity: RFC 2131 sections 2 and 4.2 require a client that sends
-        # a client-id to send the same one in all subsequent messages.
+        # DISCOVER/REQUEST/RENEW/REBIND (a RELEASE carries only the client-id,
+        # see release()) so the server sees a consistent client identity: RFC 2131
+        # sections 2 and 4.2 require a client that sends a client-id to send the
+        # same one in all subsequent messages.
         self._id_opts = list(options.id_opts)
 
         # The operator's Send Options as raw (code, bytes): in DISCOVER, REQUEST,
@@ -256,9 +257,10 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
     def feed(self, rx):
         """Hand a first-party (xid-matched) DhcpReply to the waiting sequence.
-        Called on the capture thread; a lone ref-assign plus the event set. A
-        temporary lease (see is_temporary) is no answer and is dropped here, so it
-        never replaces a real answer still waiting to be read.
+        Called on the capture thread; it logs the reply (see below), counts it into
+        the active renewal round, and hands it over with a lone ref-assign plus
+        the event set. A temporary lease (see is_temporary) is no answer and is
+        dropped here, so it never replaces a real answer still waiting to be read.
 
         Logged at DEBUG, except two replies an INFO log must show (throttled, as the
         xid is in every broadcast frame): one that comes when no request is waiting

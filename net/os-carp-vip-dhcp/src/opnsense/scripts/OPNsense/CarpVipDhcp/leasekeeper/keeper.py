@@ -109,8 +109,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # Capture backend component: owns the capture socket/thread and the
         # wire codec on both directions, and hands decoded neutral frames
         # back (DHCP replies and ARP replies, routed below). Promiscuous
-        # capture is off by default; the rationale lives in the module
-        # docstring's security section.
+        # capture is off by default; the rationale lives in lease_keeper.py's
+        # module docstring (its security posture section).
         # Promiscuous capture serves ONLY the ARP nudge reply (unicast to the CARP vMAC);
         # DHCP replies are forced broadcast, so they are caught without it. With the nudge
         # disabled (interval 0) there is nothing for it to catch, so a stale promisc flag is
@@ -441,10 +441,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         (install 0/0 via the lease gateway only while master AND holding a lease;
         withdraw it otherwise -- see leasekeeper/route.py). Level-triggered and
         idempotent, so it can ride every point that changes the inputs -- the
-        per-tick heartbeat probe (bound), the acquire arm (unbound and just after
-        a successful acquire), the SIGUSR2 CARP edge, and a fail-stop non-master
-        withdraw at startup and on shutdown -- converging without having to catch
-        every transition. No-op unless a
+        per-tick role probe, the bound loop head (which also covers the first pass
+        after a successful acquire), the unbound arm after an acquire that did not
+        bind, and the SIGUSR2 CARP edge -- converging without having to catch every
+        transition. The fail-stop withdraws at startup and on shutdown go through
+        route.withdraw_unless_master instead. No-op unless a
         vhid is configured (no CARP role to key on) and the mode is
         observe/enforce. `master` reuses the tick's probe when the caller has it.
 
@@ -845,7 +846,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # ms), so a master keeps its inherited default -- no 0/0 flap -- instead of
             # tearing it down and reinstalling. Only when the acquire cannot bind (a
             # lost lease, or a dead WAN) do we withdraw, so a node that cannot
-            # route stops advertising 0/0. Role-independent, no ifconfig probe.
+            # route stops advertising 0/0. Role-independent for the 0/0 (no ifconfig probe
+            # for it; backup egress, when enabled, probes the real role -- see below).
             #
             # Before that (possibly long: a DORA can take half a minute) acquire, settle backup egress on
             # the REAL CARP role: a routed backup promoted to master while unbound must shed
@@ -864,7 +866,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 # withdraw; backup egress needs the true role (a master-without-lease
                 # must not get a backup route), so probe when the feature is enabled.
                 # Before the wait, not after it: a node that cannot route stops
-                # advertising 0/0 as soon as the acquire fails, not 10-45 s later.
+                # advertising 0/0 as soon as the acquire fails, not a re-acquire backoff
+                # later (10-45 s, with +/-25% jitter).
                 self._reconcile_default_route(
                     master=False, probe_for_backup=self._backup.enabled)
 

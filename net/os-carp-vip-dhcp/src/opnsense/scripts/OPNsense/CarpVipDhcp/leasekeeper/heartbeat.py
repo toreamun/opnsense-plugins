@@ -1,7 +1,11 @@
-"""The heartbeat file: one status line the keeper rewrites at least every
-HEARTBEAT_REFRESH seconds. This module owns its format; the readers are status.py
-(_HB_TOKENS), the system status banner (CarpVipDhcpStatus.php) and the CARP
-eligibility hook (rc.carp_service_status.d), so a token added or changed here
+"""The heartbeat file: one status line the keeper rewrites about every
+HEARTBEAT_REFRESH seconds (plus the tick's own work) while it holds a lease or
+holds as a passive backup, and at each attempt while it acquires (a gap of up to
+an acquire plus its backoff, well inside the CARP hook's MAX_AGE of 600 s).
+
+This module owns its format; the readers are status.py (_HB_TOKENS), the system
+status banner (CarpVipDhcpStatus.php) and the CARP eligibility hook
+(rc.carp_service_status.d), so a token added or changed here
 must be added or changed there too; tests/test_heartbeat_readers.py feeds them what
 this module writes and fails when a reader looks for a token it does not write.
 
@@ -27,7 +31,7 @@ class Heartbeat(NamedTuple):
     t1: int
     t2: int
     src: str                 # where T1/T2 come from (server or derived)
-    master: bool | None      # the CARP role, None before the first probe
+    master: bool | None      # the CARP role, None until a probe has read it
     demote_now: bool
     nudge: tuple | None      # (last nudge epoch, last ARP reply epoch, gateway) when the nudge is on
     vlan_pcp_error: str | None   # why the VLAN priority could not be set
@@ -38,10 +42,11 @@ class Heartbeat(NamedTuple):
 def heartbeat_line(hb):
     """The heartbeat line for hb. Token by token:
 
-    master: the CARP role, omitted only for a vhid keeper before its first probe.
+    master: the CARP role, omitted only for a vhid keeper until a probe has read it.
         Lease-holding is judged only on the master (a passive backup nudges nothing
-        and holds no lease) by the banner and the CARP eligibility hook; status.py
-        takes the live role from ifconfig instead, so it does not read this token.
+        and holds no lease): the banner reads this token; the CARP eligibility hook
+        gets the same rule through demote_now and reads master= only for a daemon
+        from before 1.14. status.py takes the live role from ifconfig instead.
     demote_now=1: tells the CARP eligibility hook (when demote is set) to demote this
         node: it is the master and has not held the lease past the grace.
     nudge/arpok: epoch of the last nudge sent and of the gateway's last ARP reply

@@ -1,6 +1,6 @@
 """Protocol codes, timing tunables and the phase labels.
 
-Only the stdlib enum import; every other module depends on this one.
+Only the stdlib enum import, so any module can depend on this one.
 """
 from enum import IntEnum, StrEnum
 
@@ -94,7 +94,7 @@ class DhcpOptName(StrEnum):
     option codes); a StrEnum (each member IS the string) gives one typo-proof
     source instead of the literals repeated across the codec tables, parse_reply
     and the client. The member spellings are historical, so they stay fixed to
-    match codec's _OPT_ENCODERS/_OPT_DECODERS keys."""
+    match codec's _OPT_ENCODERS keys and the names _OPT_DECODERS gives option codes."""
     MESSAGE_TYPE = "message-type"
     PARAM_REQ_LIST = "param_req_list"
     REQUESTED_ADDR = "requested_addr"
@@ -155,7 +155,7 @@ REPLY_TIMEOUT = 4          # wait for an OFFER/ACK during acquire
 RENEW_TIMEOUT = 3          # wait for an ACK during renew
 ATTEMPT_BACKOFF_CAP = 8    # max wait between acquire attempts
 SEND_RETRY_DELAY = 2       # wait after a failed packet send before retrying
-REBIND_POLL_STEP = 10      # how often to re-try RENEW during the REBIND window
+REBIND_POLL_STEP = 10      # pause (jittered) between two REBIND exchanges in the REBIND window
 REBIND_PROGRESS_INTERVAL = 900   # at most one INFO line per this many seconds while REBIND goes unanswered
 REPLY_LOG_INTERVAL = 600   # at most one INFO line per this many seconds about an out-of-turn reply
 REDORA_MIN = 10            # initial wait after a failed acquire; also the hold-poll cadence while no carrier

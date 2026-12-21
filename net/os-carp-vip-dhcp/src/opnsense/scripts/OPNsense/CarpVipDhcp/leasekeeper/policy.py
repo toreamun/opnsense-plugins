@@ -490,7 +490,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         follow_update restarts this daemon within a few seconds; if we are still
         alive well past FOLLOW_RETRY_DEADLINE, its apply failed or stalled, so
         re-dispatch it (idempotent: it reconverges whether the config already
-        moved or not, and its rc.d restart <old-id> eventually replaces us)."""
+        moved or not, and its rc.d stop <old-id> / start <new-id> eventually replaces us)."""
         att = self._attempt
         if not (self.follow and att.follow_to and att.follow_from):
             return
@@ -534,8 +534,8 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         chaddr) without waiting for our own renewal timer. The capture thread only
         records the observation; the follow itself runs here on the main thread,
         through the same hardening/throttle as a first-party ACK. This collapses
-        the follow window that would otherwise leave the two nodes on different
-        VIP prefixes long enough for the backup to promote (transient
+        the follow window that would otherwise leave the two nodes advertising
+        different VIP addresses long enough for the backup to promote (transient
         dual-master; see docs/single-ip-wan-carp.md section 3)."""
         rx = self._observed
         if rx is None:

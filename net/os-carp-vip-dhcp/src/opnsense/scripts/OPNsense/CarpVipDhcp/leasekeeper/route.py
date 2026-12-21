@@ -9,14 +9,15 @@ docs/single-ip-wan-carp.md.
 
 DefaultRouteReconciler here owns the 0/0 decision; the optional backup-egress
 route set has its own reconciler, BackupEgressReconciler in backup_egress.py
-(docs/backup-egress.md). The two share nothing but the /sbin/route exec helpers
-below; the one cross-cutting sequence -- clean the backup set BEFORE withdrawing
-0/0 at a process boundary -- lives in the module-level withdraw_unless_master().
+(docs/backup-egress.md). The two share only helpers defined here (the /sbin/route
+exec helpers, log_at and the mode enum); the one cross-cutting sequence -- clean
+the backup set BEFORE withdrawing 0/0 at a process boundary -- lives in the
+module-level withdraw_unless_master().
 
-Concurrency: reconcile() must be called only from the keeper's main loop thread;
-the caller is Keeper._reconcile_default_route -- the per-tick poll, the acquire
-arm (unbound and just after a successful acquire) and the SIGUSR2 CARP edge, plus
-a fail-stop non-master withdraw at startup and on shutdown. Signal handlers and the capture thread never
+Concurrency: reconcile() must be called only from the keeper's main loop thread:
+from Keeper._reconcile_default_route (the per-tick poll, the bound loop head, the
+unbound arm and the SIGUSR2 CARP edge) and from withdraw_unless_master (the
+fail-stop non-master withdraw at startup and on shutdown). Signal handlers and the capture thread never
 touch the FIB -- they only set flags / hand off observations, exactly as the
 lease path does. So there is no in-process route race; the only shared mutable
 state is the kernel FIB, and cross-process / cross-subsystem contention is
@@ -248,9 +249,9 @@ class DefaultRouteReconciler:
     def __init__(self, mode: "str | DefaultRouteMode" = DefaultRouteMode.OFF, *,
                  unreadable_role_strikes=UNREADABLE_ROLE_STRIKE_LIMIT,
                  liveness_probe=None):
-        # mode flows in from the model verbatim (keeper.conf -> rc.d -> argparse)
-        # as a plain string; coerce it, treating any unrecognised value as inert
-        # OFF (never guess an active mode). Set-once: exposed read-only via `mode`.
+        # The keeper passes an already-coerced DefaultRouteMode; a plain string (a
+        # test, a direct caller) is coerced here too, treating any unrecognised value
+        # as inert OFF (never guess an active mode). Set-once: exposed read-only via `mode`.
         self._mode = DefaultRouteMode.coerce(mode)
 
         if unreadable_role_strikes < 1:
@@ -263,7 +264,8 @@ class DefaultRouteReconciler:
         # (the split-brain guard). None (no callable) or a None result means "no
         # opinion" and never blocks; only an explicit False blocks. It must be
         # debounced by the caller -- a single transient miss must not read False,
-        # or a healthy master would flap its default (see the README).
+        # or a healthy master would flap its default. (The gate itself is an open
+        # follow-up, docs/single-ip-wan-carp.md "Still open"; the keeper passes none.)
         self._liveness_probe = liveness_probe
         self._probe_fail_log = RateLimit(RECONCILE_LOG_INTERVAL)
 

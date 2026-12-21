@@ -26,7 +26,7 @@ class SignalFlags:
     """
     _stop: bool = False           # SIGINT / SIGTERM
     _nudge: bool = False          # SIGUSR1
-    _recheck_role: bool = False   # SIGUSR2 (CARP transition / route_reload)
+    _recheck_role: bool = False   # SIGUSR2 (CARP transition, from rc.syshook.d/carp)
 
     # -- handler side: set True (idempotent, async-signal-safe: one bytecode) --
     def request_stop(self):

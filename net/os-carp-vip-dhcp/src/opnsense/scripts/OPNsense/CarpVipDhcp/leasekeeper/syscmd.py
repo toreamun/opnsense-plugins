@@ -81,9 +81,9 @@ def spawn(cmd):
 
 def ifconfig(iface=None, *, quiet=True):
     """`ifconfig [iface]` stdout, or None if it could not run or exited non-zero.
-    Quiet by default: the callers (CARP-role probe, CARP-state map) each apply
-    their own error policy, and the caller parses the field it needs -- the CARP
-    line, the inet address -- from the text."""
+    Quiet by default: the callers (CARP-role probe, CARP-state map, carrier check)
+    each apply their own error policy and parse what they need -- a CARP line, the
+    carrier status -- from the text (ifparse)."""
     res = run([IFCONFIG] + ([iface] if iface else []), quiet=quiet)
     return res.stdout if res is not None and res.returncode == 0 else None
 

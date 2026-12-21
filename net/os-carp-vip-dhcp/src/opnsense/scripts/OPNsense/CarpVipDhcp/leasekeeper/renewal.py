@@ -22,7 +22,7 @@ LOG = logging.getLogger(LOGGER_NAME)
 
 @dataclass(frozen=True)
 class RenewalHooks:
-    """What the pass needs from the keeper. stopping() is read each time it is called:
+    """What the pass needs from the keeper. is_stopping() is read each time it is called:
     a signal can set the flag between any two steps of the pass."""
     is_stopping: Callable[[], bool]
     wait_and_serve: Callable[[float], bool]           # the interruptible sleep; False on a stop
@@ -82,7 +82,8 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         t1, t2, src = self._dhcp.timing()
         t1_in, t2_in, _expiry_in = self._dhcp.seconds_to_deadlines()
 
-        # DEBUG: the plan repeats every cycle for a stable lease ("RENEW ok" carries it at INFO).
+        # DEBUG: the plan repeats every cycle for a stable lease (so does a steady "RENEW ok";
+        # a change in gateway, prefix, server or server T1/T2, or a REBIND, logs at INFO).
         LOG.debug("DHCP lease %ds; renew at T1=%ds (~%s), rebind by T2=%ds (~%s) (timing source: %s)",
                   binding.lease_secs, t1, clock_at(t1_in), t2, clock_at(t2_in), src)
 
@@ -248,6 +249,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
     def _log_lease_revoked(self, phase):
         """A RENEW or REBIND (the Phase) drew a DHCPNAK: renew() has already
         forgotten the binding (RFC 2131 4.4.5 -> INIT, not keep REBINDing a refused
-        address), so the next _maintain_step entry is unbound and its loop-head
-        reconcile withdraws any default we owned; just log the revoke here."""
+        address), so the next _maintain_step entry takes the unbound path, which
+        withdraws any default we owned unless a new acquire binds with a usable
+        gateway; just log the revoke here."""
         LOG.warning("DHCP %s got NAK -- lease revoked, re-acquiring", phase)

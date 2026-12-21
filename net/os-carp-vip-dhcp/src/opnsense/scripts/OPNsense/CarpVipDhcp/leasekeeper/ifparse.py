@@ -1,10 +1,10 @@
 """Parse ifconfig(8) output text.
 
 The counterpart to syscmd, which *runs* ifconfig: this module *reads* its text,
-so keeper.py and status.py agree on exactly how a CARP line and a status line
-are interpreted instead of each carrying its own parser (they used to -- keeper
-matched the CARP role by substring, status by a separate regex). Pure text in,
-values out; no IO.
+so every reader (carp.py and vmac.py for the CARP line, keeper.py for the carrier
+status, status.py for the CARP roles) interprets it the same way instead of each
+carrying its own parser (they used to -- keeper matched the CARP role by
+substring, status by a separate regex). Pure text in, values out; no IO.
 """
 import ipaddress
 import re

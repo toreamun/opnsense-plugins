@@ -88,16 +88,16 @@ def test_status_reads_every_token_but_the_role():
 def test_status_reads_the_line_the_writer_writes():
     got = status.parse_heartbeat_text(heartbeat_line(_hb()))
     assert got["hb_epoch"] == NOW
-    assert (got["bound"], got["lease"], got["t1"], got["t2"], got["timing_source"]) == \
+    assert (got["bound_ip"], got["lease"], got["t1"], got["t2"], got["timing_source"]) == \
         (VIP, 1800, 900, 1575, "server")
-    assert (got["nudge_epoch"], got["arp_reply_epoch"], got["gw"]) == (NOW - 10, NOW - 20, "192.0.2.1")
+    assert (got["nudge_epoch"], got["arp_reply_epoch"], got["nudge_gateway"]) == (NOW - 10, NOW - 20, "192.0.2.1")
     assert (got["vlan_pcp_error"], got["config_error"]) == ("EPERM", True)
     assert (got["vmac_state"], got["vmac_reason"]) == ("refused", "hooks-taken")
     assert got["mismatch"] is False
 
     bare = _hb(bound=None, nudge=None, pcperr=None, config_error=False, vmac=None)
     unbound = status.parse_heartbeat_text(heartbeat_line(bare))
-    assert unbound["bound"] is None and unbound["config_error"] is False and unbound["vmac_state"] is None
+    assert unbound["bound_ip"] is None and unbound["config_error"] is False and unbound["vmac_state"] is None
 
     mismatch = status.parse_heartbeat_text(mismatch_line(NOW, "192.0.2.9", VIP))
     assert (mismatch["mismatch"], mismatch["mismatch_got"], mismatch["mismatch_want"]) == (True, "192.0.2.9", VIP)

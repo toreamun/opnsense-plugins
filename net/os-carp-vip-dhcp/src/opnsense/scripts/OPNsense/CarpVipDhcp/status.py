@@ -71,14 +71,14 @@ def _epoch_pair(value):
 # returns one value per field. Tokens are data, not logic -- adding one is a
 # table row, in lockstep with what leasekeeper/heartbeat.py writes.
 _HB_TOKENS = {
-    "bound": (("bound",), lambda v: (None if v == "-" else v,)),
+    "bound": (("bound_ip",), lambda v: (None if v == "-" else v,)),
     "lease": (("lease",), lambda v: (_int_token(v),)),
     "t1": (("t1",), lambda v: (_int_token(v),)),
     "t2": (("t2",), lambda v: (_int_token(v),)),
     "src": (("timing_source",), lambda v: (v,)),
     "nudge": (("nudge_epoch", "nudge_age"), _epoch_pair),
     "arpok": (("arp_reply_epoch", "arp_reply_age"), _epoch_pair),
-    "gw": (("gw",), lambda v: (v,)),
+    "gw": (("nudge_gateway",), lambda v: (v,)),
     "pcperr": (("vlan_pcp_error",), lambda v: (v,)),
     "cfgerr": (("config_error",), lambda v: (v == "1",)),
     # vmac=<state[:reason]>: the source-MAC rewrite, e.g. built, native, refused:hooks-taken.
@@ -92,9 +92,9 @@ def parse_heartbeat_text(raw):
     """Parse heartbeat text into the per-keeper status fields (all None / False
     when the text is empty or malformed) -- the pure parser, no file IO
     (parse_heartbeat reads the file)."""
-    result = {"bound": None, "lease": None, "t1": None, "t2": None, "timing_source": None,
+    result = {"bound_ip": None, "lease": None, "t1": None, "t2": None, "timing_source": None,
               "mismatch": False, "mismatch_got": None, "mismatch_want": None,
-              "hb_epoch": None, "hb_age": None, "nudge_epoch": None, "nudge_age": None, "gw": None,
+              "hb_epoch": None, "hb_age": None, "nudge_epoch": None, "nudge_age": None, "nudge_gateway": None,
               "arp_reply_epoch": None, "arp_reply_age": None, "vlan_pcp_error": None,
               "config_error": False, "vmac_state": None, "vmac_reason": None}
     parts = raw.split()
@@ -175,6 +175,15 @@ def _dhcp_identity(rec):
     return next(iter(sources), None), send_opts
 
 
+def lease_policy(rec):
+    """The IPv4 lease policy the model stores for this keeper.conf record: follow,
+    failover or enforce. Follow wins over demote, as in LegacyKeeperFields::leasePolicy
+    (a record written before the policy field may carry both flags)."""
+    if rec.get("follow", "0") == "1":
+        return "follow"
+    return "failover" if rec.get("demote", "0") == "1" else "enforce"
+
+
 def client_id_label(rec):
     """The DHCP client-id (option 61) a keeper started from this keeper.conf record
     sends, formatted as the daemon logs it. A running keeper keeps the value it was
@@ -239,9 +248,8 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
             "client_id": client_id_label(rec),
             "vhid": vhid,
             "carp_state": states.get(vhid) if vhid else None,
-            "demote_on_lease_loss": rec.get("demote", "0") == "1",
-            "follow_ip": rec.get("follow", "0") == "1",
-            "arp_nudge": arp_nudge,
+            "lease_policy": lease_policy(rec),
+            "arp_nudge_interval": arp_nudge,
             "vlan_pcp": vlan_pcp_value(rec.get("vlanpcp", "")),
             "send_options": send_options_label(rec),
             "request_options": request_options_label(rec.get("reqopts", "")),

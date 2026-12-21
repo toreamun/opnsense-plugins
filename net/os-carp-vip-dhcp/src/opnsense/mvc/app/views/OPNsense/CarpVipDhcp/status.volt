@@ -81,12 +81,12 @@
     }
 
     function modeCell(k) {
-        if (k.follow_ip === true) {
+        if (k.lease_policy === 'follow') {
             return '<span class="label label-info" title="'
                 + "{{ lang._('Accepts a changed DHCP address and rewrites the CARP VIP to match') }}"
                 + '">' + "{{ lang._('follow') }}" + '</span>';
         }
-        let extra = (k.demote_on_lease_loss === true)
+        let extra = (k.lease_policy === 'failover')
             ? ' + ' + "{{ lang._('fail over') }}" : '';
         return '<span class="label label-default" title="'
             + "{{ lang._('Enforces the fixed reservation; a different address raises a mismatch') }}"
@@ -110,11 +110,11 @@
             return '<span class="label label-warning">'
                 + "{{ lang._('mismatch') }}" + ': ' + dash(k.mismatch_got) + '</span>';
         }
-        if (k.bound && k.bound === k.request) {
+        if (k.bound_ip && k.bound_ip === k.request) {
             return '<span class="label label-success">' + "{{ lang._('held') }}" + '</span>';
         }
-        if (k.bound) {
-            return '<span class="label label-warning">' + dash(k.bound) + '</span>';
+        if (k.bound_ip) {
+            return '<span class="label label-warning">' + dash(k.bound_ip) + '</span>';
         }
         // A CARP backup sends no DHCP and holds no lease of its own until it is
         // promoted, so that is its normal state. Not holding is a fault anywhere
@@ -144,16 +144,16 @@
     }
 
     function nudgeCell(k) {
-        if (!k.arp_nudge) {
+        if (!k.arp_nudge_interval) {
             return '<span class="text-muted">' + "{{ lang._('off') }}" + '</span>';
         }
-        let tip = "{{ lang._('every') }}" + ' ' + k.arp_nudge + ' s'
-            + (k.gw ? ' → ' + k.gw : ' (' + "{{ lang._('gateway unknown') }}" + ')');
+        let tip = "{{ lang._('every') }}" + ' ' + k.arp_nudge_interval + ' s'
+            + (k.nudge_gateway ? ' → ' + k.nudge_gateway : ' (' + "{{ lang._('gateway unknown') }}" + ')');
         let cell;
         if (k.nudge_age == null) {
             // Enabled but never sent: expected on a CARP backup, suspicious on a
             // bound master (no gateway known, or the daemon predates the setting).
-            let style = (k.carp_state === 'MASTER' && k.bound) ? 'label-warning' : 'label-default';
+            let style = (k.carp_state === 'MASTER' && k.bound_ip) ? 'label-warning' : 'label-default';
             cell = '<span class="label ' + style + '" title="' + tip + '">'
                 + "{{ lang._('never') }}" + '</span>';
         } else {
@@ -168,7 +168,7 @@
                     + "{{ lang._('Gateway confirmed reachable — last ARP reply') }}"
                     + ' ' + fmtAge(k.arp_reply_age)
                     + '"><i class="fa fa-check fa-fw"></i></span>';
-            } else if (k.carp_state === 'MASTER' && k.bound) {
+            } else if (k.carp_state === 'MASTER' && k.bound_ip) {
                 cell += ' <span class="text-warning" title="'
                     + "{{ lang._('No recent ARP reply from the gateway — it may be dropping the nudge') }}"
                     + '"><i class="fa fa-exclamation-triangle fa-fw"></i>'

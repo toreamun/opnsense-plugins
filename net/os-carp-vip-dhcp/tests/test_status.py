@@ -19,7 +19,7 @@ def test_keeper_id():
 def test_parse_heartbeat_bound():
     result = status.parse_heartbeat_text(
         "1783350773 bound=100.64.4.7 lease=1800 t1=900 t2=1575 src=derived\n")
-    assert result["bound"] == "100.64.4.7"
+    assert result["bound_ip"] == "100.64.4.7"
     assert result["lease"] == 1800
     assert result["t1"] == 900
     assert result["t2"] == 1575
@@ -29,7 +29,7 @@ def test_parse_heartbeat_bound():
 
 def test_parse_heartbeat_unbound():
     text = "1783350773 bound=- lease=1800 t1=900 t2=1575 src=derived\n"
-    assert status.parse_heartbeat_text(text)["bound"] is None
+    assert status.parse_heartbeat_text(text)["bound_ip"] is None
 
 
 def test_parse_heartbeat_config_error():
@@ -48,7 +48,7 @@ def test_parse_heartbeat_vmac_token(token, state, reason):
     text = f"1783350773 bound=100.64.4.7 lease=1800 t1=900 t2=1575 src=server master=1 demote_ok=0{token}\n"
     result = status.parse_heartbeat_text(text)
     assert (result["vmac_state"], result["vmac_reason"]) == (state, reason)
-    assert result["bound"] == "100.64.4.7"     # the other tokens still parse
+    assert result["bound_ip"] == "100.64.4.7"     # the other tokens still parse
 
 
 @pytest.mark.parametrize("value, expected", [
@@ -106,7 +106,7 @@ def test_parse_heartbeat_mismatch():
 
 def test_parse_heartbeat_missing(tmp_path):
     # the file-reading wrapper: an absent file parses to the empty result.
-    assert status.parse_heartbeat(str(tmp_path / "absent"))["bound"] is None
+    assert status.parse_heartbeat(str(tmp_path / "absent"))["bound_ip"] is None
 
 
 def test_parse_heartbeat_nudge_and_arpok():
@@ -117,7 +117,7 @@ def test_parse_heartbeat_nudge_and_arpok():
     assert isinstance(result["nudge_age"], int) and result["nudge_age"] > 0
     assert result["arp_reply_epoch"] == 1783350710
     assert isinstance(result["arp_reply_age"], int) and result["arp_reply_age"] > 0
-    assert result["gw"] == "100.64.4.1"
+    assert result["nudge_gateway"] == "100.64.4.1"
 
 
 def test_parse_heartbeat_nudge_and_arpok_zero():
@@ -128,7 +128,7 @@ def test_parse_heartbeat_nudge_and_arpok_zero():
     assert result["nudge_age"] is None
     assert result["arp_reply_epoch"] == 0
     assert result["arp_reply_age"] is None
-    assert result["gw"] is None
+    assert result["nudge_gateway"] is None
 
 
 def test_parse_heartbeat_without_nudge_tokens():
@@ -138,14 +138,29 @@ def test_parse_heartbeat_without_nudge_tokens():
     assert result["nudge_age"] is None
 
 
-def test_read_keepers_arp_nudge_field(tmp_path):
+def test_read_keepers_arp_nudge_interval_field(tmp_path):
     conf = tmp_path / "keeper.conf"
     conf.write_text(
         "request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|demote=0|vhid=254|follow=1|arpnudge=240\n"
         "request=100.64.4.8|iface=eth0|chaddr=00:00:5e:00:01:fd|demote=0|vhid=253|follow=1\n")  # no arpnudge key
     keepers = status.read_keepers({}, {}, conffile=str(conf), run_dir=str(tmp_path))
-    assert keepers[0]["arp_nudge"] == 240
-    assert keepers[1]["arp_nudge"] == 0
+    assert keepers[0]["arp_nudge_interval"] == 240
+    assert keepers[1]["arp_nudge_interval"] == 0
+
+
+@pytest.mark.parametrize(("follow", "demote", "policy"), [
+    ("1", "0", "follow"),
+    ("1", "1", "follow"),        # follow wins, as LegacyKeeperFields::leasePolicy decides
+    ("0", "1", "failover"),
+    ("0", "0", "enforce"),
+])
+def test_read_keepers_reports_the_lease_policy_the_model_stores(tmp_path, follow, demote, policy):
+    conf = tmp_path / "keeper.conf"
+    conf.write_text(f"request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|demote={demote}|vhid=254"
+                    f"|follow={follow}\n")
+    keepers = status.read_keepers({}, {}, conffile=str(conf), run_dir=str(tmp_path))
+    assert keepers[0]["lease_policy"] == policy
+    assert "follow_ip" not in keepers[0] and "demote_on_lease_loss" not in keepers[0]
 
 
 @pytest.mark.parametrize("rec, expected", [

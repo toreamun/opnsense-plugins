@@ -112,7 +112,7 @@ export default class CarpVipDhcp extends BaseTableWidget {
         if (k.mismatch) {
             return this._cell(this.translations.mismatch, 'text-danger');
         }
-        if (k.bound && k.bound === k.request) {
+        if (k.bound_ip && k.bound_ip === k.request) {
             return this._cell(this.translations.held, 'text-success');
         }
         // Not holding the lease. A CARP backup is passive (no DHCP, no lease of its
@@ -130,7 +130,7 @@ export default class CarpVipDhcp extends BaseTableWidget {
 
     _nudgeText(k) {
         let val;
-        if (!k.arp_nudge) {
+        if (!k.arp_nudge_interval) {
             val = this.translations.off;
         } else if (k.nudge_age === null || k.nudge_age === undefined) {
             val = this.translations.never;
@@ -145,14 +145,14 @@ export default class CarpVipDhcp extends BaseTableWidget {
     // go unanswered (a reply that stops coming goes stale). Mirrors the Status
     // page; icon-only to keep the widget row narrow.
     _arpReplyGlyph(k) {
-        if (!k.arp_nudge || k.nudge_age === null || k.nudge_age === undefined) {
+        if (!k.arp_nudge_interval || k.nudge_age === null || k.nudge_age === undefined) {
             return '';
         }
         if (k.arp_confirmed === true) {
             return ' <i class="fa fa-check text-success" title="'
                 + this.translations.arpok + '"></i>';
         }
-        if (k.carp_state === 'MASTER' && k.bound) {
+        if (k.carp_state === 'MASTER' && k.bound_ip) {
             return ' <i class="fa fa-exclamation-triangle text-warning" title="'
                 + this.translations.arpnoreply + '"></i>';
         }

@@ -57,7 +57,7 @@ def main():
         match = _LOG_NAME_RE.match(os.path.basename(path))
         kid = match.group(1) if match else os.path.basename(path)
         info = meta.get(kid, {})
-        keeper = info.get("ip", kid)
+        label = info.get("ip", kid)
         vhid = info.get("vhid", "")
 
         for line in keeper_lines(path):
@@ -65,14 +65,14 @@ def main():
             if parsed:
                 records.append({
                     "timestamp": parsed.group(1),
-                    "keeper": keeper,
+                    "keeper": label,
                     "vhid": vhid,
                     "level": parsed.group(2),
                     "message": parsed.group(3),
                 })
             elif line.strip():
                 records.append({
-                    "timestamp": "", "keeper": keeper, "vhid": vhid, "level": "", "message": line,
+                    "timestamp": "", "keeper": label, "vhid": vhid, "level": "", "message": line,
                 })
 
     # Newest first: the grid shows this order by default (the user can still

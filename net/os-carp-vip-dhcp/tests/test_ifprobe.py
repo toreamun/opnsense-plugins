@@ -79,6 +79,17 @@ def test_iface_ipv4():
     assert ifprobe.iface_ipv4("\tinet 10.0.0.2/31\n") == ("10.0.0.2", 31)
 
 
+def test_iface_ipv4_takes_the_node_address_before_a_carp_address():
+    # The layout of the bench (clone 903, FreeBSD 15.1; documentation addresses): the
+    # node's own address comes first, the CARP address with its vhid after it.
+    text = ("vlan04.0.09: flags=1008943<UP,BROADCAST,RUNNING> metric 0 mtu 1500\n"
+            "\tdescription: SYNC (opt8)\n"
+            "\toptions=80000<LINKSTATE>\n"
+            "\tinet 198.51.100.3/24 broadcast 198.51.100.255\n"
+            "\tinet 198.51.100.1/24 broadcast 198.51.100.255 vhid 144\n")
+    assert ifprobe.iface_ipv4(text) == ("198.51.100.3", 24)
+
+
 def test_iface_ipv4_none_cases():
     assert ifprobe.iface_ipv4(None) is None
     assert ifprobe.iface_ipv4("") is None

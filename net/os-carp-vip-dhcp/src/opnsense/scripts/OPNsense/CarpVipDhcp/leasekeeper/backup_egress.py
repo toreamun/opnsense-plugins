@@ -12,9 +12,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
-from .ifprobe import iface_ipv4
 from .route import DefaultRouteMode, RouteCommand, _log_at, _route
-from .syscmd import ifconfig_inet_cidr, inet_routes, route_get
+from .syscmd import iface_inet, inet_routes, route_get
 from .util import _UNSET, _RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -265,7 +264,7 @@ class BackupEgressReconciler:
         """The other host of a point-to-point (/30 or /31) subnet on `iface` = the
         peer/master. None (warned) on a non-point-to-point interface or an unreadable
         address, so we never guess a peer."""
-        info = self._iface_ipv4(iface)
+        info = iface_inet(iface)
         if info is None:
             self._warn_unresolved("backup egress: cannot read an IPv4 address on %s", iface)
             return None
@@ -279,14 +278,6 @@ class BackupEgressReconciler:
 
         # The peer is the other host of the /30 or /31 (the one that is not us).
         return next((str(host) for host in net.hosts() if str(host) != own), None)
-
-    def _iface_ipv4(self, iface):
-        """(address, prefixlen) of the first IPv4 on `iface`, or None. Runs
-        `ifconfig -f inet:cidr <iface> inet` so the address prints as A.B.C.D/NN
-        (a direct prefix length) instead of the default hex netmask (0xffffff00),
-        which ifprobe.iface_ipv4 then parses."""
-        out = ifconfig_inet_cidr(iface)
-        return None if out is None else iface_ipv4(out)
 
     # ---- backup-egress FIB operations (idempotent, fail-safe on an unreadable table) ----
 

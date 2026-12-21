@@ -18,7 +18,7 @@ BpfCapture.
 import logging
 import subprocess
 
-from . import routeprobe
+from . import ifprobe, routeprobe
 from .constants import LOGGER_NAME
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -81,12 +81,14 @@ def ifconfig(iface=None, *, quiet=True):
     return res.stdout if res is not None and res.returncode == 0 else None
 
 
-def ifconfig_inet_cidr(iface):
-    """`ifconfig -f inet:cidr <iface> inet` stdout -- the IPv4 addresses as A.B.C.D/NN,
-    a direct prefix length instead of the default hex netmask -- or None if it could
-    not run or exited non-zero. Not quiet: a launch failure is logged here."""
+def iface_inet(iface):
+    """(address, prefixlen) of the first IPv4 address on `iface`, or None if ifconfig
+    could not run, exited non-zero or shows no such address. Runs `ifconfig -f
+    inet:cidr <iface> inet`, so the address prints as A.B.C.D/NN (a direct prefix
+    length) instead of the default hex netmask, and ifprobe.iface_ipv4 reads it. Not
+    quiet: a launch failure is logged here."""
     res = run([IFCONFIG, "-f", "inet:cidr", iface, "inet"])
-    return res.stdout if res is not None and res.returncode == 0 else None
+    return ifprobe.iface_ipv4(res.stdout) if res is not None and res.returncode == 0 else None
 
 
 def inet_routes():

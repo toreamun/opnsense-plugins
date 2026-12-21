@@ -56,7 +56,7 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
                 return self._reply(1, "", "netstat: routing table unavailable")
             return self._reply(0, self._netstat_body())
         if prog.endswith("ifconfig"):
-            # Only BackupEgressReconciler._iface_ipv4 shells ifconfig here, always as
+            # Only syscmd.iface_inet (for the backup egress) shells ifconfig here, always as
             # `ifconfig -f inet:cidr <iface> inet` -> iface is the token before "inet".
             iface = cmd[cmd.index("inet") - 1] if "inet" in cmd else cmd[-1]
             return self._ifconfig(iface)

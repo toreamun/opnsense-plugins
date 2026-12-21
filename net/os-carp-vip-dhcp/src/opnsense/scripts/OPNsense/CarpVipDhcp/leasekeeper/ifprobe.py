@@ -68,7 +68,7 @@ def iface_ipv4(ifconfig_text):
     text ('inet A.B.C.D/NN ...'), or None when the text is missing or has no valid inet
     address with a prefix length.
 
-    The caller (BackupEgressReconciler._iface_ipv4) always requests `-f inet:cidr`,
+    The caller (syscmd.iface_inet) always requests `-f inet:cidr`,
     so the address carries its prefix length inline -- no hex netmask (0xMMMMMMMM) to
     convert. Text without a /NN (an ifconfig that did not honour -f) returns None, and
     the caller defers."""

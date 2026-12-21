@@ -72,11 +72,11 @@ def test_nudge_respects_interval_and_force(lk):
 
 def test_nudge_requires_gateway_and_lease(lk):
     keeper = _nudge_keeper(lk)
-    keeper._dhcp.binding.server = None   # no router option and no server_id -> no target
+    keeper._dhcp.binding.server_id = None   # no router option and no server_id -> no target
     keeper._arp_nudge(force=True)
     assert keeper._nudge.last_nudge == 0.0
 
-    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = None   # not bound -> no source address
     keeper._arp_nudge(force=True)
     assert keeper._nudge.last_nudge == 0.0
@@ -84,8 +84,8 @@ def test_nudge_requires_gateway_and_lease(lk):
 
 def test_nudge_works_from_router_option_alone(lk):
     keeper = _nudge_keeper(lk)
-    keeper._dhcp.binding.server = None
-    keeper._dhcp.binding.router = "100.64.4.254"   # DHCP option 3 alone is a valid target
+    keeper._dhcp.binding.server_id = None
+    keeper._dhcp.binding.last_router = "100.64.4.254"   # DHCP option 3 alone is a valid target
     keeper._arp_nudge(force=True)
     assert keeper._nudge.last_nudge > 0
 
@@ -102,7 +102,7 @@ def test_probe_failure_skips_nudge(lk, monkeypatch):
     # a confirmed MASTER.
     keeper = _keeper(lk, vhid=199, arp_nudge=240)
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
-    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.server_id = "100.64.4.1"
 
     def boom(*a, **k):
         raise OSError("ifconfig unavailable")
@@ -137,7 +137,7 @@ def test_sigusr1_flag_services_nudge_within_a_second(lk, caplog):
 
 def test_nudge_missing_gateway_warns_once(lk, caplog):
     keeper = _nudge_keeper(lk)
-    keeper._dhcp.binding.server = None   # enabled + bound, but no target
+    keeper._dhcp.binding.server_id = None   # enabled + bound, but no target
     with caplog.at_level("WARNING", logger="lease-keeper"):
         keeper._arp_nudge(force=True)
         keeper._arp_nudge(force=True)

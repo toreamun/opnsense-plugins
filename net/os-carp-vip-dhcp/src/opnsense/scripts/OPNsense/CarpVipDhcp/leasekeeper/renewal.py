@@ -80,7 +80,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         # came from); with an unknown age (a backup spell, a binding set directly) they
         # count from now, as before.
         t1, t2, src = self._dhcp.timing()
-        t1_in, t2_in, _expiry_in = self._dhcp.seconds_to()
+        t1_in, t2_in, _expiry_in = self._dhcp.seconds_to_deadlines()
 
         # DEBUG: the plan repeats every cycle for a stable lease ("RENEW ok" carries it at INFO).
         LOG.debug("DHCP lease %ds; renew at T1=%ds (~%s), rebind by T2=%ds (~%s) (timing source: %s)",
@@ -114,7 +114,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         if deadlines is not None and now >= deadlines[2]:
             LOG.error("DHCP lease expired before its renewal began (the loop woke %ds after the "
                       "expiry) -- re-acquiring (back to %s)", now - deadlines[2], Phase.DORA)
-            self._dhcp.expire()
+            self._dhcp.forget_binding()
             return
         rebind_deadline = self._rebind_deadline(deadlines, t2 - t1)
         prior = self._hooks.lease_facts()   # snapshot to report what a renew changed
@@ -180,7 +180,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
             return   # the lease is still valid: a stop is not an expiry
         LOG.error("%s (%s since the renewal began) -- re-acquiring (back to %s)",
                   self._give_up_reason(deadlines), self._dhcp.round.summary(), Phase.DORA)
-        self._dhcp.expire()
+        self._dhcp.forget_binding()
 
     @staticmethod
     def _give_up_reason(deadlines):

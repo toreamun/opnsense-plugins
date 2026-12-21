@@ -307,7 +307,7 @@ class DefaultRouteReconciler:
         is_master: True / False, or None when the CARP probe itself failed.
         bound:     True iff a lease is currently held (binding.yiaddr set). This
                    is the lease-held signal; do NOT infer it from `gateway`,
-                   which can linger non-None after a lease loss (expire() clears
+                   which can linger non-None after a lease loss (forget_binding() clears
                    only yiaddr).
         gateway:   the current lease's own gateway (binding.lease_router), used
                    as the route's gateway and only when bound.

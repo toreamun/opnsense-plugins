@@ -10,7 +10,7 @@ from keeper_helpers import _keeper, _nudge_keeper
 
 def test_arp_reply_ignores_unrelated(lk):
     keeper = _nudge_keeper(lk)
-    keeper._dhcp.binding.router = "100.64.4.254"
+    keeper._dhcp.binding.last_router = "100.64.4.254"
     keeper._on_arp_reply(lk.ArpFrame(2, "100.64.4.9", "100.64.4.7"))     # wrong sender
     keeper._on_arp_reply(lk.ArpFrame(2, "100.64.4.254", "100.64.4.99"))  # wrong target IP
     keeper._on_arp_reply(lk.ArpFrame(1, "100.64.4.254", "100.64.4.7"))   # a request, not a reply
@@ -21,7 +21,7 @@ def test_arp_reply_stamps_reachability_and_logs(lk, caplog):
     # A matching is-at reply from the nudge target, dispatched through the
     # capture callback, stamps the reachability epoch and logs at DEBUG.
     keeper = _nudge_keeper(lk)
-    keeper._dhcp.binding.router = "100.64.4.1"
+    keeper._dhcp.binding.last_router = "100.64.4.1"
     with caplog.at_level("DEBUG", logger="lease-keeper"):
         keeper._on_arp_reply(lk.ArpFrame(2, "100.64.4.1", "100.64.4.7"))
     assert keeper._nudge.last_reply > 0

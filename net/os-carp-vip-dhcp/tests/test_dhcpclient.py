@@ -25,8 +25,8 @@ def test_timing_derived(lk):
 def test_timing_honours_server(lk):
     c = _client(lk)
     c.binding.lease_secs = 1800
-    c.binding.t1_server = 600
-    c.binding.t2_server = 1200
+    c.binding.server_t1 = 600
+    c.binding.server_t2 = 1200
     assert c.timing() == (600, 1200, lk.TimingSource.SERVER)
 
 
@@ -47,7 +47,7 @@ def test_reboot_request_shape_and_bind(lk):
     c = _client(lk)
     c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, "100.64.4.7")
     assert c.reboot("100.64.4.7") is True
-    assert c.binding.yiaddr == "100.64.4.7" and c.binding.server == "100.64.4.1"
+    assert c.binding.yiaddr == "100.64.4.7" and c.binding.server_id == "100.64.4.1"
 
     mtype, extra, ciaddr = c.sent[0]
     assert mtype == "request" and ciaddr == "0.0.0.0"          # INIT-REBOOT: ciaddr stays 0
@@ -92,24 +92,24 @@ def test_absorb_reply_floors_lease(lk):
 
 def test_adopt_binds_and_refreshes_server(lk):
     c = _client(lk)
-    c.binding.server = "100.64.4.1"   # from the OFFER
+    c.binding.server_id = "100.64.4.1"   # from the OFFER
     ack = _reply(lk, lk.ACK, "100.64.4.7", server="100.64.4.2", router="100.64.4.1", mask="255.255.255.0")
 
     c.adopt(ack)
     assert c.binding.yiaddr == "100.64.4.7"
-    assert c.binding.server == "100.64.4.2"          # ACK's server-id wins...
+    assert c.binding.server_id == "100.64.4.2"          # ACK's server-id wins...
     assert c.binding.lease_secs == 1800 and c.binding.mask_bits == 24
 
     c.adopt(_reply(lk, lk.ACK, "100.64.4.8", server=None, lease=900))
-    assert c.binding.server == "100.64.4.2"          # ...and is kept when the ACK has none
+    assert c.binding.server_id == "100.64.4.2"          # ...and is kept when the ACK has none
 
 
 def test_expire_unbinds_but_keeps_hints(lk):
     c = _client(lk)
-    c.binding.yiaddr, c.binding.server, c.binding.router = "100.64.4.7", "100.64.4.1", "100.64.4.254"
-    c.expire()
+    c.binding.yiaddr, c.binding.server_id, c.binding.last_router = "100.64.4.7", "100.64.4.1", "100.64.4.254"
+    c.forget_binding()
     assert c.binding.yiaddr is None   # unbound -> the run loop re-acquires
-    assert c.binding.server == "100.64.4.1" and c.binding.router == "100.64.4.254"   # hints survive
+    assert c.binding.server_id == "100.64.4.1" and c.binding.last_router == "100.64.4.254"   # hints survive
 
 
 def test_renew_requires_binding(lk):
@@ -135,7 +135,7 @@ def test_parse_reply_extracts_fields_and_relay(lk):
                         yiaddr="100.64.4.7", giaddr="100.64.4.9")
     rx = lk.parse_reply(frame)
     assert rx.mtype == lk.ACK and rx.yiaddr == "100.64.4.7"
-    assert rx.server_id == "100.64.4.1" and rx.lease == 1800
+    assert rx.server_id == "100.64.4.1" and rx.lease_time == 1800
     assert rx.router == "100.64.4.1" and rx.subnet_mask == "255.255.255.0"
     assert rx.giaddr == "100.64.4.9"           # relay in path
 
@@ -165,8 +165,8 @@ def test_dhcp_options_include_param_req_list(lk):
     # so the server returns the subnet mask (1) + router (3) follow-mode needs.
     opts = lk.dhcp_options("discover", [("requested_addr", "100.64.4.7")], [])
     assert opts[0] == ("message-type", "discover")
-    assert ("param_req_list", lk.PARAM_REQ_LIST) in opts
-    assert 1 in lk.PARAM_REQ_LIST and 3 in lk.PARAM_REQ_LIST
+    assert ("param_req_list", lk.OWN_REQUEST_CODES) in opts
+    assert 1 in lk.OWN_REQUEST_CODES and 3 in lk.OWN_REQUEST_CODES
     assert ("requested_addr", "100.64.4.7") in opts
     assert opts[-1] == "end"
 
@@ -177,7 +177,7 @@ def test_absorb_reply_captures_gw_and_mask(lk):
     c = _client(lk)
     rx = _reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1", mask="255.255.255.0")
     c._absorb_reply(rx, lk.DEFAULT_LEASE)
-    assert c.binding.router == "100.64.4.1"
+    assert c.binding.last_router == "100.64.4.1"
     assert c.binding.mask_bits == 24
 
 
@@ -185,8 +185,8 @@ def test_renew_omits_server_id_and_requested_addr(lk):
     # RFC 2131 §4.3.2: a RENEWING/REBINDING REQUEST MUST NOT carry server_id or
     # requested_addr, and ciaddr MUST be the client's address.
     c = _client(lk)
-    c.binding.server, c.binding.yiaddr, c.binding.lease_secs = "100.64.4.1", "100.64.4.7", 1800
-    c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, c.binding.yiaddr, server=c.binding.server)
+    c.binding.server_id, c.binding.yiaddr, c.binding.lease_secs = "100.64.4.1", "100.64.4.7", 1800
+    c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, c.binding.yiaddr, server=c.binding.server_id)
 
     assert c.renew() is True   # RENEW (T1)
     assert c.renew(rebind=True) is True  # REBIND (T2)
@@ -221,7 +221,7 @@ def test_lease_router_reset_on_fresh_bind_without_option3(lk):
 
     c.adopt(_reply(lk, lk.ACK, "100.64.5.7", server="100.64.5.1"))  # new addr, no opt 3
     assert c.binding.lease_router is None      # reset -> reconciler withdraws, does not install stale
-    assert c.binding.router == "100.64.4.1"    # the sticky nudge/log hint is untouched
+    assert c.binding.last_router == "100.64.4.1"    # the sticky nudge/log hint is untouched
 
 
 def test_lease_router_kept_across_option3_less_renew(lk):
@@ -307,7 +307,7 @@ def test_exchange_stops_sending_after_a_demotion(lk, monkeypatch, exchange):
         return len(sent)
 
     attempts = {"renew": lk.RENEW_ATTEMPTS, "rebind": lk.RENEW_ATTEMPTS,
-                "dora": lk.DORA_ATTEMPTS, "reboot": lk.REBOOT_ATTEMPTS}[exchange]
+                "dora": lk.DORA_ATTEMPTS_PER_STEP, "reboot": lk.REBOOT_ATTEMPTS}[exchange]
     assert run([True]) == attempts          # master: every attempt
     assert run([None]) == attempts          # an unreadable role does not stop it
     assert run([True, False]) == 1          # demoted during the first wait: no second send
@@ -334,7 +334,7 @@ def test_demotion_between_offer_and_request_sends_no_request(lk, monkeypatch):
 def test_renew_nak_forgets_binding(lk):
     # A DHCPNAK on renew revokes the lease (RFC 2131 4.4.5 -> INIT): the binding is
     # forgotten so the caller withdraws the default and re-acquires, rather than
-    # REBINDing an address the server refused. Hints stay for the re-DORA (expire()).
+    # REBINDing an address the server refused. Hints stay for the re-DORA (forget_binding()).
     c = _client(lk)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
     c._ensure_capture = lambda: None
@@ -342,7 +342,7 @@ def test_renew_nak_forgets_binding(lk):
 
     assert c.renew() is False
     assert c.binding.yiaddr is None          # forgotten -> reconcile withdraws, next step re-acquires
-    assert c.binding.server == "100.64.4.1"  # hint kept
+    assert c.binding.server_id == "100.64.4.1"  # hint kept
 
 
 # ---- temporary leases (#132): a lease shorter than the minimum is no answer ----
@@ -370,7 +370,7 @@ def test_temporary_lease_never_touches_the_binding_and_a_nak_still_counts(lk):
     c = _client(lk, min_lease_time=60)
     c.feed(_reply(lk, lk.ACK, "192.168.100.10", **_BOOTSTRAP))
     assert c._wait_for_dhcp_reply(lk.ACK, 0.2, "DORA") is None
-    assert c.binding.yiaddr is None and c.binding.server is None   # 192.168.100.1 never kept
+    assert c.binding.yiaddr is None and c.binding.server_id is None   # 192.168.100.1 never kept
 
     c.feed(_reply(lk, lk.NAK, server="100.64.4.1", lease=None))
     assert c._wait_for_dhcp_reply(lk.ACK, 0.2, "DORA").mtype == lk.NAK   # a NAK is still an answer
@@ -398,7 +398,7 @@ def test_dora_with_only_temporary_offers_keeps_nothing(lk, monkeypatch):
     temp = _reply(lk, lk.OFFER, "192.168.100.10", **_BOOTSTRAP)
     c = _answering_client(lk, monkeypatch, [temp] * 10, min_lease_time=60)
     assert c.dora("192.168.1.50") is False
-    assert c.binding.yiaddr is None and c.binding.server is None
+    assert c.binding.yiaddr is None and c.binding.server_id is None
 
 
 def test_init_reboot_skips_temporary_acks_and_binds_the_real_lease(lk, monkeypatch):
@@ -410,7 +410,7 @@ def test_init_reboot_skips_temporary_acks_and_binds_the_real_lease(lk, monkeypat
         min_lease_time=60, on_changed=lambda *a: changed.append(a) or True)
     assert c.acquire("100.64.4.7") is True
     assert not changed
-    assert c.binding.yiaddr == "100.64.4.7" and c.binding.server == "100.64.4.1"
+    assert c.binding.yiaddr == "100.64.4.7" and c.binding.server_id == "100.64.4.1"
 
 
 def test_init_reboot_with_only_temporary_acks_keeps_nothing(lk, monkeypatch):
@@ -419,7 +419,7 @@ def test_init_reboot_with_only_temporary_acks_keeps_nothing(lk, monkeypatch):
                           on_changed=lambda *a: changed.append(a) or True)
     assert c.acquire("100.64.4.7") is False
     assert not changed
-    assert c.binding.yiaddr is None and c.binding.server is None
+    assert c.binding.yiaddr is None and c.binding.server_id is None
 
 
 def test_a_temporary_reply_never_replaces_a_real_one_waiting_to_be_read(lk):
@@ -451,7 +451,7 @@ def test_dora_binds_the_real_lease_after_a_temporary_one(lk, monkeypatch):
         _reply(lk, lk.ACK, "100.64.4.7", **_REAL),              # REQUEST
     ], min_lease_time=60)
     assert c.dora("100.64.4.7") is True
-    assert c.binding.yiaddr == "100.64.4.7" and c.binding.server == "100.64.4.1"
+    assert c.binding.yiaddr == "100.64.4.7" and c.binding.server_id == "100.64.4.1"
 
 
 def test_a_temporary_ack_to_a_renew_keeps_the_held_lease(lk, monkeypatch):
@@ -466,7 +466,7 @@ def test_a_temporary_ack_to_a_renew_keeps_the_held_lease(lk, monkeypatch):
 # RFC 2131 4.1: a client MUST use the address in the 'server identifier' option for
 # any unicast request to the server, and dhclient takes it from every ACK, a renewal
 # ACK included. A RELEASE, the nudge's fallback target and the follow policy's
-# expected-server check all read binding.server.
+# expected-server check all read binding.server_id.
 
 
 @pytest.mark.parametrize("rebind", [False, True])
@@ -474,14 +474,14 @@ def test_renewal_ack_refreshes_the_server_identifier(lk, rebind):
     c = _client(lk)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", server="100.64.4.1"))
     assert _renewed_by(lk, c, "100.64.4.2", rebind=rebind)
-    assert c.binding.server == "100.64.4.2"
+    assert c.binding.server_id == "100.64.4.2"
 
 
 def test_renewal_ack_without_server_identifier_keeps_the_server(lk):
     c = _client(lk)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", server="100.64.4.1"))
     assert _renewed_by(lk, c, None)
-    assert c.binding.server == "100.64.4.1"
+    assert c.binding.server_id == "100.64.4.1"
 
 
 @pytest.mark.parametrize("bad", ["0.0.0.0", "255.255.255.255", "224.0.0.1", "127.0.0.1"])
@@ -489,9 +489,9 @@ def test_an_unusable_server_identifier_is_not_taken(lk, bad):
     c = _client(lk)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", server="100.64.4.1"))
     assert _renewed_by(lk, c, bad)
-    assert c.binding.server == "100.64.4.1"
+    assert c.binding.server_id == "100.64.4.1"
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", server=bad))
-    assert c.binding.server == "100.64.4.1"
+    assert c.binding.server_id == "100.64.4.1"
 
 
 def test_release_goes_to_the_server_that_last_extended_the_lease(lk):
@@ -659,7 +659,7 @@ def test_an_ack_with_a_malformed_lease_time_still_gets_an_expiry(lk, length):
     raw = (bytes([53, 1, lk.ACK, 54, 4, 100, 64, 4, 1, 51, length]) + b"\x00\x01\x51"[:length]
            + bytes([58, 4, 0, 0, 0, 0, 255]))
     rx = lk.parse_reply(_dhcp_frame(lk, 0x1234, lk._decode_dhcp_options(raw)))
-    assert (rx.mtype, rx.server_id, rx.lease) == (lk.ACK, "100.64.4.1", None)
+    assert (rx.mtype, rx.server_id, rx.lease_time) == (lk.ACK, "100.64.4.1", None)
 
     c = _client(lk)
     c.adopt(rx)
@@ -871,7 +871,7 @@ def test_a_stop_during_a_pause_between_attempts_ends_the_exchange_within_a_secon
     monkeypatch.setattr("leasekeeper.dhcpclient.SEND_RETRY_DELAY", 8)
     monkeypatch.setattr("leasekeeper.dhcpclient.jittered", lambda _secs: 8)
     c = _client(lk)
-    c.binding.server, c.binding.yiaddr = "192.0.2.1", "192.0.2.10"
+    c.binding.server_id, c.binding.yiaddr = "192.0.2.1", "192.0.2.10"
     stop_at, sent = [float("inf")], []
 
     def send(mtype, *_a, **_kw):

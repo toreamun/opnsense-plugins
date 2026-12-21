@@ -10,7 +10,7 @@ from keeper_helpers import _RecordingVmac, _ack, _keeper, _nudge_keeper, _rebind
 
 def test_enforce_mismatch_refused(lk, caplog):
     keeper = _keeper(lk, follow=False)
-    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     released = []
     keeper._dhcp.release = lambda *a: released.append(a)
@@ -31,7 +31,7 @@ def _mismatched_keeper(lk, tmp_path, master=True):
     hb = tmp_path / "hb"
     keeper = _keeper(lk, follow=False, hbfile=str(hb))
     keeper._role.was_master = master
-    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.release = lambda *a: None
     keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True)
     return keeper, hb
@@ -87,7 +87,7 @@ def test_a_renewal_handed_another_address_keeps_the_mismatch_while_the_lease_is_
 def test_hb_nudge_tokens_present(lk, tmp_path):
     hb = tmp_path / "hb"
     keeper = _nudge_keeper(lk, hbfile=str(hb))
-    keeper._dhcp.binding.router = "100.64.4.1"
+    keeper._dhcp.binding.last_router = "100.64.4.1"
     keeper._nudge.last_nudge = 1783350000.0
     keeper._nudge.last_reply = 1783350050.0
 
@@ -101,7 +101,7 @@ def test_hb_nudge_tokens_present(lk, tmp_path):
 def test_hb_nudge_zeros_when_never_and_no_target(lk, tmp_path):
     hb = tmp_path / "hb"
     keeper = _nudge_keeper(lk, hbfile=str(hb))
-    keeper._dhcp.binding.server = None   # enabled, but no target and nothing sent yet
+    keeper._dhcp.binding.server_id = None   # enabled, but no target and nothing sent yet
     keeper._hb()
     content = hb.read_text()
     assert " nudge=0" in content

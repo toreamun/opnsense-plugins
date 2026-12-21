@@ -154,7 +154,7 @@ def jittered(base):
     return base * random.uniform(0.75, 1.25)
 
 
-def mac2raw(m):
+def mac_to_bytes(m):
     """Colon/dash-separated MAC string -> 6 raw bytes (BOOTP chaddr)."""
     return bytes.fromhex(m.replace(":", "").replace("-", ""))
 

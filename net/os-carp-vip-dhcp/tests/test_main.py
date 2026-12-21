@@ -393,7 +393,7 @@ _AGREEMENT_RECORDS = [
 def _daemon_identity(kwargs):
     """(configuration error or None, option 61 bytes or None) for a keeper the daemon
     built: its own configuration error, else the option check it runs at start
-    (keeper.dhcp_options_check), and the 61 it then sends (as DhcpClient.client_id:
+    (keeper.request_options_report), and the 61 it then sends (as DhcpClient.client_id:
     the identity field's, else the one in Send Options)."""
     id_opts = identity_options(kwargs["vendor_class"], kwargs["client_id"], kwargs["hostname"],
                                "00:00:5e:00:01:fe")

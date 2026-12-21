@@ -79,7 +79,7 @@ def test_observed_peer_ack_ignored(lk, tmp_path, frame_factory):
 
 def test_observed_ignored_when_not_follow(lk):
     keeper = _keeper(lk, follow=False)
-    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     keeper._dhcp.xid = 0x11111111
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
@@ -191,7 +191,7 @@ def test_follow_deferred_when_dispatch_launch_fails(lk, tmp_path, monkeypatch):
     # propagates the OSError, but that FollowPolicy turns it into a retry.
     keeper = _keeper(lk, follow=True)
     keeper._follow._state_file = str(tmp_path / "follow_state")   # REAL throttle, tmp-backed
-    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
 
     launched = []
@@ -292,7 +292,7 @@ def test_follow_update_idempotent_for_same_address(lk, tmp_path, monkeypatch):
 
 def test_follow_across_subnet_with_mask(lk, tmp_path, caplog):
     keeper = _follow_keeper(lk, tmp_path)
-    keeper._dhcp.binding.router = "100.64.4.1"
+    keeper._dhcp.binding.last_router = "100.64.4.1"
     with caplog.at_level("WARNING", logger="lease-keeper"):
         assert keeper._follow.on_changed_address(
             "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1", mask="255.255.255.0"),
@@ -305,7 +305,7 @@ def test_follow_across_subnet_with_mask(lk, tmp_path, caplog):
 
 def test_follow_gateway_change_without_mask_warns(lk, tmp_path, caplog):
     keeper = _follow_keeper(lk, tmp_path)
-    keeper._dhcp.binding.router = "100.64.4.1"
+    keeper._dhcp.binding.last_router = "100.64.4.1"
     with caplog.at_level("ERROR", logger="lease-keeper"):   # no mask in the ACK
         keeper._follow.on_changed_address(
             "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1"), "DORA", True)
@@ -317,7 +317,7 @@ def test_follow_gateway_change_without_mask_warns(lk, tmp_path, caplog):
 
 def test_follow_no_gateway_change_no_extra_args(lk, tmp_path):
     keeper = _follow_keeper(lk, tmp_path)
-    keeper._dhcp.binding.router = "100.64.4.1"
+    keeper._dhcp.binding.last_router = "100.64.4.1"
     keeper._follow.on_changed_address(          # same gateway -> no cross-subnet extras
         "100.64.4.60", _ack_gw(lk, "100.64.4.60", "100.64.4.1"), "DORA", True)
     assert keeper._follow._attempt.gw_args == []
@@ -408,7 +408,7 @@ def test_a_temporary_ack_to_the_request_is_never_followed(lk, monkeypatch):
                           min_lease_time=60, on_changed=lambda *a: changed.append(a) or True)
     assert c.dora("100.64.4.7") is False
     assert not changed
-    assert c.binding.yiaddr is None and c.binding.server == "100.64.4.1"   # the offerer, not the modem
+    assert c.binding.yiaddr is None and c.binding.server_id == "100.64.4.1"   # the offerer, not the modem
 
 
 @pytest.mark.parametrize("rebind", [False, True])
@@ -420,7 +420,7 @@ def test_a_temporary_ack_for_another_address_at_renewal_is_never_followed(lk, mo
     assert c.renew(rebind=rebind) is False
     assert not changed
     assert c.binding.yiaddr == "100.64.4.7" and c.binding.lease_secs == 1800
-    assert c.binding.server == "100.64.4.1"
+    assert c.binding.server_id == "100.64.4.1"
 
 
 @pytest.mark.parametrize("minimum, observed", [(60, False), (0, True)])

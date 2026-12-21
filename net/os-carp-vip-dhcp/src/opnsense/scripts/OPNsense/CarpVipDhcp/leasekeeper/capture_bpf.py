@@ -294,8 +294,8 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         dgram = encode_ipv4_udp(msg.ip_src, msg.ip_dst, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, payload)
         self._write(encode_ether(ETHER_BROADCAST, msg.eth_src, ETHERTYPE_IPV4, dgram))
 
-    def send_arp_request(self, hwsrc, psrc, pdst):
-        """Broadcast an ARP who-has pdst tell psrc from hwsrc."""
-        frame = encode_ether(ETHER_BROADCAST, hwsrc, ETHERTYPE_ARP,
-                             encode_arp_request(hwsrc, psrc, pdst))
+    def send_arp_request(self, sender_mac, sender_ip, target_ip):
+        """Broadcast an ARP who-has target_ip tell sender_ip from sender_mac."""
+        frame = encode_ether(ETHER_BROADCAST, sender_mac, ETHERTYPE_ARP,
+                             encode_arp_request(sender_mac, sender_ip, target_ip))
         self._write(frame.ljust(ETHER_MIN_FRAME, b"\x00"))   # runt guard: ARP is 42 bytes bare

@@ -41,7 +41,7 @@ def test_request_list_puts_the_operators_order_first(lk):
 
 
 def test_request_list_without_request_options_is_the_keepers_own(lk):
-    assert lk.request_list() == list(lk.PARAM_REQ_LIST)
+    assert lk.request_list() == list(lk.OWN_REQUEST_CODES)
 
 
 def test_request_list_drops_duplicates(lk):
@@ -141,4 +141,4 @@ def test_a_normal_request_neither_errors_nor_warns(lk, caplog):
     keeper = _keeper(lk, send_opts=[SAGEM, TOKEN], request_codes=NATIVE_ORDER)
     assert keeper._config_error is None
     assert "RFC 2131 guarantees" not in caplog.text
-    assert lk.request_size([], [SAGEM, TOKEN], NATIVE_ORDER) < 576
+    assert lk.largest_request_bytes([], [SAGEM, TOKEN], NATIVE_ORDER) < 576

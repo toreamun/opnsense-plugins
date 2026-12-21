@@ -317,7 +317,7 @@ def test_renew_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
         if rebind:
             rebinds["n"] += 1
             return False
-        k._dhcp.expire()   # a NAK forgets the binding
+        k._dhcp.forget_binding()   # a NAK forgets the binding
         return False
     k._dhcp.renew = fake_renew
 
@@ -349,7 +349,7 @@ def test_rebind_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     def fake_renew(rebind=False):
         if not rebind:
             return False       # RENEW at T1 times out -> enter the REBIND loop
-        k._dhcp.expire()       # the first REBIND attempt gets a NAK
+        k._dhcp.forget_binding()       # the first REBIND attempt gets a NAK
         return False
     k._dhcp.renew = fake_renew
 
@@ -393,7 +393,7 @@ def test_renew_unchanged_is_debug_changed_is_info_with_delta(lk, caplog):
     k._arp_nudge = lambda *_a, **_k: None
     b = k._dhcp.binding
     b.yiaddr, b.lease_secs, b.lease_router = "100.64.4.7", 300, "100.64.4.1"
-    b.t1_server = b.t2_server = None
+    b.server_t1 = b.server_t2 = None
     prior = k._lease_facts()
 
     with caplog.at_level("DEBUG", logger="lease-keeper"):
@@ -430,7 +430,7 @@ def test_renew_lease_length_change_stays_debug(lk, caplog):
     k._hb = lambda: None
     k._arp_nudge = lambda *_a, **_k: None
     b = k._dhcp.binding
-    b.yiaddr, b.lease_router, b.t1_server, b.t2_server = "100.64.4.7", "100.64.4.1", None, None
+    b.yiaddr, b.lease_router, b.server_t1, b.server_t2 = "100.64.4.7", "100.64.4.1", None, None
     b.lease_secs = 296
     prior = k._lease_facts()
 
@@ -556,11 +556,11 @@ def test_an_early_renew_never_rebinds_past_the_expiry(lk, monkeypatch):
     assert k._dhcp.binding.yiaddr is None and clock["now"] < k.t0 + 600 + exchange + _TICK
 
 
-def _record_expire(k, clock):
-    """k.expired_at: the clock at every expire() of the binding."""
-    k.expired_at = []
-    expire = k._dhcp.expire
-    k._dhcp.expire = lambda: k.expired_at.append(clock["now"]) or expire()
+def _record_forgets(k, clock):
+    """k.forgot_at: the clock at every forget_binding() of the binding."""
+    k.forgot_at = []
+    forget_binding = k._dhcp.forget_binding
+    k._dhcp.forget_binding = lambda: k.forgot_at.append(clock["now"]) or forget_binding()
 
 
 def test_no_request_and_no_reply_wait_runs_past_the_expiry_on_a_late_wake(lk, monkeypatch):
@@ -568,12 +568,12 @@ def test_no_request_and_no_reply_wait_runs_past_the_expiry_on_a_late_wake(lk, mo
     # retries (3 s apart) would carry the ciaddr of a lease that ran out at 60 s.
     k, clock = _clock_keeper(lk, monkeypatch, lease=60)
     clock["now"] = k.t0 + 57
-    _record_expire(k, clock)
+    _record_forgets(k, clock)
 
     k._maintain_step()
     assert len(k.exchanges) == 1 and len(k.requests) == 2   # the one REBIND, one REQUEST
     assert all(at < k.t0 + 60 for at in k.requests)
-    assert k.expired_at and k.expired_at[0] <= k.t0 + 60 + _TICK   # its reply wait ended at the expiry
+    assert k.forgot_at and k.forgot_at[0] <= k.t0 + 60 + _TICK   # its reply wait ended at the expiry
 
 
 def test_no_request_of_an_early_renew_goes_out_past_the_expiry(lk, monkeypatch):

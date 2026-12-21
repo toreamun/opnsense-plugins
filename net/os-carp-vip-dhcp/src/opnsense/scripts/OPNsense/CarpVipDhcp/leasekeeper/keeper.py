@@ -18,8 +18,8 @@ from .constants import (
     LOGGER_NAME,
     ACK, BootpOp, ExitCode, HEARTBEAT_REFRESH, LEASE_PULSE_INTERVAL, LINK_KICK_DEBOUNCE,
     LINK_POLL_STEP, LOOP_ERROR_BACKOFF, Phase, REDORA_MAX,
-    REDORA_MIN, RFC2131_MIN_MESSAGE, CAPTURE_RETRY, CAPTURE_WARMUP)
-from .codec import dhcp_options_check
+    REDORA_MIN, RFC2131_SAFE_REQUEST_BYTES, CAPTURE_RETRY, CAPTURE_WARMUP)
+from .codec import request_options_report
 from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks, fmt_client_id, identity_options
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
 from .ifprobe import carrier_up
@@ -157,7 +157,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 on_changed_address=self._on_changed_address))
 
         # A configuration error stops all DHCP (_config_error_step); logged here.
-        problem, size = dhcp_options_check(id_opts, send_opts, request_codes)
+        problem, size = request_options_report(id_opts, send_opts, request_codes)
         self._config_error = config_error or problem
 
         # (got, want, acks_taken) of a refused address, kept in the heartbeat (_publish_mismatch).
@@ -166,12 +166,12 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if self._config_error is not None:
             LOG.error("configuration error: %s -- the keeper sends no DHCP until the keeper "
                       "settings are fixed", self._config_error)
-        elif size > RFC2131_MIN_MESSAGE:
+        elif size > RFC2131_SAFE_REQUEST_BYTES:
             LOG.warning("the DHCP request is %d bytes, larger than the %d that RFC 2131 guarantees; "
-                        "most servers accept it", size, RFC2131_MIN_MESSAGE)
+                        "most servers accept it", size, RFC2131_SAFE_REQUEST_BYTES)
 
         # Follow/enforce policy component: owns the target address and the
-        # follow bookkeeping; drives the client via adopt()/release()/expire().
+        # follow bookkeeping; drives the client via adopt()/release()/forget_binding().
         self._follow = FollowPolicy(
             request_ip, follow, self._dhcp,
             hooks=FollowHooks(on_refused_address=self._publish_mismatch, dispatch=self._dispatch_follow_update,
@@ -240,7 +240,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         CARP virtual MAC). Used to accept the PEER's ACK on the shared chaddr:
         the peer node runs an identical keeper on the very same chaddr."""
         # The BOOTP chaddr field is 16 bytes; compare only the 6-byte MAC.
-        return frame.chaddr[:6] == self._dhcp.chraw
+        return frame.chaddr[:6] == self._dhcp.chaddr_bytes
 
     def _on_dhcp_reply(self, frame):
         # Runs on the capture thread under the backend's handler guard
@@ -448,7 +448,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         observe/enforce. `master` reuses the tick's probe when the caller has it.
 
         Passes bound=yiaddr-is-set and gateway=binding.lease_router (the CURRENT
-        lease's own opt-3 gateway, not the sticky binding.router hint), so a new
+        lease's own opt-3 gateway, not the sticky binding.last_router hint), so a new
         lease that omits option 3 never installs a default via a stale gateway;
         reconcile() owns the contract for why bound must not be inferred from it."""
         if not self._cfg.vhid or not self._defroute.enabled:
@@ -486,7 +486,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the server identifier and the server T1/T2. The lease length is deliberately excluded -- many servers jitter
         option 51 by a second or two each renew, which would force every renew to INFO."""
         binding = self._dhcp.binding
-        return (binding.lease_router, binding.mask_bits, binding.server, binding.t1_server, binding.t2_server)
+        return (binding.lease_router, binding.mask_bits, binding.server_id, binding.server_t1, binding.server_t2)
 
     def _lease_changes(self, prior):
         """A short 'what changed' summary of the current binding against `prior`, or
@@ -501,9 +501,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             parts.append(f"gw {old_gw or 'none'}->{binding.lease_router or 'none'}")
         if binding.mask_bits != old_bits:
             parts.append(f"mask /{old_bits or '?'}->/{binding.mask_bits or '?'}")
-        if binding.server != old_server:
-            parts.append(f"server {old_server or 'none'}->{binding.server or 'none'}")
-        if (binding.t1_server, binding.t2_server) != (old_t1, old_t2):
+        if binding.server_id != old_server:
+            parts.append(f"server {old_server or 'none'}->{binding.server_id or 'none'}")
+        if (binding.server_t1, binding.server_t2) != (old_t1, old_t2):
             parts.append("renew timers changed")
         return ", ".join(parts)
 
@@ -519,11 +519,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         changes = self._lease_changes(prior)
         if phase == Phase.RENEW and not changes:
             LOG.debug("DHCP RENEW ok %s (lease=%ss, expires ~%s)", binding.yiaddr, binding.lease_secs,
-                      clock_at(self._dhcp.seconds_to()[2]))
+                      clock_at(self._dhcp.seconds_to_deadlines()[2]))
         else:
             suffix = f" [{changes}]" if changes else ""
             LOG.info("DHCP %s ok %s (lease=%ss, expires ~%s)%s", phase, binding.yiaddr, binding.lease_secs,
-                     clock_at(self._dhcp.seconds_to()[2]), suffix)
+                     clock_at(self._dhcp.seconds_to_deadlines()[2]), suffix)
 
         self._hb()
         self._arp_nudge(force=True)
@@ -534,7 +534,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     def _nudge_target(self):
         """The gateway whose ARP cache the nudge maintains: DHCP option 3 from
         the last ACK, falling back to the leasing server's address."""
-        return self._dhcp.binding.router or self._dhcp.binding.server
+        return self._dhcp.binding.last_router or self._dhcp.binding.server_id
 
     def _arp_nudge(self, force=False, master=UNSET):
         """Hand the current lease binding (leased address, nudge target) to the
@@ -931,8 +931,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if self._dhcp.acquire(self._follow.target):
             self._link.up = True   # a completed DORA proves carrier
             LOG.info("DHCP BOUND %s (lease=%ss, expires ~%s, server=%s, gw=%s, mask=%s)",
-                     binding.yiaddr, binding.lease_secs, clock_at(self._dhcp.seconds_to()[2]),
-                     binding.server, binding.router or "?",
+                     binding.yiaddr, binding.lease_secs, clock_at(self._dhcp.seconds_to_deadlines()[2]),
+                     binding.server_id, binding.last_router or "?",
                      f"/{binding.mask_bits}" if binding.mask_bits else "none")
             self._hb()
             self._arp_nudge(force=True)

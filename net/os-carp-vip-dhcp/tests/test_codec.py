@@ -169,7 +169,7 @@ def test_decode_ipv4_bootp_end_to_end(lk):
     # ...and the frame satisfies the backend-neutral reply parser end to end.
     rx = lk.parse_reply(frame)
     assert rx.mtype == lk.ACK and rx.yiaddr == "100.64.4.7"
-    assert rx.server_id == "100.64.4.1" and rx.lease == 1800
+    assert rx.server_id == "100.64.4.1" and rx.lease_time == 1800
     assert rx.subnet_mask == "255.255.255.0" and rx.giaddr == "100.64.4.9"
 
 

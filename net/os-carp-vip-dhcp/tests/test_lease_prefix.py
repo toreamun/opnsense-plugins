@@ -81,7 +81,7 @@ def test_follow_new_address_same_router_new_mask_moves_the_prefix(lk, tmp_path):
     # #122 case 2: the address moves, the router stays, the mask changes: the prefix
     # must follow even though the gateway does not.
     keeper = _net_keeper(lk, tmp_path)
-    keeper._dhcp.binding.router = "100.64.4.1"
+    keeper._dhcp.binding.last_router = "100.64.4.1"
     assert keeper._follow.on_changed_address(
         "100.64.4.60", _ack_gw(lk, "100.64.4.60", "100.64.4.1", mask="255.255.248.0"),
         "DORA", True) is True
@@ -92,7 +92,7 @@ def test_follow_without_old_router_uses_the_configured_gateway(lk, tmp_path):
     # #122 case 4: a node with no previous lease (a promoted backup, or right after a
     # restart) still moves the gateway, against the configured one.
     keeper = _net_keeper(lk, tmp_path)
-    keeper._dhcp.binding.router = None
+    keeper._dhcp.binding.last_router = None
     keeper._follow.on_changed_address(
         "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1", mask="255.255.255.0"),
         "DORA", True)
@@ -102,7 +102,7 @@ def test_follow_without_old_router_uses_the_configured_gateway(lk, tmp_path):
 def test_follow_configured_gateway_wins_over_the_old_router(lk, tmp_path):
     # The configuration is what follow_update changes, so it is the reference.
     keeper = _net_keeper(lk, tmp_path, wan_gateway="100.64.4.254")
-    keeper._dhcp.binding.router = "100.64.4.1"
+    keeper._dhcp.binding.last_router = "100.64.4.1"
     keeper._follow.on_changed_address(
         "100.64.4.60", _ack_gw(lk, "100.64.4.60", "100.64.4.1", mask="255.255.255.0"),
         "DORA", True)
@@ -113,7 +113,7 @@ def test_follow_without_configured_network_keeps_the_old_rule(lk, tmp_path):
     # No vipbits/wangw (an older template, or several gateways): the gateway moves
     # only from the previous lease's router, and a mask alone changes nothing.
     keeper = _follow_keeper(lk, tmp_path)
-    keeper._dhcp.binding.router = "100.64.4.1"
+    keeper._dhcp.binding.last_router = "100.64.4.1"
     keeper._follow.on_changed_address(
         "100.64.4.60", _ack_gw(lk, "100.64.4.60", "100.64.4.1", mask="255.255.248.0"),
         "DORA", True)
@@ -205,7 +205,7 @@ def _dispatch_keeper(lk, tmp_path, fail=False):
     (or raises), so the once-per-change latch and the throttle are exercised."""
     keeper = _keeper(lk, follow=True)
     keeper._follow._state_file = str(tmp_path / "follow_state")
-    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     keeper._follow._net = lk.NetConfig(24, "100.64.4.1")
     keeper.calls = []

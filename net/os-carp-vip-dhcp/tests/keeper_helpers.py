@@ -45,7 +45,7 @@ def _ifc(monkeypatch, lk, text):
 def _follow_keeper(lk, tmp_path, **kw):
     keeper = _keeper(lk, follow=True, **kw)
     keeper._follow._state_file = str(tmp_path / "follow_state")
-    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     keeper.fired = []
 
@@ -65,8 +65,8 @@ def _reply(lk, mtype, yiaddr: "str | None" = None, *,  # pylint: disable=too-man
            t1: "int | None" = None, t2: "int | None" = None, router: "str | None" = None,
            message: "bytes | str | None" = None, mask: "str | None" = None, giaddr: "str | None" = None):
     # Keyword builder for DhcpReply so call sites name the field they set instead
-    # of padding positional Nones (the NamedTuple order is mtype, yiaddr, server,
-    # lease, t1, t2, router, message, subnet_mask, giaddr).
+    # of padding positional Nones (the NamedTuple order is mtype, yiaddr, server_id,
+    # lease_time, t1, t2, router, message, subnet_mask, giaddr).
     return lk.DhcpReply(mtype, yiaddr, server, lease, t1, t2, router, message, mask, giaddr)
 
 
@@ -118,7 +118,7 @@ def _nudge_keeper(lk, arp_nudge=240, hbfile=None, **kwargs):
     # capture reference (bound at construction), so swap both.
     keeper._capture = keeper._nudge._capture = _FakeCapture()
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
-    keeper._dhcp.binding.server = "100.64.4.1"
+    keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._probe_carp_master = lambda: True   # the real probe needs ifconfig
     return keeper
 

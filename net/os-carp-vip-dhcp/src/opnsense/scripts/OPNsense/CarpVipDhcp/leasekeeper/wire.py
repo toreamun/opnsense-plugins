@@ -10,7 +10,7 @@ import re
 from typing import NamedTuple
 
 from .constants import (
-    LOGGER_NAME, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, DhcpOptName, PARAM_REQ_LIST, mtype_name)
+    LOGGER_NAME, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, DhcpOptName, OWN_REQUEST_CODES, mtype_name)
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -29,7 +29,7 @@ class DhcpReply(NamedTuple):
     mtype: int | None
     yiaddr: str | None
     server_id: str | None
-    lease: int | None
+    lease_time: int | None
     t1: int | None
     t2: int | None
     router: str | None
@@ -56,8 +56,8 @@ class ArpFrame(NamedTuple):
     """A received ARP frame (the capture filter already narrows ARP to replies,
     but op still travels so the handler re-checks rather than trusting it)."""
     op: int
-    psrc: str
-    pdst: str
+    sender_ip: str
+    target_ip: str
 
 
 class DhcpSend(NamedTuple):
@@ -112,7 +112,7 @@ def fmt_reply(rx) -> str:
     mtype = mtype_name(rx.mtype)
     msg = f" msg={txt!r}" if txt else ""
     return (f"{mtype} yiaddr={rx.yiaddr or '-'} server={rx.server_id or '-'} "
-            f"giaddr={rx.giaddr or 'none'} lease={'-' if rx.lease is None else rx.lease} "
+            f"giaddr={rx.giaddr or 'none'} lease={'-' if rx.lease_time is None else rx.lease_time} "
             f"t1={'-' if rx.t1 is None else rx.t1} t2={'-' if rx.t2 is None else rx.t2} "
             f"gw={rx.router or '-'} mask={rx.subnet_mask or '-'}{msg}")
 
@@ -143,7 +143,7 @@ def parse_reply(frame) -> DhcpReply:
     yi = _zero_ip_to_none(frame.yiaddr)
     return DhcpReply(
         mtype=opts.get(DhcpOptName.MESSAGE_TYPE), yiaddr=yi,
-        server_id=opts.get(DhcpOptName.SERVER_ID), lease=opts.get(DhcpOptName.LEASE_TIME),
+        server_id=opts.get(DhcpOptName.SERVER_ID), lease_time=opts.get(DhcpOptName.LEASE_TIME),
         t1=opts.get(DhcpOptName.RENEWAL_TIME), t2=opts.get(DhcpOptName.REBINDING_TIME),
         router=opts.get(DhcpOptName.ROUTER), message=opts.get(DhcpOptName.MESSAGE),
         subnet_mask=opts.get(DhcpOptName.SUBNET_MASK), giaddr=gi)
@@ -151,10 +151,10 @@ def parse_reply(frame) -> DhcpReply:
 
 def request_list(request_codes=()):
     """The Parameter Request List (option 55): the operator's Request Options in
-    their order, then the codes the keeper itself needs (PARAM_REQ_LIST) that
+    their order, then the codes the keeper itself needs (OWN_REQUEST_CODES) that
     are not already there, so the server always returns the mask/router/timers
-    the keeper acts on. With no Request Options it is PARAM_REQ_LIST."""
-    return list(dict.fromkeys([*request_codes, *PARAM_REQ_LIST]))
+    the keeper acts on. With no Request Options it is OWN_REQUEST_CODES."""
+    return list(dict.fromkeys([*request_codes, *OWN_REQUEST_CODES]))
 
 
 def dhcp_options(mtype, extra, id_opts, send_opts=(), prl=None):
@@ -162,7 +162,7 @@ def dhcp_options(mtype, extra, id_opts, send_opts=(), prl=None):
     (see request_list; None is the keeper's own), the identity options, the
     operator's Send Options as raw (code, bytes) tuples, then the per-message
     extras."""
-    prl = PARAM_REQ_LIST if prl is None else prl
+    prl = OWN_REQUEST_CODES if prl is None else prl
     return ([(DhcpOptName.MESSAGE_TYPE, mtype), (DhcpOptName.PARAM_REQ_LIST, prl)]
             + id_opts + list(send_opts) + extra + ["end"])
 

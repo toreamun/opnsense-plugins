@@ -10,7 +10,7 @@ import struct
 
 from .constants import (ArpOp, BootpOp, DhcpOpt, DhcpOptName, ETHER_ZERO, MAX_REQUEST_BYTES, MsgType,
                         RESERVED_SEND_CODES, SendMsgType)
-from .util import mac2raw
+from .util import mac_to_bytes
 from .wire import ArpFrame, BootpFrame, dhcp_options, request_list
 
 
@@ -39,7 +39,7 @@ IPPROTO_UDP = 17
 # the keeper's frames match the native WAN DHCP client an ISP sees.
 IPV4_TOS = 0x10              # IPTOS_LOWDELAY
 IPV4_TTL = 128
-IP_HDR_LEN = 20             # fixed IPv4 header we build (no options)
+IPV4_HDR_LEN = 20             # fixed IPv4 header we build (no options)
 UDP_HDR_LEN = 8             # UDP header (src/dst port, length, checksum)
 
 # The DHCP message types the keeper SENDS, keyed by the option name the outbound
@@ -136,15 +136,15 @@ def option_problem(id_opts, send_opts):
     return None
 
 
-def request_size(id_opts, send_opts, request_codes):
+def largest_request_bytes(id_opts, send_opts, request_codes):
     """The IP datagram size of the keeper's largest request: a REQUEST that
     carries every option it can (requested address and server identifier too)."""
     extra = [(DhcpOptName.REQUESTED_ADDR, "0.0.0.0"), (DhcpOptName.SERVER_ID, "0.0.0.0")]
     options = dhcp_options(SendMsgType.REQUEST, extra, id_opts, send_opts, request_list(request_codes))
-    return IP_HDR_LEN + UDP_HDR_LEN + len(encode_bootp_request(b"\x00" * 6, 0, "0.0.0.0", 0, options))
+    return IPV4_HDR_LEN + UDP_HDR_LEN + len(encode_bootp_request(b"\x00" * 6, 0, "0.0.0.0", 0, options))
 
 
-def dhcp_options_check(id_opts, send_opts, request_codes):
+def request_options_report(id_opts, send_opts, request_codes):
     """(configuration problem or None, largest request size): an unusable request
     option (option_problem), or a request too large for one frame. The
     size is only measured for usable options (an option over 255 bytes cannot
@@ -152,7 +152,7 @@ def dhcp_options_check(id_opts, send_opts, request_codes):
     problem = option_problem(id_opts, send_opts)
     if problem is not None:
         return problem, 0
-    size = request_size(id_opts, send_opts, request_codes)
+    size = largest_request_bytes(id_opts, send_opts, request_codes)
     if size > MAX_REQUEST_BYTES:
         return f"the DHCP request is {size} bytes, more than one {MAX_REQUEST_BYTES}-byte frame", size
     return None, size
@@ -187,7 +187,7 @@ def encode_ipv4_udp(src, dst, sport, dport, payload):
 
     # IPv4 header, u8/u8/u16*3/u8/u8/u16 (BBHHHBBH): version/ihl, tos, total
     # length, id, flags/frag, ttl, proto, checksum (zeroed here, patched below).
-    ip_hdr = (struct.pack("!BBHHHBBH", 0x45, IPV4_TOS, IP_HDR_LEN + udp_len, 0, 0, IPV4_TTL, IPPROTO_UDP, 0)
+    ip_hdr = (struct.pack("!BBHHHBBH", 0x45, IPV4_TOS, IPV4_HDR_LEN + udp_len, 0, 0, IPV4_TTL, IPPROTO_UDP, 0)
               + _ip4(src) + _ip4(dst))
     ip_hdr = ip_hdr[:10] + _inet_checksum(ip_hdr).to_bytes(2, "big") + ip_hdr[12:]
     return ip_hdr + udp_hdr + payload
@@ -195,7 +195,7 @@ def encode_ipv4_udp(src, dst, sport, dport, payload):
 
 def encode_ether(dst, src, ethertype, payload):
     """An Ethernet II frame."""
-    return mac2raw(dst) + mac2raw(src) + ethertype.to_bytes(2, "big") + payload
+    return mac_to_bytes(dst) + mac_to_bytes(src) + ethertype.to_bytes(2, "big") + payload
 
 
 # The fixed Ethernet/IPv4 ARP header prefix (htype/ptype/hlen/plen), shared by
@@ -204,11 +204,11 @@ _ARP_ETH_IPV4 = struct.pack("!HHBB", 1, ETHERTYPE_IPV4, 6, 4)
 ARP_PKT_LEN = 28             # a full Ethernet/IPv4 ARP packet (6-byte prefix + op + 2 MACs + 2 IPs)
 
 
-def encode_arp_request(hwsrc, psrc, pdst):
-    """An ARP who-has pdst tell psrc with sender hardware hwsrc (the nudge
+def encode_arp_request(sender_mac, sender_ip, target_ip):
+    """An ARP who-has target_ip tell sender_ip from sender_mac (the nudge
     frame; the shaping rationale lives at the ArpNudge call site)."""
     return (_ARP_ETH_IPV4 + struct.pack("!H", ArpOp.REQUEST)
-            + mac2raw(hwsrc) + _ip4(psrc) + mac2raw(ETHER_ZERO) + _ip4(pdst))
+            + mac_to_bytes(sender_mac) + _ip4(sender_ip) + mac_to_bytes(ETHER_ZERO) + _ip4(target_ip))
 
 
 def _u32(v):
@@ -290,11 +290,11 @@ def decode_ipv4_bootp(pkt) -> "BootpFrame | None":
     """Raw IPv4 payload of an Ethernet frame -> BootpFrame, or None unless it
     is an unfragmented UDP datagram carrying a plausible BOOTP message with
     the DHCP cookie. Every bound is checked (untrusted WAN input)."""
-    if len(pkt) < IP_HDR_LEN or pkt[0] >> 4 != 4:
+    if len(pkt) < IPV4_HDR_LEN or pkt[0] >> 4 != 4:
         return None
     ihl = (pkt[0] & 0x0F) * 4
     total = int.from_bytes(pkt[2:4], "big")
-    if ihl < IP_HDR_LEN or total < ihl + UDP_HDR_LEN or len(pkt) < ihl + UDP_HDR_LEN:
+    if ihl < IPV4_HDR_LEN or total < ihl + UDP_HDR_LEN or len(pkt) < ihl + UDP_HDR_LEN:
         return None
     is_udp = pkt[9] == IPPROTO_UDP
     is_unfragmented = (int.from_bytes(pkt[6:8], "big") & 0x3FFF) == 0   # no MF bit, no frag offset

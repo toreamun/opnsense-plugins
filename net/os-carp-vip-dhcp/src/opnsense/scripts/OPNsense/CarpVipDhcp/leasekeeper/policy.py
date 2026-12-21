@@ -83,7 +83,7 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
             #   * op=1 (a REQUEST, not a gratuitous announcement) -- gear that
             #     filters unsolicited/gratuitous ARP still processes a request,
             #     which is what refreshes the entry;
-            #   * sender (psrc=leased IP, hwsrc=chaddr=CARP MAC) is exactly the
+            #   * sender (sender_ip=leased IP, sender_mac=chaddr=CARP MAC) is exactly the
             #     DHCP-snooped IP<->MAC binding, so Dynamic ARP Inspection passes it;
             #   * sending it at all exists for gateways that never re-ARP an
             #     expired entry ("secured ARP") and would otherwise blackhole the
@@ -117,7 +117,7 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
             return
         if not gateway or not yiaddr:
             return
-        if frame.psrc == gateway and frame.pdst == yiaddr:
+        if frame.sender_ip == gateway and frame.target_ip == yiaddr:
             self.last_reply = time.time()
             LOG.debug("ARP reply from %s (is-at) for %s", gateway, yiaddr)
 
@@ -260,7 +260,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                           "(possible spoofed ACK from %s)", phase, self.target, got,
                           rx.server_id)
                 return False
-            leased_from = self._dhcp.binding.server
+            leased_from = self._dhcp.binding.server_id
             if phase != Phase.REBIND and rx.server_id and leased_from and rx.server_id != leased_from:
                 LOG.error("%s: ACK from unexpected server %s (leased from %s) -- not following",
                           phase, rx.server_id, leased_from)
@@ -276,7 +276,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             # Follow the lease's prefix and gateway too, so outbound keeps working --
             # parity with what a plain DHCP interface does.
             self._attempt.gw_args = self._net_args(what, got, mask_to_bits(rx.subnet_mask), rx.router,
-                                                   old_router=self._dhcp.binding.router)
+                                                   old_router=self._dhcp.binding.last_router)
 
             # _follow_update reads target as the old address, so remember it
             # (for the retry watchdog) and fire before overwriting target.
@@ -316,7 +316,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
             # DORA's OFFER phase already recorded a tentative yiaddr; drop it so
             # the run loop re-acquires instead of renewing the refused grant.
-            self._dhcp.expire()
+            self._dhcp.forget_binding()
         return False
 
     def _net_change(self, address, bits, router, old_router=None):

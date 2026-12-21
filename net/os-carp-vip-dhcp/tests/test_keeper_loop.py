@@ -509,7 +509,7 @@ def test_passive_backup_step_does_upkeep_without_transmit(lk, monkeypatch):
 
 
 def test_default_route_bound_keyed_on_yiaddr_not_router(lk):
-    # lease_router lingers after a lease loss (expire() clears only yiaddr); bound
+    # lease_router lingers after a lease loss (forget_binding() clears only yiaddr); bound
     # must be keyed on yiaddr, so a lost lease (yiaddr None, gateway still set)
     # reconciles as unbound and the reconciler withdraws.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
@@ -677,10 +677,10 @@ def test_lease_changes_reports_gateway_and_timers_not_lease(lk):
     # a lease-length change is deliberately not, so server option-51 jitter stays quiet.
     k = _keeper(lk)
     b = k._dhcp.binding
-    b.lease_secs, b.lease_router, b.t1_server, b.t2_server = 300, "100.64.4.1", None, None
+    b.lease_secs, b.lease_router, b.server_t1, b.server_t2 = 300, "100.64.4.1", None, None
     prior = k._lease_facts()
 
-    b.lease_secs, b.lease_router, b.t1_server = 600, "100.64.4.9", 250   # all three move
+    b.lease_secs, b.lease_router, b.server_t1 = 600, "100.64.4.9", 250   # all three move
     changes = k._lease_changes(prior)
     assert "gw 100.64.4.1->100.64.4.9" in changes and "renew timers changed" in changes
     assert "lease" not in changes    # the lease-length change is intentionally not reported
@@ -738,9 +738,9 @@ def test_shutdown_hands_the_rewrite_to_teardown_unless_master(lk, monkeypatch, m
 
 def test_lease_changes_reports_a_changed_server(lk):
     k = _keeper(lk)
-    k._dhcp.binding.server = "100.64.4.1"
+    k._dhcp.binding.server_id = "100.64.4.1"
     prior = k._lease_facts()
-    k._dhcp.binding.server = "100.64.4.2"
+    k._dhcp.binding.server_id = "100.64.4.2"
     assert "server 100.64.4.1->100.64.4.2" in k._lease_changes(prior)
 
 

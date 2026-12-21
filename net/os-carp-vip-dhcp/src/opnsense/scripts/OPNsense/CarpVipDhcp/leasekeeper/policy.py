@@ -209,12 +209,11 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
         self._attempt = _FollowAttempt()   # the in-flight follow (watchdog re-drive state)
 
-        # A retry whose launch fails is tried again on the next tick: its lines are
-        # throttled, the retries are not. A re-drive due by the deadline comes at most
-        # once per FOLLOW_RETRY_DEADLINE, so that window hides only the failed ones.
+        # A failed launch is logged at most once per window; the attempts are not held
+        # back. A re-drive comes at most once per FOLLOW_RETRY_DEADLINE, failed or not,
+        # so its "re-driving" line needs no throttle of its own.
         self._request_fail_log = RateLimit(FOLLOW_FAIL_LOG_INTERVAL)
         self._retry_fail_log = RateLimit(FOLLOW_FAIL_LOG_INTERVAL)
-        self._redrive_log = RateLimit(FOLLOW_RETRY_DEADLINE)
 
         # Throttle state, keyed by chaddr so it survives the follow-induced
         # restart (the target-keyed runtime paths change on every follow).
@@ -526,15 +525,18 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                           tail, NET_REDRIVE_LIMIT + 1)
                 self._attempt = _FollowAttempt()
                 return
-            self._redrive_log.emit(LOG.warning, "network update for %s (%s) not applied within %ds -- re-driving",
-                                   att.follow_to, tail, FOLLOW_RETRY_DEADLINE)
+            LOG.warning("network update for %s (%s) not applied within %ds -- re-driving",
+                        att.follow_to, tail, FOLLOW_RETRY_DEADLINE)
         else:
-            self._redrive_log.emit(LOG.warning, "follow %s -> %s not applied within %ds -- re-driving",
-                                   att.follow_from, att.follow_to, FOLLOW_RETRY_DEADLINE)
+            LOG.warning("follow %s -> %s not applied within %ds -- re-driving",
+                        att.follow_from, att.follow_to, FOLLOW_RETRY_DEADLINE)
 
         try:
             self._dispatch_and_arm_retry(att.follow_from, att.follow_to)
         except Exception as e:  # pylint: disable=broad-exception-caught
+            # A launch that failed is a retry too: the next one waits out the deadline,
+            # or a network update would spend its re-drives tick by tick.
+            att.fired_at = time.monotonic()
             self._retry_fail_log.emit(LOG.error, "follow_update retry failed: %s", e, exc_info=is_bug(e))
 
     def observe(self, rx):

@@ -270,6 +270,15 @@
   "Popen /usr/local/sbin/configctl -d carpvipdhcp follow_update 100.64.4.7 100.64.4.60 | start_new_session=True stderr=-3 stdin=-3 stdout=-3",
   "Popen /usr/local/sbin/configctl -d carpvipdhcp follow_update 100.64.4.7 100.64.4.60 | start_new_session=True stderr=-3 stdin=-3 stdout=-3"
  ],
+ "test_follow.py::test_a_network_update_whose_launch_fails_gives_up_after_its_redrives": [
+  "Popen /usr/local/sbin/configctl -d carpvipdhcp follow_update 100.64.4.7 100.64.4.7 | start_new_session=True stderr=-3 stdin=-3 stdout=-3",
+  "Popen /usr/local/sbin/configctl -d carpvipdhcp follow_update 100.64.4.7 100.64.4.7 | start_new_session=True stderr=-3 stdin=-3 stdout=-3",
+  "Popen /usr/local/sbin/configctl -d carpvipdhcp follow_update 100.64.4.7 100.64.4.7 | start_new_session=True stderr=-3 stdin=-3 stdout=-3"
+ ],
+ "test_follow.py::test_a_retry_whose_launch_fails_waits_out_the_retry_deadline": [
+  "Popen /usr/local/sbin/configctl -d carpvipdhcp follow_update 100.64.4.7 100.64.4.60 | start_new_session=True stderr=-3 stdin=-3 stdout=-3",
+  "Popen /usr/local/sbin/configctl -d carpvipdhcp follow_update 100.64.4.7 100.64.4.60 | start_new_session=True stderr=-3 stdin=-3 stdout=-3"
+ ],
  "test_follow.py::test_a_wall_clock_step_forward_does_not_redrive_a_follow_early": [
   "Popen /usr/local/sbin/configctl -d carpvipdhcp follow_update 100.64.4.7 100.64.4.60 | start_new_session=True stderr=-3 stdin=-3 stdout=-3"
  ],

@@ -188,8 +188,8 @@ PARSE_ERROR_LOG_INTERVAL = 10
 # fails the same way on each attempt).
 BUG_TRACE_INTERVAL = 300
 
-# Min gap between two "follow_update request failed" lines, and between two "retry
-# failed" lines: a retry whose launch fails is tried again on the next maintenance tick.
+# Min gap between two "follow_update request failed" lines (a request is asked again on
+# each lease or peer ACK that shows the change), and between two "retry failed" lines.
 FOLLOW_FAIL_LOG_INTERVAL = 300
 LEASE_PULSE_INTERVAL = 3600    # emit a throttled "lease healthy" INFO pulse at most this often while bound
 

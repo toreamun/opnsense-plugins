@@ -556,16 +556,13 @@ def test_a_failed_follow_retry_shows_a_traceback_only_for_a_bug(lk, tmp_path, mo
     assert bool(line.exc_info) is traceback
 
 
-def test_a_follow_that_keeps_failing_is_logged_once_per_window(lk, tmp_path, monkeypatch, caplog):
-    # A retry whose launch fails leaves the retry deadline where it was, so the
-    # watchdog tries again on every maintenance tick. The retries stay as they are
-    # (each reaches the launch); the re-driving and failure lines come once per window
-    # with a count of what they hid.
-    keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, OSError("fork/exec failed"))
+def _failing_retry_clock(lk, keeper, monkeypatch, follow_to="100.64.4.60"):
+    """A stalled follow whose retry launch keeps failing, on a hand-driven clock.
+    Returns the clock and the list each launch attempt appends to."""
     clock = {"now": 5000.0}
     monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
     att = keeper._follow._attempt
-    att.follow_from, att.follow_to = "100.64.4.7", "100.64.4.60"
+    att.follow_from, att.follow_to = "100.64.4.7", follow_to
     att.fired_at = clock["now"] - lk.FOLLOW_RETRY_DEADLINE - 1
 
     launches = []
@@ -574,17 +571,69 @@ def test_a_follow_that_keeps_failing_is_logged_once_per_window(lk, tmp_path, mon
         launches.append(1)
         raise OSError("fork/exec failed")
     monkeypatch.setattr(lk.subprocess, "Popen", fail)
+    return clock, launches
+
+
+def test_a_retry_whose_launch_fails_waits_out_the_retry_deadline(lk, tmp_path, monkeypatch):
+    # A failed launch is a retry like any other: the next one comes a retry
+    # deadline later, not on the next maintenance tick.
+    keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, OSError("fork/exec failed"))
+    clock, launches = _failing_retry_clock(lk, keeper, monkeypatch)
+
+    keeper._follow.watchdog()
+    clock["now"] += lk.FOLLOW_RETRY_DEADLINE - 1
+    keeper._follow.watchdog()
+    assert len(launches) == 1
+
+    clock["now"] += 2
+    keeper._follow.watchdog()
+    assert len(launches) == 2
+
+
+def test_a_network_update_whose_launch_fails_gives_up_after_its_redrives(lk, tmp_path, monkeypatch, caplog):
+    # A network-only update (from == to) gives up after NET_REDRIVE_LIMIT re-drives,
+    # each a retry deadline apart -- a failing launch must not spend them tick by tick.
+    keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, OSError("fork/exec failed"))
+    clock, launches = _failing_retry_clock(lk, keeper, monkeypatch, follow_to="100.64.4.7")
+
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        for _ in range(lk.NET_REDRIVE_LIMIT + 1):
+            keeper._follow.watchdog()
+            clock["now"] += 30                       # one maintenance tick
+        assert len(launches) == 1
+        assert not [r for r in caplog.records if "giving up" in r.getMessage()]
+
+        for redrive in range(2, lk.NET_REDRIVE_LIMIT + 1):
+            clock["now"] += lk.FOLLOW_RETRY_DEADLINE
+            keeper._follow.watchdog()
+            assert len(launches) == redrive
+        assert not [r for r in caplog.records if "giving up" in r.getMessage()]
+
+        clock["now"] += lk.FOLLOW_RETRY_DEADLINE
+        keeper._follow.watchdog()                    # the re-drives are spent: give up
+
+    assert len(launches) == lk.NET_REDRIVE_LIMIT
+    assert [r for r in caplog.records if "giving up" in r.getMessage()]
+
+
+def test_a_follow_that_keeps_failing_is_logged_once_per_window(lk, tmp_path, monkeypatch, caplog):
+    # The failure line of a retry that keeps failing comes once per window with a
+    # count of what it hid.
+    keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, OSError("fork/exec failed"))
+    clock, launches = _failing_retry_clock(lk, keeper, monkeypatch)
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
         for _ in range(3):
-            keeper._follow.watchdog()                 # three ticks, three retries
-        clock["now"] += lk.FOLLOW_FAIL_LOG_INTERVAL + 1
-        keeper._follow.watchdog()
+            keeper._follow.watchdog()                 # three retries, a deadline apart
+            clock["now"] += lk.FOLLOW_RETRY_DEADLINE + 1
+        keeper._follow.watchdog()                     # just past the failure line's window
 
     assert len(launches) == 4
-    for text in ("follow_update retry failed", "not applied within"):
-        lines = [r.getMessage() for r in caplog.records if text in r.getMessage()]
-        assert len(lines) == 2 and "(+2 more suppressed)" in lines[1], text
+    failed = [r.getMessage() for r in caplog.records if "follow_update retry failed" in r.getMessage()]
+    assert len(failed) == 2 and "(+2 more suppressed)" in failed[1]
+
+    # One re-driving line per retry: they come a retry deadline apart, as their throttle does.
+    assert len([r for r in caplog.records if "not applied within" in r.getMessage()]) == 4
 
 
 def test_a_failed_request_does_not_hide_a_failed_retry(lk, tmp_path, monkeypatch, caplog):

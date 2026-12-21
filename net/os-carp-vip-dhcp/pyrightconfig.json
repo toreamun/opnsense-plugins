@@ -1,3 +1,6 @@
 {
-  "extraPaths": ["src/opnsense/scripts/OPNsense/CarpVipDhcp"]
+  "pythonVersion": "3.13",
+  "extraPaths": [
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp"
+  ]
 }

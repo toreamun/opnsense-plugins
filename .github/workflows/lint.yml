@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version-file: '.python-version'
       - run: pip install flake8
       # PEP 8 (max-line-length 120 via setup.cfg) + pyflakes (unused/undefined)
       - run: flake8 .
@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version-file: '.python-version'
       # pytest is imported by the test modules, so pylint/pyright need it to
       # resolve. The daemon is pure stdlib, so there is nothing else to install.
       - run: pip install pylint pyright pytest
@@ -52,7 +52,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version-file: '.python-version'
       - run: pip install pytest
       # Daemon/status/logparse unit tests (pure stdlib, so no dependency, root
       # or interface is needed).

@@ -261,6 +261,7 @@ This is an independent plugin by [@toreamun](https://github.com/toreamun), not (
 ## For maintainers
 
 - **Building & releasing:** see **[RELEASE.md](RELEASE.md)** for the build, sign, tag and publish process and the review gates each release passes. Packages must be built **on an OPNsense box** - GitHub Actions has no OPNsense/FreeBSD runner.
+- **Python:** 3.13, the Python of OPNsense 26.x. [.python-version](.python-version) names it; CI installs that version, and a test keeps pyright's and pylint's target to it.
 - **Linting:** Python is PEP 8, max line length 120 (`flake8`, config in [setup.cfg](setup.cfg)); PHP is PSR-12 (`phpcs`); Markdown is checked with `markdownlint` (rules in [.markdownlint.yaml](.markdownlint.yaml)). Run everything locally with [pre-commit](.pre-commit-config.yaml) (`pre-commit install && pre-commit run --all-files`); CI ([.github/workflows/lint.yml](.github/workflows/lint.yml)) runs those plus pylint, pyright, pytest, shellcheck and xmllint on every push and PR.
 
 ## License

@@ -34,7 +34,7 @@ def test_line_re_rejects_garbage():
 
 def test_keeper_meta_reads_name_keyed_conf(tmp_path, monkeypatch):
     # keeper_meta was converted from positional (parts[0]/parts[4]) to name-keyed
-    # dict access; confirm it maps keeper id -> {ip, vhid} from the new format.
+    # dict access; confirm it maps keeper id -> {request, vhid} from the new format.
     conf = tmp_path / "keeper.conf"
     conf.write_text(
         "request=100.64.4.7|iface=eth0|chaddr=aa|vhid=254\n"
@@ -48,7 +48,7 @@ def test_keeper_meta_reads_name_keyed_conf(tmp_path, monkeypatch):
 
 def test_main_parses_tags_and_orders(tmp_path, monkeypatch, capsys):
     # main() globs the per-keeper logs, parses each line, tags it with the keeper's
-    # ip/vhid, and emits newest-first JSON (the Diagnostics log-viewer feed).
+    # request/vhid, and emits newest-first JSON (the Diagnostics log-viewer feed).
     (tmp_path / "carpvipdhcp-100_64_4_7.log").write_text(
         "2026-07-06 12:00:00,100 INFO older line\n"
         "2026-07-06 12:34:56,789 WARNING newer line\n"

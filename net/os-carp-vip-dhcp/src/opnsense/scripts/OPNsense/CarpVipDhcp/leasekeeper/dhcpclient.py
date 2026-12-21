@@ -76,7 +76,7 @@ class Lease:  # pylint: disable=too-many-instance-attributes
     routing facts (options 3/1) the Parameter Request List asks for. During
     a DORA it briefly holds the unconfirmed OFFER candidate; otherwise it is
     the held (or last-held) binding. yiaddr None = unbound; forget_binding() clears
-    only yiaddr, so the other fields survive as hints (logging, the
+    yiaddr and acquired_at, so the other fields survive as hints (logging, the
     ARP-nudge target) until the next bind."""
     yiaddr: str | None = None
     server_id: str | None = None
@@ -286,7 +286,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
     def _send_dhcp(self, mtype, extra, ciaddr="0.0.0.0"):
         # ciaddr is set for RENEW/REBIND (the client already owns the address);
-        # the broadcast flag stays on so the reply is reliably captured by the capture thread.
+        # the broadcast flag stays on so the reply is reliably seen by the capture thread.
         self._answered = False
         self._awaiting = True   # until the reply wait ends (see feed)
         try:

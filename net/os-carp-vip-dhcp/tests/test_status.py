@@ -182,7 +182,7 @@ def test_client_id_label(rec, expected):
     assert status.client_id_label(rec) == expected
 
 
-def test_read_keepers_client_id_field(tmp_path):
+def test_read_keepers_client_id_label_field(tmp_path):
     conf = tmp_path / "keeper.conf"
     conf.write_text(
         "request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|vhid=254|cidmode=default\n"

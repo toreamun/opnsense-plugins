@@ -21,7 +21,7 @@ LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:,\d+)?\s+(\w+)\s
 
 
 def keeper_meta():
-    """Map the filesystem-safe keeper id to {ip, vhid} via keeper.conf."""
+    """Map the filesystem-safe keeper id to {request, vhid} via keeper.conf."""
     meta = {}
     for rec in keeper_records(CONFFILE):
         request = rec.get("request", "")

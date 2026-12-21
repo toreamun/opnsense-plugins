@@ -172,8 +172,8 @@ def test_dhcp_options_include_param_req_list(lk):
 
 
 def test_absorb_reply_captures_gw_and_mask(lk):
-    # The PRL asks for opt 3 (router) + opt 1 (mask); _absorb_reply keeps both so
-    # the BOUND log can surface them (and follow mode can use the mask).
+    # The PRL asks for opt 3 (router) + opt 1 (mask); _absorb_reply keeps both: the
+    # router as the sticky hint for the nudge and follow, the mask for follow mode.
     c = _client(lk)
     rx = _reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1", mask="255.255.255.0")
     c._absorb_reply(rx, lk.DEFAULT_LEASE)

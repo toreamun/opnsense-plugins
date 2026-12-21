@@ -80,7 +80,8 @@ def test_acquire_clears_renew_asap(lk, monkeypatch):
 
 def test_the_bound_line_names_the_gateway_of_the_lease_just_taken(lk, monkeypatch, caplog):
     # A new lease without option 3 has no gateway of its own; the line must not show the
-    # previous lease's router, which the binding keeps only as a nudge hint.
+    # previous lease's router, which the binding keeps across leases (last_router) as a
+    # hint for the nudge and follow.
     k = _keeper(lk, vhid=254)
     k._dhcp.binding.last_router = "192.0.2.1"          # from the lease before
 
@@ -580,7 +581,7 @@ def test_an_early_renew_never_rebinds_past_the_expiry(lk, monkeypatch):
 
 
 def _record_forgets(k, clock):
-    """k.forgot_at: the clock at every forget_binding() of the binding."""
+    """k.forgot_at: the clock time of each forget_binding() call."""
     k.forgot_at = []
     forget_binding = k._dhcp.forget_binding
     k._dhcp.forget_binding = lambda: k.forgot_at.append(clock["now"]) or forget_binding()

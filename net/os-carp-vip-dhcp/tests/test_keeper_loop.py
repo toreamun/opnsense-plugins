@@ -509,7 +509,7 @@ def test_passive_backup_step_does_upkeep_without_transmit(lk, monkeypatch):
 
 
 def test_default_route_bound_keyed_on_yiaddr_not_router(lk):
-    # lease_router lingers after a lease loss (forget_binding() clears only yiaddr); bound
+    # lease_router lingers after a lease loss (forget_binding() keeps it); bound
     # must be keyed on yiaddr, so a lost lease (yiaddr None, gateway still set)
     # reconciles as unbound and the reconciler withdraws.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")

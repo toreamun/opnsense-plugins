@@ -403,7 +403,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _probe_is_master(self) -> "bool | None":
         """The CARP-role probe as a callable hook, late-bound through the attribute so a
-        test can stub _probe_carp_master. Shared by ArpNudge's is_master hook and the
+        test can stub _probe_carp_master. Shared by ArpNudge's probe_master hook and the
         RoleWatcher probe injection."""
         return self._probe_carp_master()
 
@@ -470,9 +470,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         default-route reconcile, so a heartbeat tick, the SIGUSR2 edge and the
         REBIND loop never spawn two ifconfigs or let the poll and the reconcile
         drift apart. Returns the probed role for any further per-tick use (the ARP
-        nudge). Pass an already-probed role to skip the ifconfig. On a role it can
-        read it also reconciles the vMAC egress rewrite and, through the default-route
-        step, the backup egress routes."""
+        nudge). Pass an already-probed role to skip the ifconfig. When it probes the
+        role itself it also reconciles the vMAC egress rewrite with that raw probe (a
+        role passed in skips this: its gate already did). The default-route step runs
+        either way and reconciles the backup egress routes too."""
         probed = master is UNSET
         if probed:
             master = self._probe_carp_master()
@@ -535,7 +536,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _nudge_target(self):
         """The gateway whose ARP cache the nudge maintains: DHCP option 3 from
-        the last ACK, falling back to the leasing server's address."""
+        the most recent ACK that carried one (possibly an earlier lease's), falling
+        back to the leasing server's address."""
         return self._dhcp.binding.last_router or self._dhcp.binding.server_id
 
     def _arp_nudge(self, force=False, master=UNSET):

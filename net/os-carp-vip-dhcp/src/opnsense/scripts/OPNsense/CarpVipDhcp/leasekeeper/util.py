@@ -158,6 +158,31 @@ def mac2raw(m):
     return bytes.fromhex(m.replace(":", "").replace("-", ""))
 
 
+def read_pid(path):
+    """The process id a pidfile records, or None: no file, unreadable, or not a
+    positive number. 0 and below are no process: kill(0, ...) reaches our process
+    group and kill(-1, ...) every process, so such a pid must never be probed."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            pid = int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+    return pid if pid > 0 else None
+
+
+def process_exists(pid):
+    """True while process `pid` (from read_pid) exists, whoever owns it: kill(pid, 0)
+    refused with EPERM still proves it does. The one liveness probe of the plugin's
+    Python (tests/test_seams.py); the shell's is carpvipdhcp_read_pid + kill -0."""
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
 def _atomic_write(path, content):
     """Write via tmp + rename so a crash mid-write cannot leave a partial file."""
     tmp = f"{path}.tmp"

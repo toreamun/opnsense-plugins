@@ -14,7 +14,6 @@ The heartbeat file is written by lease_keeper.py in one of two forms:
     <epoch> MISMATCH got=<ip> want=<ip>
 """
 import json
-import os
 import time
 import xml.etree.ElementTree as ET
 
@@ -25,6 +24,7 @@ from leasekeeper.constants import DhcpOpt, DhcpOptName
 from leasekeeper.dhcpclient import _fmt_client_id, _fmt_send_option, _identity_options
 from leasekeeper.ifprobe import carp_roles
 from leasekeeper.syscmd import ifconfig, sysctl
+from leasekeeper.util import process_exists, read_pid
 
 CONFIG_XML = "/conf/config.xml"
 
@@ -36,14 +36,9 @@ ARP_CONFIRM_FLOOR = 90
 
 
 def pid_alive(path):
-    """The live pid recorded in the pidfile, or None (absent/stale/foreign)."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            pid = int(f.read().strip())
-        os.kill(pid, 0)
-        return pid
-    except (OSError, ValueError):
-        return None
+    """The live pid recorded in the pidfile, or None (absent, unreadable or stale)."""
+    pid = read_pid(path)
+    return pid if pid is not None and process_exists(pid) else None
 
 
 def _epoch_and_age(value):

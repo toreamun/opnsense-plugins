@@ -48,7 +48,7 @@ from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import carp_roles
 from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, _UnreadableRole, _log_at
 from .syscmd import ifconfig, kmod_load, kmod_loaded, ngctl
-from .util import MAC_RE, _RateLimit
+from .util import MAC_RE, _RateLimit, process_exists, read_pid
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -251,15 +251,8 @@ def _patch_module_loaded():
 def _dhclient_running(iface):
     """True when OPNsense's DHCP client runs on `iface`: its pid file names a live
     process. The lease files under /var/db are no signal (stale ones remain)."""
-    try:
-        with open(_DHCLIENT_PID.format(iface), encoding="ascii") as f:
-            pid = int(f.read().strip())
-        os.kill(pid, 0)
-    except PermissionError:
-        return True        # the process exists (we may not signal it)
-    except (OSError, ValueError, OverflowError):
-        return False
-    return True
+    pid = read_pid(_DHCLIENT_PID.format(iface))
+    return pid is not None and process_exists(pid)
 
 
 _CARP_UNREADABLE = object()   # _other_carp_vhid: ifconfig could not be read

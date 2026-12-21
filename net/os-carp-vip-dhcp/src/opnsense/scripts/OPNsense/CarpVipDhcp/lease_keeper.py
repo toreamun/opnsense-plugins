@@ -76,7 +76,7 @@ from leasekeeper.constants import LOGGER_NAME, MIN_LEASE_TIME_DEFAULT, MIN_LEASE
 from leasekeeper.keeper import Keeper
 from leasekeeper.backup_egress import BackupEgressConfig, BackupEgressForm, BackupEgressReconciler
 from leasekeeper.route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
-from leasekeeper.util import MAC_RE
+from leasekeeper.util import MAC_RE, process_exists, read_pid
 from leasekeeper.vmac import VmacEgress
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -146,26 +146,13 @@ def acquire_pidfile(path):
             os.close(fd)
             return path
         except FileExistsError:
-            try:
-                with open(path, encoding="utf-8") as f:
-                    old = int(f.read().strip())
-            except (OSError, ValueError):
-                old = None      # unreadable / garbage pidfile content -> treat as stale
-            if old is not None:
-                try:
-                    os.kill(old, 0)
-                except ProcessLookupError:
-                    pass        # dead pid -> stale, fall through to remove and retry
-                except PermissionError:
-                    # The pid exists but is owned by another user: a LIVE process,
-                    # not a stale file. Removing its pidfile would let a second
-                    # instance start, so exit instead.
-                    LOG.error("pidfile %s held by a live process (pid %d, foreign "
-                              "owner) -- exiting", path, old)
-                    sys.exit(ExitCode.ALREADY_RUNNING)
-                else:
-                    LOG.error("already running (pid %d, %s) -- exiting", old, path)
-                    sys.exit(ExitCode.ALREADY_RUNNING)
+            # Unreadable or garbage content (None) is stale. A live process -- also one
+            # another user owns, which we may not signal -- holds the file: removing it
+            # would let a second instance start, so exit instead.
+            old = read_pid(path)
+            if old is not None and process_exists(old):
+                LOG.error("already running (pid %d, %s) -- exiting", old, path)
+                sys.exit(ExitCode.ALREADY_RUNNING)
 
             # Stale (dead pid or unreadable content): remove it and retry the create.
             try:

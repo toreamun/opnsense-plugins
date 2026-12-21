@@ -67,7 +67,7 @@ carpvipdhcp_start()
         # empty svc_id starts them all (boot / reconfigure).
         [ -n "${svc_id}" ] && [ "${id}" != "${svc_id}" ] && continue
         pidfile=$(carpvipdhcp_run_file "${id}" pid)
-        if [ -f "${pidfile}" ] && kill -0 "$(cat "${pidfile}")" 2>/dev/null; then
+        if p=$(carpvipdhcp_read_pid "${pidfile}") && kill -0 "${p}" 2>/dev/null; then
             continue
         fi
         # The daemon reads its settings from its own keeper.conf record (by id), so no
@@ -159,18 +159,14 @@ carpvipdhcp_stop_id()
     sup_pf=$(carpvipdhcp_run_file "${tid}" pid)
     child_pf=$(carpvipdhcp_run_file "${tid}" child.pid)
     for pf in "${sup_pf}" "${child_pf}"; do
-        [ -f "${pf}" ] || continue
-        p=$(cat "${pf}" 2>/dev/null)
-        case "${p}" in ''|*[!0-9]*) continue ;; esac
+        p=$(carpvipdhcp_read_pid "${pf}") || continue
         kill -TERM "${p}" 2>/dev/null
     done
     n=0
     while [ "${n}" -lt 10 ]; do
         alive=0
         for pf in "${sup_pf}" "${child_pf}"; do
-            [ -f "${pf}" ] || continue
-            p=$(cat "${pf}" 2>/dev/null)
-            case "${p}" in ''|*[!0-9]*) continue ;; esac
+            p=$(carpvipdhcp_read_pid "${pf}") || continue
             kill -0 "${p}" 2>/dev/null && alive=1
         done
         [ "${alive}" = "0" ] && break
@@ -178,9 +174,7 @@ carpvipdhcp_stop_id()
         n=$((n + 1))
     done
     for pf in "${sup_pf}" "${child_pf}"; do
-        [ -f "${pf}" ] || continue
-        p=$(cat "${pf}" 2>/dev/null)
-        case "${p}" in ''|*[!0-9]*) continue ;; esac
+        p=$(carpvipdhcp_read_pid "${pf}") || continue
         kill -0 "${p}" 2>/dev/null && kill -KILL "${p}" 2>/dev/null
     done
     rm -f "${sup_pf}" "${child_pf}"
@@ -193,7 +187,7 @@ carpvipdhcp_status()
     for pidfile in $(carpvipdhcp_run_file '*' pid); do
         [ -f "${pidfile}" ] || continue
         case "${pidfile}" in *.child.pid) continue ;; esac
-        if kill -0 "$(cat "${pidfile}")" 2>/dev/null; then
+        if p=$(carpvipdhcp_read_pid "${pidfile}") && kill -0 "${p}" 2>/dev/null; then
             running=$((running + 1))
         fi
     done

@@ -30,6 +30,12 @@ SEAMS = {
          # Runs after the package's files are gone, so it cannot source keeperconf.sh.
          "+POST_DEINSTALL.post"},
         "keeperconf.run_file, carpvipdhcp_run_file, KeeperFiles::runFile"),
+    "process liveness probe": (
+        # kill(pid, 0) in Python; in the shell, the digit check of a pid read from a
+        # pidfile (rc.d's check of a parent pid from ps has its own form, ''|0|1|...).
+        re.compile(r"os\.kill\([^)]*,\s*0\)|''\s*\|\s*\*\[!0-9\]\*"),
+        {f"{_SCRIPTS}/leasekeeper/util.py", f"{_SCRIPTS}/keeperconf.sh"},
+        "util.read_pid + util.process_exists, carpvipdhcp_read_pid"),
 }
 
 _COMMENT = ("#", "//", "*", "/*")

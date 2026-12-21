@@ -1,6 +1,7 @@
 """Unit tests for status.py heartbeat / keeper-id parsing (comments over docstrings)."""
 # pylint: disable=missing-function-docstring
 import json
+import os
 import time
 import types
 
@@ -304,7 +305,7 @@ def test_iface_names_empty_without_interfaces_section(tmp_path, monkeypatch):
 # process on Windows, where the tests also run).
 
 def test_pid_alive_returns_live_pid(tmp_path, monkeypatch):
-    monkeypatch.setattr(status.os, "kill", lambda pid, sig: None)   # pid is alive
+    monkeypatch.setattr(os, "kill", lambda pid, sig: None)   # pid is alive
     pidf = tmp_path / "live.pid"
     pidf.write_text("4242")
     assert status.pid_alive(str(pidf)) == 4242
@@ -313,7 +314,7 @@ def test_pid_alive_returns_live_pid(tmp_path, monkeypatch):
 def test_pid_alive_none_when_process_gone(tmp_path, monkeypatch):
     def boom(pid, sig):
         raise ProcessLookupError                       # OSError: stale/foreign pid
-    monkeypatch.setattr(status.os, "kill", boom)
+    monkeypatch.setattr(os, "kill", boom)
     pidf = tmp_path / "stale.pid"
     pidf.write_text("999999")
     assert status.pid_alive(str(pidf)) is None

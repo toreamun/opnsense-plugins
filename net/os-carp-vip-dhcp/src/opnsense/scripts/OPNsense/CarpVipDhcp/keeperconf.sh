@@ -34,6 +34,19 @@ carpvipdhcp_run_file()
     printf '%s/carpvipdhcp-%s.%s' "${CARPVIPDHCP_RUN}" "$1" "$2"
 }
 
+# carpvipdhcp_read_pid <pidfile>: print the process id the file records; fail, printing
+# nothing, when there is no file or it does not hold a positive decimal number. 0 and
+# below are no process: kill -0 0 reaches our process group and kill -0 -1 every
+# process. The Python counterpart is util.read_pid (tests/test_pidfiles.py). A
+# subshell body, so its variable does not leak into the caller.
+carpvipdhcp_read_pid()
+(
+    pid=$(cat "$1" 2>/dev/null) || return 1
+    case "${pid}" in ''|*[!0-9]*) return 1 ;; esac
+    [ "${pid}" -gt 0 ] 2>/dev/null || return 1
+    printf '%s' "${pid}"
+)
+
 # carpvipdhcp_parse_line <line>: parse one record into the shell field variables
 # (request, iface, chaddr, demote, vhid). The daemon reads the rest of its record
 # itself (lease_keeper.py --conf), so settings such as the DHCP client-id are not

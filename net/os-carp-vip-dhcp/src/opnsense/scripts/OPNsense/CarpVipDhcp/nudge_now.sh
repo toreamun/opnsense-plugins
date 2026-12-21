@@ -15,13 +15,10 @@ if [ ! -f "${pidfile}" ]; then
     exit 0
 fi
 
-pid=$(cat "${pidfile}")
-case "${pid}" in
-    '' | *[!0-9]*)
-        echo '{"status": "bad_pidfile"}'
-        exit 0
-        ;;
-esac
+if ! pid=$(carpvipdhcp_read_pid "${pidfile}"); then
+    echo '{"status": "bad_pidfile"}'
+    exit 0
+fi
 
 if kill -USR1 "${pid}" 2>/dev/null; then
     echo '{"status": "ok"}'

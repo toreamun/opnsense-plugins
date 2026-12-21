@@ -932,7 +932,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             self._link.up = True   # a completed DORA proves carrier
             LOG.info("DHCP BOUND %s (lease=%ss, expires ~%s, server=%s, gw=%s, mask=%s)",
                      binding.yiaddr, binding.lease_secs, clock_at(self._dhcp.seconds_to_deadlines()[2]),
-                     binding.server_id, binding.last_router or "?",
+                     binding.server_id, binding.lease_router or "?",
                      f"/{binding.mask_bits}" if binding.mask_bits else "none")
             self._hb()
             self._arp_nudge(force=True)

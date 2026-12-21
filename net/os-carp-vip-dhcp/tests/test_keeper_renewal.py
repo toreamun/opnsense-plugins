@@ -78,6 +78,29 @@ def test_acquire_clears_renew_asap(lk, monkeypatch):
     assert k._role._renew_asap is False
 
 
+def test_the_bound_line_names_the_gateway_of_the_lease_just_taken(lk, monkeypatch, caplog):
+    # A new lease without option 3 has no gateway of its own; the line must not show the
+    # previous lease's router, which the binding keeps only as a nudge hint.
+    k = _keeper(lk, vhid=254)
+    k._dhcp.binding.last_router = "192.0.2.1"          # from the lease before
+
+    def acquire(*_a, **_kw):
+        b = k._dhcp.binding
+        b.yiaddr, b.server_id, b.lease_router = "192.0.2.10", "192.0.2.2", None
+        b.acquired_at = time.monotonic()
+        return True
+
+    monkeypatch.setattr(k, "_ensure_capture", lambda: None)
+    monkeypatch.setattr(k, "_iface_link_up", lambda: True)
+    monkeypatch.setattr(k._dhcp, "acquire", acquire)
+    monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
+    caplog.set_level(logging.INFO)
+
+    k._acquire_step()
+    bound = [r.getMessage() for r in caplog.records if r.getMessage().startswith("DHCP BOUND")]
+    assert len(bound) == 1 and "gw=?" in bound[0] and "192.0.2.1," not in bound[0]
+
+
 def test_acquire_step_asks_for_the_wait_that_fits(lk, monkeypatch):
     # No carrier: hold for the link (no backoff growth). A failed DORA: back off.
     k = _keeper(lk, vhid=254)

@@ -52,14 +52,14 @@ class VmacEgressRules
      * binds the MAC drops it; the keeper also refuses at run time when a DHCP client
      * runs on the interface.
      */
-    public const DYNAMIC_TYPES = ['dhcp', 'pppoe', 'pptp', 'l2tp'];
+    public const DYNAMIC_IPV4_TYPES = ['dhcp', 'pppoe', 'pptp', 'l2tp'];
 
     /**
      * The same for IPv6: an address from DHCPv6 or SLAAC is the node's own too, and
      * dhcp6c's own packets would also leave from the lease MAC. Not checked at run
      * time.
      */
-    public const DYNAMIC_TYPES_V6 = ['dhcp6', 'slaac'];
+    public const DYNAMIC_IPV6_TYPES = ['dhcp6', 'slaac'];
 
     /**
      * The device a CARP VIP's interface key maps to (what the template's
@@ -186,12 +186,12 @@ class VmacEgressRules
             }
             $type = (string)($ifaces[$key]['ipaddr'] ?? '');
             $type6 = (string)($ifaces[$key]['ipaddrv6'] ?? '');
-            if (in_array($type, self::DYNAMIC_TYPES, true)) {
+            if (in_array($type, self::DYNAMIC_IPV4_TYPES, true)) {
                 $errors[] = [$field, sprintf(gettext(
                     'Sending from the lease MAC needs a static address on this node\'s WAN (%s uses %s). '
                     . 'Its own traffic would leave from the lease MAC too.'
                 ), $device, strtoupper($type))];
-            } elseif (in_array($type6, self::DYNAMIC_TYPES_V6, true)) {
+            } elseif (in_array($type6, self::DYNAMIC_IPV6_TYPES, true)) {
                 $errors[] = [$field, sprintf(gettext(
                     'Sending from the lease MAC needs a static IPv6 address, or none, on this node\'s WAN '
                     . '(%s uses %s). Its own IPv6 traffic would leave from the lease MAC too.'
@@ -202,7 +202,7 @@ class VmacEgressRules
     }
 
     /** The marker file left for a removal that could not be confirmed (vmac.sh, vmac.py). */
-    public const LEFT_PREFIX = 'carpvipdhcp-vmac.left.';
+    public const UNREMOVED_PREFIX = 'carpvipdhcp-vmac.left.';
 
     /**
      * The nodes whose removal could not be confirmed, from the paths of the marker files
@@ -211,18 +211,18 @@ class VmacEgressRules
      * names of ours count (an interface name may hold '-'), so a stray file cannot
      * inject text into the system status message.
      *
-     * @param array $paths the marker file paths (a glob of LEFT_PREFIX in the run directory)
+     * @param array $paths the marker file paths (a glob of UNREMOVED_PREFIX in the run directory)
      * @return array       the node names, sorted, without duplicates
      */
-    public static function leftoverNodes(array $paths)
+    public static function unremovedNodes(array $paths)
     {
         $nodes = [];
         foreach ($paths as $path) {
             $name = basename((string)$path);
-            if (strncmp($name, self::LEFT_PREFIX, strlen(self::LEFT_PREFIX)) !== 0) {
+            if (strncmp($name, self::UNREMOVED_PREFIX, strlen(self::UNREMOVED_PREFIX)) !== 0) {
                 continue;
             }
-            $node = substr($name, strlen(self::LEFT_PREFIX));
+            $node = substr($name, strlen(self::UNREMOVED_PREFIX));
             if (preg_match('/^vmac_[A-Za-z0-9_-]{1,26}$/', $node)) {
                 $nodes[$node] = true;
             }

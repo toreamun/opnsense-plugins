@@ -38,15 +38,15 @@ use OPNsense\Core\Config;
 class CarpVipDhcp extends BaseModel
 {
     /** The option code of the DHCP client identifier. */
-    private const CLIENT_ID = 61;
+    private const CLIENT_IDENTIFIER_OPTION = 61;
 
     /**
      * What the encoded fields hold when the text does not parse: code 0, which
      * the daemon refuses, so the keeper reports a configuration error and sends
      * no DHCP instead of quietly leaving the options out (fail safe).
      */
-    private const UNUSABLE_SEND = '0:00';
-    private const UNUSABLE_REQUEST = '0';
+    private const UNPARSEABLE_SEND_ENCODED = '0:00';
+    private const UNPARSEABLE_REQUEST_ENCODED = '0';
 
     /**
      * One keeper's parsed [Send Options, Request Options] (see DhcpOptions). A
@@ -57,7 +57,8 @@ class CarpVipDhcp extends BaseModel
     private static function parsedOptions($keeper)
     {
         $refused = (string)$keeper->clientIdentifier === 'options' ? [] : [
-            self::CLIENT_ID => 'dhcp-client-identifier (option 61) needs Client identifier set to From Send Options',
+            self::CLIENT_IDENTIFIER_OPTION =>
+                'dhcp-client-identifier (option 61) needs Client identifier set to From Send Options',
         ];
         return [
             DhcpOptions::parseSendOptions((string)$keeper->sendOptions, $refused),
@@ -85,7 +86,10 @@ class CarpVipDhcp extends BaseModel
                 $messages->appendMessage(new Message($error, $base . '.requestOptions'));
             }
             $codes = array_column($send['options'], 0);
-            if ((string)$keeper->clientIdentifier === 'options' && !in_array(self::CLIENT_ID, $codes, true)) {
+            if (
+                (string)$keeper->clientIdentifier === 'options'
+                && !in_array(self::CLIENT_IDENTIFIER_OPTION, $codes, true)
+            ) {
                 $messages->appendMessage(new Message(
                     gettext('From Send Options needs a dhcp-client-identifier line in Send Options.'),
                     $base . '.clientIdentifier'
@@ -226,7 +230,7 @@ class CarpVipDhcp extends BaseModel
      * (the dialog, the API, any save with validation off) stores what the
      * template renders; HA sync copies the saved fields. Text that does not parse
      * is refused by the validation of a normal save; if it is saved anyway, the
-     * UNUSABLE_* marker makes the keeper report a configuration error.
+     * UNPARSEABLE_*_ENCODED marker makes the keeper report a configuration error.
      * {@inheritdoc}
      */
     public function serializeToConfig($validateFullModel = false, $disable_validation = false)
@@ -234,9 +238,9 @@ class CarpVipDhcp extends BaseModel
         foreach ($this->keepers->keeper->iterateItems() as $keeper) {
             list($send, $request) = self::parsedOptions($keeper);
             $keeper->sendOptionsEncoded = $send['errors']
-                ? self::UNUSABLE_SEND : DhcpOptions::encodeSendOptions($send['options']);
+                ? self::UNPARSEABLE_SEND_ENCODED : DhcpOptions::encodeSendOptions($send['options']);
             $keeper->requestOptionsEncoded = $request['errors']
-                ? self::UNUSABLE_REQUEST : DhcpOptions::encodeRequestOptions($request['codes']);
+                ? self::UNPARSEABLE_REQUEST_ENCODED : DhcpOptions::encodeRequestOptions($request['codes']);
         }
         return parent::serializeToConfig($validateFullModel, $disable_validation);
     }

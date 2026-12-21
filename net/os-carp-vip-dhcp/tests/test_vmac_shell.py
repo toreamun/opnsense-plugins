@@ -443,9 +443,9 @@ def test_the_system_status_reads_the_markers_vmac_sh_writes():
 
     assert '"${CARPVIPDHCP_RUN_DIR}/carpvipdhcp-vmac.left.$1"' in vmac
     assert ': "${CARPVIPDHCP_RUN_DIR:=/var/run}"' in vmac
-    assert "LEFT_PREFIX = 'carpvipdhcp-vmac.left.'" in rules
+    assert "UNREMOVED_PREFIX = 'carpvipdhcp-vmac.left.'" in rules
     files = _read("opnsense", "mvc", "app", "models", "OPNsense", "CarpVipDhcp", "KeeperFiles.php")
-    assert "RUN_DIR = '/var/run'" in files and "KeeperFiles::RUN_DIR . '/' . VmacEgressRules::LEFT_PREFIX" in php
+    assert "RUN_DIR = '/var/run'" in files and "KeeperFiles::RUN_DIR . '/' . VmacEgressRules::UNREMOVED_PREFIX" in php
 
 
 # ---- +POST_DEINSTALL: the backstop after the plugin's scripts are gone ----

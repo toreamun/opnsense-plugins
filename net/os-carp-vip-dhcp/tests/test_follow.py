@@ -339,7 +339,7 @@ def test_follow_update_repoints_the_gateway_in_the_gateways_model():
     # an explicit monitor address on the old gateway moves with it, and a gateway that
     # is already on the new address (a retry, HA sync) still gets routing reapplied
     assert code.count("['monitor'] = $new_gw") == 2   # on a repoint, and on an already-moved gateway
-    assert "if ($gw_changed || $gw_current) {" in code
+    assert "if ($gw_changed || $gw_already_moved) {" in code
 
 
 def test_unchanged_marker_agrees_between_daemon_and_follow_update(lk):

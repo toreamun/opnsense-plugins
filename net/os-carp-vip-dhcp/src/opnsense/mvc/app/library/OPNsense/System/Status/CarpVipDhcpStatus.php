@@ -69,21 +69,21 @@ class CarpVipDhcpStatus extends AbstractStatus
         // Its keeper may be disabled or deleted, so no heartbeat reports it. The next
         // removal that is confirmed, or a confirmed build or absence seen by its keeper,
         // clears it; an Apply on the Settings page tries every node of ours again.
-        $left = VmacEgressRules::leftoverNodes(
-            glob(KeeperFiles::RUN_DIR . '/' . VmacEgressRules::LEFT_PREFIX . '*') ?: []
+        $unremoved = VmacEgressRules::unremovedNodes(
+            glob(KeeperFiles::RUN_DIR . '/' . VmacEgressRules::UNREMOVED_PREFIX . '*') ?: []
         );
         $problems = [];
-        foreach ($this->keeperAddresses() as $request) {
-            $reason = $this->unhealthyReason($request, $left !== []);
+        foreach ($this->keeperRequestAddresses() as $request) {
+            $reason = $this->unhealthyReason($request, $unremoved !== []);
             if ($reason !== null) {
                 $problems[] = sprintf('%s (%s)', $request, $reason);
             }
         }
-        if ($left !== []) {
+        if ($unremoved !== []) {
             $problems[] = sprintf(
                 gettext('source MAC rewrite %s could not be removed and may still be active; '
                     . 'Apply on the Settings page tries again'),
-                implode(', ', $left)
+                implode(', ', $unremoved)
             );
         }
 
@@ -117,7 +117,7 @@ class CarpVipDhcpStatus extends AbstractStatus
      * The request address (keeper id) of every enabled keeper. keeper.conf only
      * lists enabled, resolvable keepers, so each line is one that should be up.
      */
-    private function keeperAddresses(): array
+    private function keeperRequestAddresses(): array
     {
         $out = [];
         $lines = @file(self::CONF, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
@@ -151,7 +151,7 @@ class CarpVipDhcpStatus extends AbstractStatus
      * service-status hook's heartbeat semantics (MISMATCH / bound==)
      * and adds staleness detection for a dead or stuck daemon.
      */
-    private function unhealthyReason(string $request, bool $leftReported = false): ?string
+    private function unhealthyReason(string $request, bool $unremovedReported = false): ?string
     {
         $hb = KeeperFiles::runFile(KeeperFiles::id($request), 'hb');
         $content = trim((string)@file_get_contents($hb));   // missing file -> ''
@@ -191,7 +191,7 @@ class CarpVipDhcpStatus extends AbstractStatus
             if ($m[2] === 'teardown') {
                 // The keeper leaves a marker too, and the marker's line names the node:
                 // say it once. This line is for a marker that could not be written.
-                if (!$leftReported) {
+                if (!$unremovedReported) {
                     return gettext('source MAC rewrite could not be removed and may still be active');
                 }
             } elseif ($m[1] === 'unavailable' && $this->heartbeatIsMaster($content)) {

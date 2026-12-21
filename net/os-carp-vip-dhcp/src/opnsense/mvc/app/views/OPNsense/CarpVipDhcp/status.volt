@@ -62,13 +62,13 @@
         return ' <span class="badge badge-pill"' + style + title + '>vhid ' + k.vhid + '</span>';
     }
 
-    function badge(running) {
+    function runningCell(running) {
         return running
             ? '<span class="label label-success">' + "{{ lang._('running') }}" + '</span>'
             : '<span class="label label-danger">' + "{{ lang._('stopped') }}" + '</span>';
     }
 
-    function carpStatus(state) {
+    function carpStateCell(state) {
         if (!state) {
             return '<span class="text-muted">-</span>';
         }
@@ -80,7 +80,7 @@
         return '<span class="' + icon + '"></span> ' + state;
     }
 
-    function modeCell(k) {
+    function leasePolicyCell(k) {
         if (k.lease_policy === 'follow') {
             return '<span class="label label-info" title="'
                 + "{{ lang._('Accepts a changed DHCP address and rewrites the CARP VIP to match') }}"
@@ -176,7 +176,7 @@
             }
         }
         if (k.running === true && k.carp_state === 'MASTER') {
-            cell += ' <button class="btn btn-xs btn-default nudge_now" data-id="' + k.request
+            cell += ' <button class="btn btn-xs btn-default nudge_now" data-request="' + k.request
                 + '" title="' + "{{ lang._('Send an ARP nudge now') }}" + '">'
                 + '<i class="fa fa-bolt fa-fw"></i></button>';
         }
@@ -297,9 +297,9 @@
                 rows += '<tr>'
                     + '<td>' + dash(k.request) + vhidBadge(k) + '</td>'
                     + '<td><span title="' + dash(k.iface) + '">' + dash(k.iface_name) + '</span></td>'
-                    + '<td>' + modeCell(k) + '</td>'
-                    + '<td>' + carpStatus(k.carp_state) + '</td>'
-                    + '<td>' + badge(k.running === true) + '</td>'
+                    + '<td>' + leasePolicyCell(k) + '</td>'
+                    + '<td>' + carpStateCell(k.carp_state) + '</td>'
+                    + '<td>' + runningCell(k.running === true) + '</td>'
                     + '<td>' + leaseCell(k) + '</td>'
                     + '<td>' + hbAgeCell(k.hb_age) + '</td>'
                     + '<td>' + leaseTimeCell(k) + '</td>'
@@ -317,7 +317,7 @@
     $(document).on('click', '.nudge_now', function () {
         let btn = $(this);
         btn.prop('disabled', true);
-        ajaxCall('/api/carpvipdhcp/diagnostics/nudge/' + btn.data('id'), {}, function () {
+        ajaxCall('/api/carpvipdhcp/diagnostics/nudge/' + btn.data('request'), {}, function () {
             // The nudge age refreshes on the next heartbeat write (<= 30 s);
             // poll a little sooner for quicker feedback.
             setTimeout(refreshStatus, 2000);

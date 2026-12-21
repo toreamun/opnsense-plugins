@@ -52,11 +52,11 @@ foreach ([$old_ip, $new_ip] as $ip) {
 // the VIP's new prefix length. The configd action always passes 5 params and
 // pads a shorter call with empty strings; the daemon sends "-" for a part that
 // does not change (configctl drops an empty argument). Both mean "unchanged".
-$arg = function ($i) use ($argc, $argv) {
+$optional_arg = function ($i) use ($argc, $argv) {
     return ($argc > $i && $argv[$i] !== '' && $argv[$i] !== '-') ? $argv[$i] : null;
 };
-$old_gw = $arg(3);
-$new_gw = $arg(4);
+$old_gw = $optional_arg(3);
+$new_gw = $optional_arg(4);
 if ($old_gw !== null || $new_gw !== null) {
     foreach ([$old_gw, $new_gw] as $g) {
         if ($g === null || !filter_var($g, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
@@ -65,7 +65,7 @@ if ($old_gw !== null || $new_gw !== null) {
         }
     }
 }
-$bits_arg = $arg(5);
+$bits_arg = $optional_arg(5);
 $new_bits = null;
 if ($bits_arg !== null) {
     $new_bits = (int)$bits_arg;
@@ -93,7 +93,7 @@ if ($lockfh === false || !flock($lockfh, LOCK_EX | LOCK_NB)) {
 global $config;
 $vip_changed = false;
 $keeper_changed = false;
-$old_vip_iface = '';
+$vip_iface = '';
 
 // A single VIP deserializes as one associative array, not a list of one
 // (the same quirk the keeper section below handles). Normalize to a list so
@@ -108,7 +108,7 @@ $bits_changed = false;
 if (isset($config['virtualip']['vip']) && is_array($config['virtualip']['vip'])) {
     foreach ($config['virtualip']['vip'] as $idx => $vip) {
         if (($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $old_ip) {
-            $old_vip_iface = $vip['interface'] ?? '';
+            $vip_iface = $vip['interface'] ?? '';
             // Mark a change only when there is one: a gateway-only update must not
             // re-add the CARP address (a prefix change does, and costs a CARP failover).
             if ($old_ip !== $new_ip) {
@@ -125,10 +125,10 @@ if (isset($config['virtualip']['vip']) && is_array($config['virtualip']['vip']))
 }
 // A retry (or the peer) may already have moved the VIP: find its interface by the
 // new address, so the gateway below is still repointed.
-if ($old_vip_iface === '') {
+if ($vip_iface === '') {
     foreach ($config['virtualip']['vip'] ?? [] as $vip) {
         if (($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $new_ip) {
-            $old_vip_iface = $vip['interface'] ?? '';
+            $vip_iface = $vip['interface'] ?? '';
             break;
         }
     }
@@ -160,14 +160,14 @@ if (isset($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'])) {
 // keeps probing the dead address and marks the gateway down. A gateway already on
 // new_gw (a retry, or HA sync got there first) still needs routing reapplied below.
 $gw_changed = false;
-$gw_current = false;
-$repoint = function (array &$items) use ($old_vip_iface, $old_gw, $new_gw, &$gw_changed, &$gw_current) {
+$gw_already_moved = false;
+$repoint = function (array &$items) use ($vip_iface, $old_gw, $new_gw, &$gw_changed, &$gw_already_moved) {
     if (isset($items['@attributes']) || isset($items['gateway']) || isset($items['interface'])) {
         $items = [$items];
     }
     foreach ($items as $gidx => $gw) {
         if (
-            !is_array($gw) || ($gw['interface'] ?? '') !== $old_vip_iface
+            !is_array($gw) || ($gw['interface'] ?? '') !== $vip_iface
             || ($gw['ipprotocol'] ?? 'inet') !== 'inet' || ($gw['disabled'] ?? '0') === '1'
         ) {
             continue;
@@ -179,7 +179,7 @@ $repoint = function (array &$items) use ($old_vip_iface, $old_gw, $new_gw, &$gw_
             }
             $gw_changed = true;
         } elseif (($gw['gateway'] ?? '') === $new_gw) {
-            $gw_current = true;
+            $gw_already_moved = true;
             // The gateway may have been corrected by hand without its monitor.
             if (($gw['monitor'] ?? '') === $old_gw) {
                 $items[$gidx]['monitor'] = $new_gw;
@@ -188,7 +188,7 @@ $repoint = function (array &$items) use ($old_vip_iface, $old_gw, $new_gw, &$gw_
         }
     }
 };
-if ($new_gw !== null && $old_vip_iface !== '') {
+if ($new_gw !== null && $vip_iface !== '') {
     if (isset($config['OPNsense']['Gateways']['gateway_item'])
             && is_array($config['OPNsense']['Gateways']['gateway_item'])) {
         $repoint($config['OPNsense']['Gateways']['gateway_item']);
@@ -196,8 +196,8 @@ if ($new_gw !== null && $old_vip_iface !== '') {
     if (isset($config['gateways']['gateway_item']) && is_array($config['gateways']['gateway_item'])) {
         $repoint($config['gateways']['gateway_item']);
     }
-    if (!$gw_changed && !$gw_current) {
-        fwrite(STDERR, "warning: no enabled IPv4 gateway on {$old_vip_iface} with address {$old_gw} to repoint\n");
+    if (!$gw_changed && !$gw_already_moved) {
+        fwrite(STDERR, "warning: no enabled IPv4 gateway on {$vip_iface} with address {$old_gw} to repoint\n");
         // A network-only update (same address, no new prefix) has nothing else to do,
         // and restarting the keepers would only bring one that sees the same mismatch
         // and asks again: stop here.
@@ -219,7 +219,7 @@ if (!$vip_changed && !$keeper_changed && !$gw_changed) {
             $already_migrated = true;
             // The retry must also run the notification tail below (a crashed
             // original may have died before it), so learn the interface here.
-            $old_vip_iface = $vip['interface'] ?? '';
+            $vip_iface = $vip['interface'] ?? '';
             break;
         }
     }
@@ -256,8 +256,8 @@ if ($rc !== 0) {
 // interface as a runtime alias, so repeated follows would accumulate stale VIPs
 // (harmless -- nothing leases the old address -- but untidy). Best-effort remove
 // it; never fatal (a reboot would clear it anyway).
-if ($old_vip_iface !== '' && $old_ip !== $new_ip) {
-    $dev = get_real_interface($old_vip_iface);
+if ($vip_iface !== '' && $old_ip !== $new_ip) {
+    $dev = get_real_interface($vip_iface);
     if (!empty($dev)) {
         exec('/sbin/ifconfig ' . escapeshellarg($dev) . ' -alias ' . escapeshellarg($old_ip) . ' 2>&1');
     }
@@ -267,7 +267,7 @@ if ($old_vip_iface !== '' && $old_ip !== $new_ip) {
 // re-adds the VIP but does not touch the default route). The config change above
 // is what persists; this reapply installs the new default route. Also when the
 // gateway was already moved (a retry, or HA sync): its routing may not be applied.
-if ($gw_changed || $gw_current) {
+if ($gw_changed || $gw_already_moved) {
     require_once("system.inc");
     if (function_exists('system_routing_configure')) {
         system_routing_configure();
@@ -295,7 +295,7 @@ if ($new_bits !== null) {
 // A moved gateway (now, or by an earlier run this one retries): a stale render
 // still names the old one (a fresh one names the new gateway, or none when the
 // interface has several).
-$stale_fields = ($gw_changed || $gw_current) ? ["wangw={$old_gw}"] : [];
+$stale_fields = ($gw_changed || $gw_already_moved) ? ["wangw={$old_gw}"] : [];
 $rendered_ok = false;
 for ($i = 0; $i < 10; $i++) {
     exec('/usr/local/sbin/configctl template reload OPNsense/CarpVipDhcp 2>&1');
@@ -366,16 +366,16 @@ if ($rc !== 0) {
 // header for why this is the hook chain and not rc.newwanip). Non-fatal: the
 // address has followed either way. Only when the address changed: a prefix or
 // gateway update leaves dynamic DNS and VPN endpoints as they are.
-if ($old_vip_iface !== '' && $old_ip !== $new_ip) {
+if ($vip_iface !== '' && $old_ip !== $new_ip) {
     // Marker BEFORE the hooks: a hook that hangs or gets the action killed
     // must not hide that the chain was reached.
     // The stable 'carpvipdhcp' ident is a greppable contract (the lab
     // regression suite asserts the marker); log_msg would ident differently.
     openlog('carpvipdhcp', LOG_ODELAY, LOG_USER);
-    syslog(LOG_NOTICE, "running newwanip hooks for {$old_vip_iface} after follow {$old_ip} -> {$new_ip}");
+    syslog(LOG_NOTICE, "running newwanip hooks for {$vip_iface} after follow {$old_ip} -> {$new_ip}");
     require_once("plugins.inc");
-    plugins_configure('newwanip', false, array($old_vip_iface));
-    syslog(LOG_NOTICE, "newwanip hooks for {$old_vip_iface} completed");
+    plugins_configure('newwanip', false, array($vip_iface));
+    syslog(LOG_NOTICE, "newwanip hooks for {$vip_iface} completed");
 }
 
 $msg = "updated CARP VIP {$old_ip} -> {$new_ip}";

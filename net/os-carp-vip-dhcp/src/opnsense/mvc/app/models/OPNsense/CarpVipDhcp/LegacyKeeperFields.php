@@ -34,7 +34,7 @@ namespace OPNsense\CarpVipDhcp;
 class LegacyKeeperFields
 {
     /** The client-id value the daemon reads as hardware type 1 + chaddr (any case). */
-    private const CLIENT_ID_MAC = 'mac';
+    private const LEGACY_CLIENT_ID_MAC = 'mac';
 
     /**
      * The IPv4 lease policy for the former followIp / demoteOnLeaseLoss
@@ -67,7 +67,7 @@ class LegacyKeeperFields
         if ($vendorClass !== '') {
             $lines[] = 'dhcp-class-identifier "' . $vendorClass . '"';
         }
-        if (strtolower(trim($clientId)) === self::CLIENT_ID_MAC) {
+        if (strtolower(trim($clientId)) === self::LEGACY_CLIENT_ID_MAC) {
             $mode = 'default';
         } elseif ($clientId === '') {
             $mode = 'none';

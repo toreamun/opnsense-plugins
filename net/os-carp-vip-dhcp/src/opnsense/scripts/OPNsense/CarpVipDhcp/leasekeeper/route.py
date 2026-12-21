@@ -90,7 +90,7 @@ _DEFAULT = "default"
 # WITHDRAW side, or a former master with a flaky ifconfig keeps advertising a
 # default it should have dropped. A genuine role loss reads as False within a
 # tick; only a stuck probe reaches this ceiling.
-DEFAULT_UNREADABLE_ROLE_STRIKES = 3
+UNREADABLE_ROLE_STRIKE_LIMIT = 3
 
 
 # ---- /sbin/route helpers (stateless; wrap syscmd.route_command; shared by both reconcilers) ----
@@ -101,7 +101,7 @@ def run_route(command, dest, gateway=None):
     resulting FIB state and ignore this, so a non-zero exit -- an idempotent no-op or
     a real failure alike -- is only debug-logged and left for that confirm to judge,
     rather than guessed from route(8)'s wording here. The return is for a caller whose
-    FIB read-back cannot distinguish success (see _reassert), which checks the exit
+    FIB read-back cannot distinguish success (see _resync_default), which checks the exit
     status instead."""
     res = route_command(command, dest, gateway)
     if res is not None and res.returncode != 0:
@@ -127,7 +127,7 @@ def log_at(changed, steady_log):
     return LOG.debug if ok else _drop
 
 
-def withdraw_unless_master(default_route, backup_egress, probe):
+def withdraw_unless_master(default_route, backup_reconciler, probe):
     """Drop an owned default UNLESS this node is the CARP master, cleaning the
     backup-egress set first. `probe` is a callable() -> bool|None returning the
     CARP-master role; it runs only once the mode would act, so off never spawns it.
@@ -156,7 +156,7 @@ def withdraw_unless_master(default_route, backup_egress, probe):
     stop-vs-restart signal, so it is accepted."""
     if not default_route.enabled:
         return    # off is fully inert: no FIB read/write, no probe.
-    backup_egress.withdraw_backup_egress()
+    backup_reconciler.withdraw_backup_egress()
 
     if probe() is True:
         return
@@ -206,7 +206,7 @@ class UnreadableRole:
 
 class _ResyncGate:
     """Decides when the reconciler re-asserts an already-correct default (see
-    DefaultRouteReconciler._reassert). request() marks an immediate re-assert (a CARP
+    DefaultRouteReconciler._resync_default). request() marks an immediate re-assert (a CARP
     promotion); due() is True on a requested tick or once the periodic interval has
     elapsed. A request re-arms the periodic gate, so a promotion does not also open it
     for a back-to-back second re-assert. Armed (not open) at construction, so the first
@@ -238,7 +238,7 @@ class DefaultRouteReconciler:
     gateway). Level-triggered and idempotent: reconcile() may be called as often
     as the loop likes (edge or poll) and converges to the desired state,
     emitting a route change only when the FIB actually differs -- with one
-    deliberate exception, the requested/periodic re-assert (see _reassert), which
+    deliberate exception, the requested/periodic re-assert (see _resync_default), which
     idempotently re-issues an already-correct default so a redistributing router
     re-learns one it dropped.
 
@@ -246,7 +246,7 @@ class DefaultRouteReconciler:
     lock because nothing else in the keeper mutates routes."""
 
     def __init__(self, mode: "str | DefaultRouteMode" = DefaultRouteMode.OFF, *,
-                 unreadable_role_strikes=DEFAULT_UNREADABLE_ROLE_STRIKES,
+                 unreadable_role_strikes=UNREADABLE_ROLE_STRIKE_LIMIT,
                  liveness_probe=None):
         # mode flows in from the model verbatim (keeper.conf -> rc.d -> argparse)
         # as a plain string; coerce it, treating any unrecognised value as inert
@@ -275,10 +275,10 @@ class DefaultRouteReconciler:
         # the log rotation. A change re-arms it (see log_at).
         self._steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
 
-        # Zebra-resync decision (see _reassert / request_resync): a CARP promotion
+        # Zebra-resync decision (see _resync_default / request_resync): a CARP promotion
         # drives an immediate re-assert, and a periodic gate bounds the residual case
         # (a flap that did not move the CARP role) to one interval.
-        self._resync = _ResyncGate(DEFAULT_RESYNC_INTERVAL)
+        self._resync_gate = _ResyncGate(DEFAULT_RESYNC_INTERVAL)
 
     @property
     def mode(self):
@@ -292,13 +292,13 @@ class DefaultRouteReconciler:
 
     def request_resync(self):
         """Ask the next reconcile that owns the default to re-assert it once (see
-        _reassert), even if the FIB already matches. The keeper calls this on a CARP
+        _resync_default), even if the FIB already matches. The keeper calls this on a CARP
         promotion -- the moment a redistributing router is most likely to have
         dropped the kernel default, because the interface flap that drove the CARP
         transition is exactly what desyncs it. Safe in any mode: only an enforce
         reconcile that actually owns the default acts on it; off/observe never write,
         so the flag is inert there."""
-        self._resync.request()
+        self._resync_gate.request()
 
     def reconcile(self, is_master, bound, gateway):
         """Drive the FIB default toward the desired state for the current
@@ -333,32 +333,32 @@ class DefaultRouteReconciler:
             return
         self._unreadable.reset()   # not in an unreadable-while-bound episode -> re-arm
 
-        want = (is_master is True) and holds_lease
+        want_default = (is_master is True) and holds_lease
 
-        blocked = want and self._liveness_blocks()
+        blocked = want_default and self._liveness_blocks()
         if blocked:
             # Master with a lease but liveness is explicitly not confirmed
             # (possible split-brain / dead WAN with a stale lease): do not keep a
             # default we may be unable to honour. Fall through to the withdraw arm,
             # tagged so the log says why (not a plain CARP role loss).
-            want = False
+            want_default = False
 
-        have = self._fib_default_gateway()
+        fib_gateway = self._fib_default_gateway()
 
         # Confirm the desired state once per change at INFO, then quietly at DEBUG:
         # a steady master ("owning default via X") or backup ("no default held")
         # states its ownership at the default log view without per-tick spam, and
         # observe's would-install/would-withdraw stops repeating every tick.
-        desired = (want, gateway if want else None)
+        desired = (want_default, gateway if want_default else None)
         changed = desired != self._last_desired
         self._last_desired = desired
 
-        if want:
-            if have == gateway:
+        if want_default:
+            if fib_gateway == gateway:
                 self._confirm_owned(changed, gateway)  # already correct -- no route change
-                self._reassert_when_due(gateway)
+                self._resync_default_when_due(gateway)
             else:
-                self._install(changed, gateway, replacing=have)
+                self._install(changed, gateway, replacing=fib_gateway)
         else:
             reason = self._no_default_reason(blocked, is_master, holds_lease, bound)
 
@@ -372,22 +372,22 @@ class DefaultRouteReconciler:
             # self-corrects: the reconcile re-reads every tick, and once the read
             # succeeds the withdraw runs and confirms the FIB. A bounded delay
             # beats a per-tick false alarm.
-            if have is None:
+            if fib_gateway is None:
                 self._confirm_no_default(changed, reason)  # already absent
             else:
-                self._withdraw(changed, have, reason)
+                self._withdraw(changed, fib_gateway, reason)
 
-    def _reassert_when_due(self, gateway):
+    def _resync_default_when_due(self, gateway):
         """Already-correct FIB, but a redistributing router may have dropped the route
         from its own RIB on an interface flap: re-assert it (idempotently) when a resync
         is due, so 0/0 keeps being advertised. Enforce mode only."""
-        if self._mode != DefaultRouteMode.ENFORCE or not self._resync.due():
+        if self._mode != DefaultRouteMode.ENFORCE or not self._resync_gate.due():
             return
 
-        if not self._reassert(gateway):
+        if not self._resync_default(gateway):
             # The change did not run; keep the desync on the books so the next tick
             # retries rather than waiting out the periodic gate.
-            self._resync.request()
+            self._resync_gate.request()
 
     @staticmethod
     def _no_default_reason(blocked, is_master, holds_lease, bound):
@@ -499,7 +499,7 @@ class DefaultRouteReconciler:
             LOG.error("failed to withdraw default (still via %s) -- this node keeps "
                       "advertising it", current)
 
-    def _reassert(self, gateway):
+    def _resync_default(self, gateway):
         """Re-issue the owned default via `route change` even though the FIB already
         matches, so a redistributing router (FRR/zebra) re-learns a kernel default it
         can silently drop: when the WAN interface flaps (link down/up) the kernel FIB
@@ -514,7 +514,7 @@ class DefaultRouteReconciler:
         so a node running no redistributing router is unaffected. Returns True iff the
         `route change` was issued (exit 0); the caller re-requests on False so a failed
         resync is retried on the next tick rather than lost until the periodic gate."""
-        # Check the command's exit status, NOT a FIB read-back: _reassert runs only
+        # Check the command's exit status, NOT a FIB read-back: _resync_default runs only
         # when the FIB default already equals `gateway`, so re-reading it confirms
         # nothing about whether the `route change` actually ran. A non-zero exit (a
         # stuck routing socket, or the route vanished so change hits "not in table")

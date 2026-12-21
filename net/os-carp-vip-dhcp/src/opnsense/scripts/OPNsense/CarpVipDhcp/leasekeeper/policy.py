@@ -13,7 +13,7 @@ from .constants import (
     ARP_NUDGE_MIN, ArpOp, FOLLOW_RETRY_DEADLINE, MIN_FOLLOW_INTERVAL,
     NUDGE_FAIL_LOG_INTERVAL, Phase)
 from .util import (
-    UNSET, RateLimit, atomic_write, fs_safe, in_subnet, mask_to_bits, same_ip_class, sane_ipv4,
+    UNSET, RateLimit, atomic_write, fs_safe, in_subnet, mask_to_bits, same_address_scope, sane_ipv4,
     usable_gateway)
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -33,13 +33,13 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
     nudge from a backup (it would steal the VIP's traffic), so anything but a
     confirmed MASTER fails closed (the next interval retries)."""
 
-    def __init__(self, capture, chaddr, interval, is_master):
+    def __init__(self, capture, chaddr, interval, probe_master):
         self._capture = capture
         self.chaddr = chaddr
 
         # Interval floor so a typo cannot flood the segment; 0 = disabled.
         self.interval = max(ARP_NUDGE_MIN, interval) if interval else 0
-        self._is_master = is_master    # callable -> True/False/None (None = probe failed)
+        self._probe_master = probe_master   # callable -> True/False/None (None = probe failed)
 
         self.last_nudge = 0.0          # epoch of the last sent nudge (0 = never)
 
@@ -64,7 +64,7 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
         if not force and time.time() - self.last_nudge < self.interval:
             return
         if master is UNSET:
-            master = self._is_master()
+            master = self._probe_master()
         if master is not True:
             return
 
@@ -127,7 +127,7 @@ class _FollowAttempt:
     """The in-flight follow (the current VIP rewrite the watchdog may re-drive):
     the address we asked configd to move TO, the address we moved FROM, when we
     last dispatched it (the retry deadline), and any gateway/prefix args."""
-    followed_ip: str | None = None   # last address we asked configd to follow to
+    follow_to: str | None = None   # last address we asked configd to follow to
     follow_from: str | None = None   # address we followed FROM (for the retry watchdog)
     fired_at: float = 0.0            # when we last dispatched follow_update (retry deadline)
     gw_args: list = field(default_factory=list)  # follow_update tail [old_gw, new_gw, bits] ("-" = unchanged); else []
@@ -255,8 +255,8 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                 LOG.error("%s: ACK yiaddr %r from server %s implausible -- not following",
                           phase, got, rx.server_id)
                 return False
-            if not same_ip_class(self.target, got):
-                LOG.error("%s: refusing to follow %s -> %s across address class "
+            if not same_address_scope(self.target, got):
+                LOG.error("%s: refusing to follow %s -> %s across the private/public boundary "
                           "(possible spoofed ACK from %s)", phase, self.target, got,
                           rx.server_id)
                 return False
@@ -278,10 +278,10 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             self._attempt.gw_args = self._net_args(what, got, mask_to_bits(rx.subnet_mask), rx.router,
                                                    old_router=self._dhcp.binding.last_router)
 
-            # _follow_update reads target as the old address, so remember it
+            # _request_follow reads target as the old address, so remember it
             # (for the retry watchdog) and fire before overwriting target.
             self._attempt.follow_from = self.target
-            if not self._follow_update(got):
+            if not self._request_follow(got):
                 # The dispatch could not even be launched (e.g. fork/exec failure).
                 # Do NOT advance the target, adopt the binding, or arm the throttle
                 # below: leaving all three untouched means the next renewal ACK for
@@ -410,7 +410,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         disturb CARP)."""
         if not self.follow or not self.target:
             return
-        if self._attempt.followed_ip:
+        if self._attempt.follow_to:
             # A follow (or this check) already asked follow_update, which carries the
             # same network args; the watchdog owns its retry. Overwriting the attempt
             # here would point that retry at the wrong old address.
@@ -440,10 +440,10 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         self._net_candidate = None
         self._attempt.gw_args = self._net_args(what, self.target, bits, router)
         self._attempt.follow_from = self.target
-        if self._follow_update(self.target):
+        if self._request_follow(self.target):
             self._record_follow()
 
-    def _follow_update(self, new_ip):
+    def _request_follow(self, new_ip):
         """Ask configd to rewrite the CARP VIP (and this keeper's reference) from
         the target to new_ip -- or, for a network-only update from reconcile_network,
         to the same address with the gateway/prefix args -- then reconfigure.
@@ -453,25 +453,25 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         False if the dispatch failed -- launch failure or any other exception from
         the dispatch hook -- in which case the caller defers without advancing the
         target, so the next renewal re-drives (see on_changed_address)."""
-        if new_ip == self._attempt.followed_ip:
+        if new_ip == self._attempt.follow_to:
             return True   # already asked for this address
         try:
-            self._fire_follow_update(self.target, new_ip)
+            self._dispatch_follow_update(self.target, new_ip)
 
             # Only mark as handled once the request was actually dispatched, so a
             # dispatch that could not be launched is retried, not latched.
-            self._attempt.followed_ip = new_ip
+            self._attempt.follow_to = new_ip
             LOG.info("requested CARP VIP update %s -> %s", self.target, new_ip)
             return True
         except Exception as e:  # pylint: disable=broad-exception-caught
             LOG.error("follow_update request failed: %s -- deferring to the next renewal", e)
             return False
 
-    def _fire_follow_update(self, old_ip, new_ip):
+    def _dispatch_follow_update(self, old_ip, new_ip):
         """Dispatch the follow_update side effect (old -> new, plus any
         gateway/prefix args) through the injected hook and stamp the retry
-        deadline. Separate from _follow_update so the watchdog can re-drive a
-        stalled follow without tripping the followed_ip equality guard."""
+        deadline. Separate from _request_follow so the watchdog can re-drive a
+        stalled follow without tripping the follow_to equality guard."""
         # gw_args: see _FollowAttempt and NO_CHANGE.
         self._dispatch(old_ip, new_ip, self._attempt.gw_args)
         self._attempt.fired_at = time.monotonic()   # a wall-clock step is no time passing
@@ -483,11 +483,11 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         re-dispatch it (idempotent: it reconverges whether the config already
         moved or not, and its rc.d restart <old-id> eventually replaces us)."""
         att = self._attempt
-        if not (self.follow and att.followed_ip and att.follow_from):
+        if not (self.follow and att.follow_to and att.follow_from):
             return
         if time.monotonic() - att.fired_at < FOLLOW_RETRY_DEADLINE:
             return
-        if att.follow_from == att.followed_ip:
+        if att.follow_from == att.follow_to:
             # A network-only update that keeps failing (e.g. the gateway is not in
             # the config) would otherwise be re-driven forever: give up after a few
             # tries, and let a later lease ask again.
@@ -495,18 +495,18 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             tail = " ".join(att.gw_args)
             if att.redrives > NET_REDRIVE_LIMIT:
                 LOG.error("network update for %s (%s) not applied after %d tries -- giving up "
-                          "until the next lease; see the configd log for why", att.followed_ip,
+                          "until the next lease; see the configd log for why", att.follow_to,
                           tail, NET_REDRIVE_LIMIT + 1)
                 self._attempt = _FollowAttempt()
                 return
             LOG.warning("network update for %s (%s) not applied within %ds -- re-driving",
-                        att.followed_ip, tail, FOLLOW_RETRY_DEADLINE)
+                        att.follow_to, tail, FOLLOW_RETRY_DEADLINE)
         else:
             LOG.warning("follow %s -> %s not applied within %ds -- re-driving",
-                        att.follow_from, att.followed_ip, FOLLOW_RETRY_DEADLINE)
+                        att.follow_from, att.follow_to, FOLLOW_RETRY_DEADLINE)
 
         try:
-            self._fire_follow_update(att.follow_from, att.followed_ip)
+            self._dispatch_follow_update(att.follow_from, att.follow_to)
         except Exception as e:  # pylint: disable=broad-exception-caught
             LOG.error("follow_update retry failed: %s", e)
 

@@ -514,7 +514,7 @@ def test_an_unreadable_carp_list_never_builds_on_a_master(ng, monkeypatch):
     e.reconcile(True)                    # one more unreadable tick: kept (transient)
     assert _built(ng)
 
-    for _ in range(vm.DEFAULT_UNREADABLE_ROLE_STRIKES):
+    for _ in range(vm.UNREADABLE_ROLE_STRIKE_LIMIT):
         e.reconcile(True)
     assert NODE not in ng.nodes          # fail closed after the strikes
 

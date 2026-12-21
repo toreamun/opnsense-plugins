@@ -1,7 +1,7 @@
 """Parse route(8) and netstat(1) output text.
 
 The counterpart to syscmd, which *runs* route and netstat: this module *reads* their
-text, as ifprobe does for ifconfig, so the reconcilers get values and never see the
+text, as ifparse does for ifconfig, so the reconcilers get values and never see the
 text. Pure text in, values out; no IO.
 """
 import ipaddress

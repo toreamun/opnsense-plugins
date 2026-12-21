@@ -22,7 +22,7 @@ from .constants import (
 from .codec import request_options_report
 from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks, fmt_client_id, identity_options
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
-from .ifprobe import carrier_up
+from .ifparse import carrier_up
 from .policy import ArpNudge, FollowHooks, FollowPolicy, NetConfig
 from .backup_egress import BackupEgressReconciler
 from .renewal import BoundLeasePass, RenewalHooks
@@ -190,7 +190,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # unrecognised mode string warns once, not twice.
         mode = DefaultRouteMode.coerce(default_route_mode)
         self._defroute = DefaultRouteReconciler(mode)
-        self._backup = BackupEgressReconciler(mode, backup_egress=backup_egress)
+        self._backup = BackupEgressReconciler(mode, config=backup_egress)
 
         # Source-MAC rewrite while master (experimental; vmac.py), built by main(). Inert when off.
         self._vmac = vmac if vmac is not None else VmacEgress(iface, self._cfg.chaddr, self._cfg.vhid)
@@ -398,7 +398,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the probe itself fails; no vhid configured -> True (nothing to gate on).
         Callers apply their own policy on a None probe -- the ARP nudge fails closed
         (no nudge unless a confirmed MASTER); the CARP-transition poll just skips.
-        Uses the warn-once _read_ifconfig(), unlike the standalone carp_master()."""
+        Uses the warn-once _read_ifconfig(), unlike the standalone probe_carp_master()."""
         return carp_master_from_text(self._read_ifconfig(), self._cfg.vhid)
 
     def _probe_is_master(self) -> "bool | None":
@@ -413,7 +413,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         read (probe failed, or the NIC reports no status line). Used by the
         unbound link-return fast path and the acquire carrier gate; a None
         result never disturbs the backoff and never holds an acquire. Parsing
-        lives in ifprobe.carrier_up; _read_ifconfig supplies the warn-once text."""
+        lives in ifparse.carrier_up; _read_ifconfig supplies the warn-once text."""
         return carrier_up(self._read_ifconfig())
 
     def _take_link_return(self):

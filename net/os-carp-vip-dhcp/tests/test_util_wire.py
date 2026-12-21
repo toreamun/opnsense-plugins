@@ -14,8 +14,8 @@ def test_localish_and_class(lk):
     assert lk._is_localish("100.64.4.7")      # CGNAT (RFC 6598)
     assert lk._is_localish("192.168.1.1")     # RFC 1918
     assert not lk._is_localish("8.8.8.8")     # public
-    assert lk.same_ip_class("100.64.4.7", "100.64.4.60")
-    assert not lk.same_ip_class("100.64.4.7", "8.8.8.8")
+    assert lk.same_address_scope("100.64.4.7", "100.64.4.60")
+    assert not lk.same_address_scope("100.64.4.7", "8.8.8.8")
 
 
 def test_fs_safe(lk):

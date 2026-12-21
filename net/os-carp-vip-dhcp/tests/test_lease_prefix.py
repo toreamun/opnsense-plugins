@@ -165,7 +165,7 @@ def test_reconcile_network_leaves_an_in_flight_follow_alone(lk, tmp_path):
     # follow already carries the network args, so the check must not overwrite the
     # attempt (its watchdog retry needs the original old address).
     keeper = _net_keeper(lk, tmp_path)
-    keeper._follow._attempt.followed_ip = "100.64.4.60"
+    keeper._follow._attempt.follow_to = "100.64.4.60"
     keeper._follow._attempt.follow_from = "100.64.4.7"
     _confirmed(keeper, "DORA", 21, "100.64.4.1")
     assert keeper.fired == []
@@ -201,7 +201,7 @@ def _peer_ack_net(lk, yiaddr, mask, router, server="100.64.4.1"):
 
 
 def _dispatch_keeper(lk, tmp_path, fail=False):
-    """A network keeper with the real _follow_update; the configd dispatch is recorded
+    """A network keeper with the real _request_follow; the configd dispatch is recorded
     (or raises), so the once-per-change latch and the throttle are exercised."""
     keeper = _keeper(lk, follow=True)
     keeper._follow._state_file = str(tmp_path / "follow_state")
@@ -230,7 +230,7 @@ def test_failed_network_dispatch_does_not_arm_the_throttle(lk, tmp_path):
     keeper = _dispatch_keeper(lk, tmp_path, fail=True)
     _confirmed(keeper, "RENEW", 21, "100.64.4.1")
     assert len(keeper.calls) == 1                          # the dispatch was attempted...
-    assert keeper._follow._attempt.followed_ip is None    # ...and not latched
+    assert keeper._follow._attempt.follow_to is None    # ...and not latched
     assert keeper._follow._last_follow_time() == 0.0      # the next lease may try again
 
 
@@ -244,7 +244,7 @@ def test_network_update_redrives_are_capped(lk, tmp_path, caplog):
             keeper._follow._attempt.fired_at -= lk.FOLLOW_RETRY_DEADLINE + 1
             keeper._follow.watchdog()
     assert len(keeper.calls) == 1 + lk.NET_REDRIVE_LIMIT
-    assert keeper._follow._attempt.followed_ip is None
+    assert keeper._follow._attempt.follow_to is None
     assert any("giving up" in r.getMessage() for r in caplog.records)
 
 
@@ -385,7 +385,7 @@ def test_follow_update_fires_newwanip_hooks():
 
 def test_follow_update_action_arity():
     """The configd [follow_update] action must accept as many params as the
-    daemon can send: _fire_follow_update passes old_ip + new_ip plus
+    daemon can send: _dispatch_follow_update passes old_ip + new_ip plus
     _attempt.gw_args ([old_gw, new_gw, bits] on a cross-subnet move) = 5. configd
     raises "Parameter mismatch" when more args than %s tokens are passed, so a
     narrower template would silently break every cross-subnet follow via

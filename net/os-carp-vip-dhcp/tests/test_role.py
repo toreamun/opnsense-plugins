@@ -188,21 +188,21 @@ def test_carp_master_decision_from_ifconfig_text(lk):
 
 
 def test_carp_master_vhid_is_word_bounded(lk):
-    # ifprobe captures the whole vhid number, so 199 never reads as 19 or 1990.
+    # ifparse captures the whole vhid number, so 199 never reads as 19 or 1990.
     assert lk.carp_master_from_text("carp: MASTER vhid 19 advbase 1\n", "199") is False
     assert lk.carp_master_from_text("carp: MASTER vhid 1990 advbase 1\n", "199") is False
 
 
 def test_carp_master_standalone_probes_via_ifconfig(lk, monkeypatch):
-    # carp_master(iface, vhid) runs ifconfig itself (no Keeper) and applies the same
+    # probe_carp_master(iface, vhid) runs ifconfig itself (no Keeper) and applies the same
     # decision; a probe failure reads as None.
     _ifc(monkeypatch, lk, "\tcarp: MASTER vhid 199 advbase 1 advskew 0\n")
-    assert lk.carp_master("lagg1", "199") is True
+    assert lk.probe_carp_master("lagg1", "199") is True
 
     def boom(*_a, **_k):
         raise OSError("no ifconfig")
     monkeypatch.setattr(lk.subprocess, "run", boom)
-    assert lk.carp_master("lagg1", "199") is None
+    assert lk.probe_carp_master("lagg1", "199") is None
 
 
 @pytest.mark.parametrize("exchange", ["renew", "dora", "reboot"])

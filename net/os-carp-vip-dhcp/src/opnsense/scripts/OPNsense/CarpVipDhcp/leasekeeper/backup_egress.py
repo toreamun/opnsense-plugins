@@ -97,11 +97,11 @@ class BackupEgressReconciler:
     full-tunnel-VPN pair, so a foreign next hop is never overwritten or removed."""
 
     def __init__(self, mode: "str | DefaultRouteMode" = DefaultRouteMode.OFF, *,
-                 backup_egress: "BackupEgressConfig | None" = None):
+                 config: "BackupEgressConfig | None" = None):
         # mode is coerced (as in DefaultRouteReconciler) so an unrecognised value is
         # inert OFF; the backup set only acts under observe/enforce.
         self._mode = DefaultRouteMode.coerce(mode)
-        self._cfg = backup_egress or BackupEgressConfig()
+        self._cfg = config or BackupEgressConfig()
         self._last_backup_desired = UNSET
         self._backup_steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
         self._valid_prefixes = None            # cached validated prefixes (warn-once via the cache)
@@ -324,7 +324,7 @@ class BackupEgressReconciler:
         owned = self._backup_owned_gateways() | {gateway}
         pending, collisions = [], []
         for prefix in route_set:
-            cur = have.get(self._net(prefix))
+            cur = have.get(self._as_network(prefix))
             if cur == gateway:
                 continue                       # already ours and correct
             if cur is None or cur in owned:
@@ -339,7 +339,7 @@ class BackupEgressReconciler:
         which would let a later CHANGE overwrite an unrelated route that reappears via it."""
         self._backup_installed_gws = {
             gw for gw in self._backup_installed_gws
-            if any(state.get(self._net(p)) == gw for p in route_set)
+            if any(state.get(self._as_network(p)) == gw for p in route_set)
         }
 
     def _record_backup_ownership(self, gateway, state, route_set):
@@ -367,7 +367,7 @@ class BackupEgressReconciler:
         state = have
         if pending:
             for prefix in pending:
-                verb = RouteCommand.ADD if have.get(self._net(prefix)) is None else RouteCommand.CHANGE
+                verb = RouteCommand.ADD if have.get(self._as_network(prefix)) is None else RouteCommand.CHANGE
                 run_route(verb, prefix, gateway)
             state = self._fib_routes()
             if state is None:
@@ -380,7 +380,7 @@ class BackupEgressReconciler:
                     "backup egress via %s (%s)", gateway, " ".join(route_set))
             return
 
-        missing = [p for p in pending if state.get(self._net(p)) != gateway]
+        missing = [p for p in pending if state.get(self._as_network(p)) != gateway]
         if not missing:
             LOG.info("backup egress routed via %s (%s)", gateway, " ".join(pending))
         else:
@@ -403,7 +403,7 @@ class BackupEgressReconciler:
         owned = self._backup_owned_gateways()
         present, collisions = [], []
         for prefix in removal_set:
-            cur = have.get(self._net(prefix))
+            cur = have.get(self._as_network(prefix))
             if cur is None:
                 continue                       # not in the table
             if cur in owned:
@@ -422,7 +422,7 @@ class BackupEgressReconciler:
         if now is None:
             return   # deletes issued but cannot confirm (already warned); re-check next tick
         self._prune_backup_ownership(now, removal_set)        # removed routes -> retire their gws
-        still_present = [p for p in present if now.get(self._net(p)) in owned]
+        still_present = [p for p in present if now.get(self._as_network(p)) in owned]
         if not still_present:
             LOG.info("removed backup egress -- %s", reason)
         else:
@@ -431,7 +431,7 @@ class BackupEgressReconciler:
 
     def _fib_routes(self):
         """{network: gateway} for the IPv4 FIB from one `netstat -rn` pass (see
-        routeprobe.inet_routes), or None when the table cannot be read -- callers must
+        routeparse.inet_routes), or None when the table cannot be read -- callers must
         not mistake an unreadable table for 'no routes' and skip the master-side removal."""
         routes = inet_routes()
         if routes is None:
@@ -446,6 +446,6 @@ class BackupEgressReconciler:
         return routes
 
     @staticmethod
-    def _net(prefix):
+    def _as_network(prefix):
         """Parse a (pre-validated) prefix string to a network, for FIB comparison."""
         return ipaddress.ip_network(prefix, strict=False)

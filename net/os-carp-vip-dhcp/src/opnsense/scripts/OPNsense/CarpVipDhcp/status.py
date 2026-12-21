@@ -22,7 +22,7 @@ from keeperconf import (CONFFILE, RUN_DIR, identity_settings, keeper_id, keeper_
 from leasekeeper.codec import option_problem
 from leasekeeper.constants import DhcpOpt, DhcpOptName
 from leasekeeper.dhcpclient import fmt_client_id, fmt_send_option, identity_options
-from leasekeeper.ifprobe import carp_roles
+from leasekeeper.ifparse import carp_roles
 from leasekeeper.syscmd import ifconfig, sysctl
 from leasekeeper.util import process_exists, read_pid
 
@@ -132,7 +132,7 @@ def parse_heartbeat(path):
 
 def carp_states():
     """Map vhid -> live CARP role token (MASTER/BACKUP/INIT) from ifconfig, for
-    the status JSON. Shares the CARP-line parser with the keeper (ifprobe); the
+    the status JSON. Shares the CARP-line parser with the keeper (ifparse); the
     token is passed through verbatim (any unrecognised state stays visible)."""
     return carp_roles(ifconfig())
 

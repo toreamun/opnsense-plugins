@@ -122,7 +122,7 @@ def _is_localish(ip):
     return addr.is_private or addr in _CGNAT
 
 
-def same_ip_class(a, b):
+def same_address_scope(a, b):
     """True if a and b are in the same routability class (both local-ish or both
     public). A follow that crosses classes (e.g. CGNAT -> a public IP) is almost
     certainly a spoofed/rogue ACK, not a legitimate reassignment."""

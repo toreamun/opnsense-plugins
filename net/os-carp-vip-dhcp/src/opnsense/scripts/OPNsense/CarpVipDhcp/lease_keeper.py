@@ -71,7 +71,7 @@ from logging.handlers import RotatingFileHandler
 
 import keeperconf
 from leasekeeper.capture_bpf import BpfCapture
-from leasekeeper.carp import carp_master
+from leasekeeper.carp import probe_carp_master
 from leasekeeper.constants import LOGGER_NAME, MIN_LEASE_TIME_DEFAULT, MIN_LEASE_TIME_MAX, ExitCode
 from leasekeeper.keeper import Keeper
 from leasekeeper.backup_egress import BackupEgressConfig, BackupEgressForm, BackupEgressReconciler
@@ -402,14 +402,14 @@ def _clean_up_after_a_predecessor(args, vmac, backup_egress):
         # withdraw_unless_master, the one sequence that spans the two reconcilers.
         withdraw_unless_master(
             DefaultRouteReconciler(args.default_route_mode),
-            BackupEgressReconciler(args.default_route_mode, backup_egress=backup_egress),
-            lambda: carp_master(args.iface, args.vhid))
+            BackupEgressReconciler(args.default_route_mode, config=backup_egress),
+            lambda: probe_carp_master(args.iface, args.vhid))
 
     # Same rule for the source-MAC rewrite, and without a vhid too (that keeper never
     # builds, but a predecessor's node may be there): a crashed predecessor's graph is
     # kept only on a confirmed master of a config the option can serve; off, only a
     # leftover node of ours is removed.
-    vmac.teardown_unless_master(lambda: carp_master(args.iface, args.vhid), leftover=True)
+    vmac.teardown_unless_master(lambda: probe_carp_master(args.iface, args.vhid), leftover=True)
 
 
 def _handle_signals(keeper):

@@ -42,7 +42,7 @@ def test_follow_throttled_within_interval(lk, tmp_path):
 
 def _observe_keeper(lk, tmp_path):
     # Same fixture as _follow_keeper (server / yiaddr / _state_file / fired +
-    # _follow_update stubs), plus a known in-flight xid so a peer ACK (different
+    # _request_follow stubs), plus a known in-flight xid so a peer ACK (different
     # xid) takes the observed path.
     keeper = _follow_keeper(lk, tmp_path)
     keeper._dhcp.xid = 0x11111111
@@ -206,7 +206,7 @@ def test_follow_deferred_when_dispatch_launch_fails(lk, tmp_path, monkeypatch):
     assert launched                                        # the real Popen seam was reached
     assert keeper._follow.target == "100.64.4.7"           # target NOT advanced
     assert keeper._dhcp.binding.yiaddr == "100.64.4.7"     # binding NOT adopted
-    assert keeper._follow._attempt.followed_ip is None     # not latched -> watchdog stays inert
+    assert keeper._follow._attempt.follow_to is None     # not latched -> watchdog stays inert
 
     # The failed dispatch must NOT arm the follow throttle, or it would delay its
     # own retry by MIN_FOLLOW_INTERVAL. With the real throttle in place, the
@@ -226,7 +226,7 @@ def test_follow_deferred_when_dispatch_launch_fails(lk, tmp_path, monkeypatch):
 def test_watchdog_redrives_stalled_follow(lk, tmp_path, monkeypatch):
     # The second re-drive mechanism: a follow that WAS dispatched but whose service
     # restart never replaced us (still alive past FOLLOW_RETRY_DEADLINE) is
-    # re-dispatched through the real seam. Guarded by followed_ip + follow_from.
+    # re-dispatched through the real seam. Guarded by follow_to + follow_from.
     keeper = _keeper(lk, follow=True)
     keeper._follow._state_file = str(tmp_path / "follow_state")
     calls = []
@@ -234,7 +234,7 @@ def test_watchdog_redrives_stalled_follow(lk, tmp_path, monkeypatch):
 
     att = keeper._follow._attempt
     att.follow_from = "100.64.4.7"
-    att.followed_ip = "100.64.4.60"
+    att.follow_to = "100.64.4.60"
     att.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1   # past the retry deadline
 
     keeper._follow.watchdog()
@@ -253,7 +253,7 @@ def test_watchdog_waits_within_deadline(lk, tmp_path, monkeypatch):
 
     att = keeper._follow._attempt
     att.follow_from = "100.64.4.7"
-    att.followed_ip = "100.64.4.60"
+    att.follow_to = "100.64.4.60"
     att.fired_at = time.monotonic()                        # just fired -> inside the deadline
 
     keeper._follow.watchdog()
@@ -261,7 +261,7 @@ def test_watchdog_waits_within_deadline(lk, tmp_path, monkeypatch):
 
 
 def test_watchdog_inert_without_dispatched_follow(lk, tmp_path, monkeypatch):
-    # The guard: with no dispatched follow in flight (fresh _attempt, followed_ip
+    # The guard: with no dispatched follow in flight (fresh _attempt, follow_to
     # None -- e.g. after a launch failure), the watchdog must not fire anything.
     keeper = _keeper(lk, follow=True)
     keeper._follow._state_file = str(tmp_path / "follow_state")
@@ -272,18 +272,18 @@ def test_watchdog_inert_without_dispatched_follow(lk, tmp_path, monkeypatch):
 
 
 def test_follow_update_idempotent_for_same_address(lk, tmp_path, monkeypatch):
-    # _follow_update's guard: once we have asked configd for an address, asking
+    # _request_follow's guard: once we have asked configd for an address, asking
     # again returns True WITHOUT a second dispatch/restart (the watchdog owns retry
-    # via _fire_follow_update, which bypasses this guard).
+    # via _dispatch_follow_update, which bypasses this guard).
     keeper = _keeper(lk, follow=True)
     keeper._follow._state_file = str(tmp_path / "follow_state")
     keeper._follow.target = "100.64.4.7"
     calls = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
 
-    assert keeper._follow._follow_update("100.64.4.60") is True   # dispatched once
+    assert keeper._follow._request_follow("100.64.4.60") is True   # dispatched once
     assert len(calls) == 1
-    assert keeper._follow._follow_update("100.64.4.60") is True   # already asked -> no 2nd dispatch
+    assert keeper._follow._request_follow("100.64.4.60") is True   # already asked -> no 2nd dispatch
     assert len(calls) == 1
 
 
@@ -456,9 +456,9 @@ def test_a_wall_clock_step_forward_does_not_redrive_a_follow_early(lk, tmp_path,
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
     keeper._follow._attempt.gw_args = []
     keeper._follow._attempt.follow_from = "100.64.4.7"
-    keeper._follow._attempt.followed_ip = "100.64.4.60"
+    keeper._follow._attempt.follow_to = "100.64.4.60"
 
-    keeper._follow._fire_follow_update("100.64.4.7", "100.64.4.60")
+    keeper._follow._dispatch_follow_update("100.64.4.7", "100.64.4.60")
     fired = len(calls)
 
     wall.now += 3600

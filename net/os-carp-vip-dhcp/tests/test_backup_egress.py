@@ -23,7 +23,7 @@ def _backup(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-
     # (no backup_egress) yields the disabled reconciler for the inert-path tests.
     fake = fake_route(lk, monkeypatch, initial, broken=broken, lying=lying, ifaces=ifaces,
                       netstat_fails=netstat_fails, local_ips=local_ips)
-    return lk.BackupEgressReconciler(mode, backup_egress=backup_egress or BackupEgressConfig()), fake
+    return lk.BackupEgressReconciler(mode, config=backup_egress or BackupEgressConfig()), fake
 
 
 def _pair(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-arguments
@@ -34,7 +34,7 @@ def _pair(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-ar
     fake = fake_route(lk, monkeypatch, initial, broken=broken, lying=lying, ifaces=ifaces,
                       netstat_fails=netstat_fails, local_ips=local_ips)
     default = lk.DefaultRouteReconciler(mode)
-    backup = lk.BackupEgressReconciler(mode, backup_egress=backup_egress or BackupEgressConfig())
+    backup = lk.BackupEgressReconciler(mode, config=backup_egress or BackupEgressConfig())
     return default, backup, fake
 
 

@@ -282,7 +282,7 @@ def test_an_unknown_blip_does_not_open_the_build_cooldown(lk, monkeypatch):
 
 
 def test_a_refused_config_never_keeps_a_graph_at_a_boundary(ng):
-    # No vhid: carp_master() reads True for "nothing to gate on", but a keeper the option
+    # No vhid: probe_carp_master() reads True for "nothing to gate on", but a keeper the option
     # cannot serve must not keep a predecessor's graph as if it were a confirmed master.
     ng.add_patch(NODE, "vtnet0", config=WANTED)
     _egress(vhid=None).teardown_unless_master(lambda: True)

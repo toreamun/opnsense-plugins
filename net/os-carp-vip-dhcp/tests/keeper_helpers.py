@@ -50,11 +50,11 @@ def _follow_keeper(lk, tmp_path, **kw):
     keeper.fired = []
 
     # Record the dispatched address and report success (True), matching the real
-    # _follow_update's bool contract that on_changed_address now branches on.
+    # _request_follow's bool contract that on_changed_address now branches on.
     def _rec_follow_update(ip):
         keeper.fired.append(ip)
         return True
-    keeper._follow._follow_update = _rec_follow_update
+    keeper._follow._request_follow = _rec_follow_update
     keeper._follow._publish_mismatch = lambda got, want: None
     keeper._dhcp.release = lambda *a: None
     return keeper

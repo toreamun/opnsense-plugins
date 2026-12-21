@@ -328,7 +328,7 @@
   "run /sbin/route -n add -inet default 185.41.66.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
- "test_route.py::test_failed_reassert_retries_next_tick": [
+ "test_route.py::test_failed_resync_retries_next_tick": [
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n change -inet default 185.41.66.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
@@ -395,7 +395,7 @@
  "test_route.py::test_no_default_reason_no_lease_held": [
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
- "test_route.py::test_observe_never_reasserts": [
+ "test_route.py::test_observe_never_resyncs": [
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_route.py::test_observe_would_install_does_not_mutate": [
@@ -404,15 +404,15 @@
  "test_route.py::test_observe_would_withdraw_does_not_mutate": [
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
- "test_route.py::test_periodic_gate_reasserts_after_interval": [
+ "test_route.py::test_periodic_gate_resyncs_after_interval": [
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n change -inet default 185.41.66.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
- "test_route.py::test_reassert_failed_change_is_surfaced": [
+ "test_route.py::test_resync_failed_change_is_surfaced": [
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n change -inet default 185.41.66.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
- "test_route.py::test_reassert_unlaunchable_change_is_surfaced": [
+ "test_route.py::test_resync_unlaunchable_change_is_surfaced": [
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n change -inet default 185.41.66.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
@@ -469,7 +469,7 @@
   "run /sbin/route -n change -inet default 185.41.66.9 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
- "test_route.py::test_request_resync_reasserts_owned_default": [
+ "test_route.py::test_request_resync_resyncs_owned_default": [
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n change -inet default 185.41.66.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],

@@ -3,7 +3,7 @@
 The rest of the plugin asks for named operations (route_get, inet_routes,
 iface_inet, route_command, ngctl, sysctl, kmod_load, configctl_follow_update, ...)
 and never builds a command line: the program paths, their flags and, for the reads,
-the parsing of their output (via ifprobe and routeprobe) live here. The tests'
+the parsing of their output (via ifparse and routeparse) live here. The tests'
 command recorder and real-command guard sit at this seam, and a test keeps every
 other module from importing run, spawn or a program path.
 
@@ -25,7 +25,7 @@ BpfCapture.
 import logging
 import subprocess
 
-from . import ifprobe, routeprobe
+from . import ifparse, routeparse
 from .constants import LOGGER_NAME
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -92,18 +92,18 @@ def iface_inet(iface):
     """(address, bits) of the first IPv4 address on `iface`, or None if ifconfig
     could not run, exited non-zero or shows no such address. Runs `ifconfig -f
     inet:cidr <iface> inet`, so the address prints as A.B.C.D/NN (a direct prefix
-    length) instead of the default hex netmask, and ifprobe.iface_ipv4 reads it. Not
+    length) instead of the default hex netmask, and ifparse.iface_ipv4 reads it. Not
     quiet: a launch failure is logged here."""
     res = run([IFCONFIG, "-f", "inet:cidr", iface, "inet"])
-    return ifprobe.iface_ipv4(res.stdout) if res is not None and res.returncode == 0 else None
+    return ifparse.iface_ipv4(res.stdout) if res is not None and res.returncode == 0 else None
 
 
 def inet_routes():
     """The IPv4 routing table as {network: gateway} (`netstat -rn -f inet`, read by
-    routeprobe.inet_routes), or None if netstat could not run or exited non-zero. Not
+    routeparse.inet_routes), or None if netstat could not run or exited non-zero. Not
     quiet: a launch failure is logged here."""
     res = run([NETSTAT, "-rn", "-f", "inet"])
-    return routeprobe.inet_routes(res.stdout) if res is not None and res.returncode == 0 else None
+    return routeparse.inet_routes(res.stdout) if res is not None and res.returncode == 0 else None
 
 
 def ngctl(*args, stdin=None):
@@ -125,10 +125,10 @@ def route_command(command, dest, gateway=None):
 
 def route_get(dest):
     """The route to `dest` as {field: value} (`route -n get -inet <dest>`, read by
-    routeprobe.route_fields), or None if route could not run or exited non-zero (no
+    routeparse.route_fields), or None if route could not run or exited non-zero (no
     route: an empty table exits non-zero). Not quiet: a launch failure is logged here."""
     res = run([ROUTE, _ROUTE_NUMERIC, "get", _ROUTE_INET, dest])
-    return routeprobe.route_fields(res.stdout) if res is not None and res.returncode == 0 else None
+    return routeparse.route_fields(res.stdout) if res is not None and res.returncode == 0 else None
 
 
 def sysctl(name):

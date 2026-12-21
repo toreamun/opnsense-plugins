@@ -14,7 +14,7 @@ Failure mode: the behaviour of today (frames leave from the own MAC). The graph 
 down by three independent guards: this module (every role tick), the CARP syshook (any
 state but MASTER, on that interface) and rc.d stop (everything of ours, rebuilt at start);
 the two in the shell side decide from netgraph alone, never from keeper.conf. An unknown CARP role never builds and
-tears down only after DEFAULT_UNREADABLE_ROLE_STRIKES consecutive unreadable probes, the
+tears down only after UNREADABLE_ROLE_STRIKE_LIMIT consecutive unreadable probes, the
 fail-closed rule route.py uses for the default route.
 
 Inert when off: a disabled VmacEgress runs no command from reconcile() or at keeper
@@ -45,8 +45,8 @@ from enum import StrEnum
 from typing import NamedTuple
 
 from .constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
-from .ifprobe import carp_roles
-from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, UnreadableRole, log_at
+from .ifparse import carp_roles
+from .route import UNREADABLE_ROLE_STRIKE_LIMIT, UnreadableRole, log_at
 from .syscmd import ifconfig, kmod_load, kldstat_module, ngctl
 from .util import MAC_RE, RateLimit, process_exists, read_pid
 
@@ -362,7 +362,7 @@ class VmacEgress:
         self._t = _Target(iface, str(vhid or ""), ether_node(iface), vmac_node(iface), mac, shared_iface,
                           _static_refusal(mac, vhid, shared_iface))
         self._run = _Runtime()
-        self._unreadable = UnreadableRole(DEFAULT_UNREADABLE_ROLE_STRIKES)
+        self._unreadable = UnreadableRole(UNREADABLE_ROLE_STRIKE_LIMIT)
         self._steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
         self._retry = RateLimit(BUILD_RETRY_INTERVAL)   # re-armed by each failed build
 

@@ -36,9 +36,9 @@
 
         // Backup egress needs "Own default route by CARP role" on observe/enforce; its
         // sub-fields need the feature enabled, and the prefix list needs the prefixes form.
-        let ownsDefaultRoute = $("#keeper\\.defaultRouteMode").val() !== "off";
-        let backupEgressOn = ownsDefaultRoute && $("#keeper\\.backupEgress").is(":checked");
-        toggleRow("backupEgress", ownsDefaultRoute);
+        let defaultRouteModeOn = $("#keeper\\.defaultRouteMode").val() !== "off";
+        let backupEgressOn = defaultRouteModeOn && $("#keeper\\.backupEgress").is(":checked");
+        toggleRow("backupEgress", defaultRouteModeOn);
         toggleRow("backupEgressForm", backupEgressOn);
         toggleRow("backupEgressGateway", backupEgressOn);
         toggleRow("backupEgressInterface", backupEgressOn);

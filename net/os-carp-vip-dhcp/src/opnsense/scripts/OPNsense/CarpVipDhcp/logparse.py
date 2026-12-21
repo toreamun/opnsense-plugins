@@ -16,6 +16,7 @@ from keeperconf import CONFFILE, keeper_id, keeper_records
 
 LOG_GLOB = "/var/log/carpvipdhcp-*.log"
 MAX_PER_KEEPER = 500
+_LOG_NAME_RE = re.compile(r"carpvipdhcp-(.+)\.log$")   # the keeper id in a log file name
 LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:,\d+)?\s+(\w+)\s+(.*)$")
 
 
@@ -53,7 +54,7 @@ def main():
     meta = keeper_meta()
     records = []
     for path in sorted(glob.glob(LOG_GLOB)):
-        match = re.match(r"carpvipdhcp-(.+)\.log$", os.path.basename(path))
+        match = _LOG_NAME_RE.match(os.path.basename(path))
         kid = match.group(1) if match else os.path.basename(path)
         info = meta.get(kid, {})
         keeper = info.get("ip", kid)

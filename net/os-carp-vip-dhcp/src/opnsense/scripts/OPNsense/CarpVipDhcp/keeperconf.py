@@ -4,9 +4,8 @@ Lives in the same directory as its consumers (lease_keeper.py, status.py,
 logparse.py), which Python puts on sys.path when they run, so no packaging is
 needed.
 """
-import re
-
 from leasekeeper.constants import CLIENT_ID_MAC, DhcpOpt
+from leasekeeper.util import _fs_safe
 
 CONFFILE = "/usr/local/etc/carpvipdhcp/keeper.conf"
 
@@ -15,9 +14,9 @@ CLIENT_ID_MODES = ("default", "none", "options")
 
 
 def keeper_id(request_ip):
-    """Filesystem-safe keeper id (mirrors the daemon's _fs_safe charset; the
-    two must stay in lockstep or the per-keeper file names diverge)."""
-    return re.sub(r"[^A-Za-z0-9]", "_", request_ip)
+    """Filesystem-safe keeper id: the daemon's own _fs_safe, so the per-keeper file
+    names the configd scripts look for are the ones the daemon writes."""
+    return _fs_safe(request_ip)
 
 
 def parse_send_options(raw):

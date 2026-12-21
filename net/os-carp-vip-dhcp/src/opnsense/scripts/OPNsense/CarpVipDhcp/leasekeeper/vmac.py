@@ -192,6 +192,8 @@ def _build_script(iface, mac):
 
 _HEADER_RE = re.compile(r"Name:\s+(\S+)\s+Type:\s+(\S+)(?:\s+ID:\s+([0-9A-Fa-f]+))?")
 _FIELD_RE = re.compile(r"(\w+)=(0x[0-9A-Fa-f]+|-?\d+)")
+_OPS_RE = re.compile(r"ops=\[(.*)\]", re.S)      # the ops list of a getconfig reply
+_BRACED_RE = re.compile(r"\{([^{}]*)\}")         # one { ... } operation in that list
 
 
 def _parse_show(text):
@@ -220,12 +222,12 @@ def _fields(text):
 def _parse_config(text):
     """getconfig text -> (count, csum_flags, relative_offset, sorted ops), or None when
     it has no ops list. A zero field is not printed, so a missing one reads as 0."""
-    m = re.search(r"ops=\[(.*)\]", text or "", re.S)
+    m = _OPS_RE.search(text or "")
     if m is None:
         return None
     head = _fields(text[:m.start()])
     ops = sorted((f.get("offset", 0), f.get("length", 0), f.get("mode", 0), f.get("value", 0))
-                 for f in map(_fields, re.findall(r"\{([^{}]*)\}", m.group(1))))
+                 for f in map(_fields, _BRACED_RE.findall(m.group(1))))
     return head.get("count", 0), head.get("csum_flags", 0), head.get("relative_offset", 0), tuple(ops)
 
 

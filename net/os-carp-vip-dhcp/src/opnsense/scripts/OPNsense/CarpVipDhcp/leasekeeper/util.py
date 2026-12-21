@@ -11,6 +11,7 @@ import re
 import time
 
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+_FS_UNSAFE = re.compile(r"[^A-Za-z0-9]")   # what a file name built from an address may not hold
 
 # Shared sentinel: a unique object distinct from every real value AND from None,
 # for the two places None is itself meaningful -- "argument not supplied" keyword
@@ -131,9 +132,9 @@ def _same_ip_class(a, b):
 
 
 def _fs_safe(s):
-    """Filesystem-safe token (keeperconf.keeper_id mirrors this charset for
-    the configd scripts)."""
-    return re.sub(r"[^A-Za-z0-9]", "_", s or "")
+    """Filesystem-safe token: every character but A-Z, a-z and 0-9 becomes "_". The
+    keeper id of the per-keeper files (keeperconf.keeper_id is this function)."""
+    return _FS_UNSAFE.sub("_", s or "")
 
 
 def _new_xid():

@@ -14,6 +14,10 @@ from .constants import (
 
 LOG = logging.getLogger(LOGGER_NAME)
 
+# The C0 control characters and DEL: a newline would forge a log line, an escape
+# sequence would drive the terminal that reads the log.
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
 
 class DhcpReply(NamedTuple):
     """A parsed DHCP reply, snapshotted from the capture thread.
@@ -97,7 +101,7 @@ def _msg_text(msg) -> str:
         msg = msg.decode(errors="replace")
     if not msg:
         return ""
-    return re.sub(r"[\x00-\x1f\x7f]", "?", str(msg)).strip()
+    return _CONTROL_CHARS.sub("?", str(msg)).strip()
 
 
 def _fmt_reply(rx) -> str:

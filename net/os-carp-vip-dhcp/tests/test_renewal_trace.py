@@ -276,8 +276,8 @@ def test_trace_woken_after_the_expiry(lk, monkeypatch):
 # ---- the expected traces (recorded with TRACE_RECORD=1 on the code before a move) ----
 
 RENEW_ANSWERED = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '   34.0 tick',
     '   34.0 sleep 30',
@@ -306,8 +306,8 @@ RENEW_ANSWERED = [
 ]
 
 REBIND_ANSWERED = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '   34.0 tick',
     '   34.0 sleep 30',
@@ -364,8 +364,8 @@ REBIND_ANSWERED = [
 ]
 
 UNANSWERED_UNTIL_T2 = [
-    '    2.0 log DEBUG DHCP lease 120s; renew at T1=60s (~t+60), rebind by T2=105s (~t+105) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 120s; renew at T1=60s (~t+60), rebind by T2=105s (~t+105) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '   34.0 tick',
     '   34.0 sleep 26',
@@ -405,14 +405,14 @@ UNANSWERED_UNTIL_T2 = [
     '  113.0 no reply in 3',
     '  113.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
     '  113.0 role tick',
-    '  113.0 log ERROR DHCP lease given up at the end of its REBIND window, 7s before it expires (9 REQUESTs, no '
-    'reply since the renewal began) -- re-acquiring (back to DORA)',
+    ('  113.0 log ERROR DHCP lease given up at the end of its REBIND window, 7s before it expires (9 REQUESTs, no '
+     'reply since the renewal began) -- re-acquiring (back to DORA)'),
     '  113.0 end bound=None master=True',
 ]
 
 NAK_TO_RENEW = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '   34.0 tick',
     '   34.0 sleep 30',
@@ -440,8 +440,8 @@ NAK_TO_RENEW = [
 ]
 
 NAK_TO_REBIND = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '   34.0 tick',
     '   34.0 sleep 30',
@@ -482,8 +482,8 @@ NAK_TO_REBIND = [
 ]
 
 DEMOTION_IN_T1_WAIT = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '   34.0 tick',
     '   34.0 sleep 30',
@@ -509,8 +509,8 @@ DEMOTION_IN_T1_WAIT = [
 ]
 
 DEMOTION_AFTER_FAILED_RENEW = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '   34.0 tick',
     '   34.0 sleep 30',
@@ -549,8 +549,8 @@ DEMOTION_AFTER_FAILED_RENEW = [
 ]
 
 STOP_IN_REBIND_SLEEP = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '   34.0 tick',
     '   34.0 sleep 30',
@@ -599,8 +599,8 @@ STOP_IN_REBIND_SLEEP = [
 ]
 
 EARLY_RENEW_ANSWERED = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
     '    2.0 reply ACK',
     '    2.0 log DEBUG DHCP RENEW ok 100.64.4.7 (lease=600s, expires ~t+602)',
@@ -609,8 +609,8 @@ EARLY_RENEW_ANSWERED = [
 ]
 
 EARLY_RENEW_UNANSWERED = [
-    '    2.0 log DEBUG DHCP lease 120s; renew at T1=60s (~t+60), rebind by T2=105s (~t+105) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 120s; renew at T1=60s (~t+60), rebind by T2=105s (~t+105) (timing source: '
+     'derived)'),
     '    2.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
     '    5.0 no reply in 3',
     '    5.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 1, xid)',
@@ -646,18 +646,18 @@ EARLY_RENEW_UNANSWERED = [
     '   53.0 no reply in 3',
     '   53.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
     '   53.0 role tick',
-    '   53.0 log ERROR DHCP lease given up at the end of its REBIND window, 67s before it expires (9 REQUESTs, no '
-    'reply since the renewal began) -- re-acquiring (back to DORA)',
+    ('   53.0 log ERROR DHCP lease given up at the end of its REBIND window, 67s before it expires (9 REQUESTs, no '
+     'reply since the renewal began) -- re-acquiring (back to DORA)'),
     '   53.0 end bound=None master=True',
 ]
 
 WOKEN_AFTER_T2 = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '  574.0 tick',
-    '  574.0 log WARNING DHCP lease of 100.64.4.7 is past T2 (the loop woke late) -- one REBIND before it expires '
-    '(~t+600)',
+    ('  574.0 log WARNING DHCP lease of 100.64.4.7 is past T2 (the loop woke late) -- one REBIND before it expires '
+     '(~t+600)'),
     '  576.0 tick no-pulse',
     '  576.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
     '  576.0 reply ACK',
@@ -667,25 +667,25 @@ WOKEN_AFTER_T2 = [
 ]
 
 WOKEN_AFTER_EXPIRY = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '  734.0 tick',
-    '  734.0 log ERROR DHCP lease expired before its renewal began (the loop woke 134s after the expiry) -- '
-    're-acquiring (back to DORA)',
+    ('  734.0 log ERROR DHCP lease expired before its renewal began (the loop woke 134s after the expiry) -- '
+     're-acquiring (back to DORA)'),
     '  734.0 end bound=None master=True',
 ]
 
 LEASE_TAKEN_IN_T1_SLEEP = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '   32.0 end bound=100.64.4.60 master=True',
 ]
 
 STOP_DURING_ROLE_POLL = [
-    '    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
-    'derived)',
+    ('    2.0 log DEBUG DHCP lease 600s; renew at T1=300s (~t+300), rebind by T2=525s (~t+525) (timing source: '
+     'derived)'),
     '    2.0 sleep 30',
     '   34.0 tick',
     '   34.0 sleep 30',

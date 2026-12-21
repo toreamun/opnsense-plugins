@@ -58,7 +58,7 @@ def test_every_ci_job_that_runs_python_installs_the_version_the_file_names():
     for name, job in python_jobs.items():
         assert "uses: actions/setup-python@" in job, f"{name}: no setup-python, the runner's Python runs it"
         assert "python-version-file: '.python-version'" in job, f"{name}: not the version the file names"
-        assert not re.search(r"^\s*python-version:", job, re.M), f"{name}: a version written into the job"
+        assert not re.search(r"^\s*python-version:", job, re.MULTILINE), f"{name}: a version written into the job"
 
 
 def test_ci_runs_the_suite_on_the_target():

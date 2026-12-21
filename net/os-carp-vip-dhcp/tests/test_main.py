@@ -341,7 +341,7 @@ def test_model_client_identifier_choices_match_the_daemon():
     with open(model, encoding="utf-8") as f:
         text = f.read()
 
-    field = re.search(r'<clientIdentifier type="OptionField">(.*?)</clientIdentifier>', text, re.S)
+    field = re.search(r'<clientIdentifier type="OptionField">(.*?)</clientIdentifier>', text, re.DOTALL)
     assert field is not None
     default = re.search(r"<Default>([^<]*)</Default>", field.group(1))
     assert default is not None and default.group(1) == "default"

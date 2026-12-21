@@ -99,7 +99,7 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
         lines = ["Routing tables", "", "Internet:",
                  "Destination        Gateway            Flags     Netif"]
         for dest, gw in self.routes.items():
-            shown = dest[:-3] if dest.endswith("/32") else dest  # FreeBSD prints host routes bare
+            shown = dest.removesuffix("/32")  # FreeBSD prints host routes bare
             lines.append(f"{shown}        {gw}        UGS       vlan0")
         return "\n".join(lines) + "\n"
 

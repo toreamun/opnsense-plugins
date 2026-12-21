@@ -379,7 +379,7 @@ def test_follow_update_fires_newwanip_hooks():
     with open(php, encoding="utf-8") as fh:
         src = fh.read()
     assert "plugins_configure('newwanip'" in src
-    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.S)   # comments may discuss it
+    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.DOTALL)   # comments may discuss it
     assert "rc.newwanip" not in code
 
 

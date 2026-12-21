@@ -24,7 +24,7 @@ def _uncommented(text):
 
 def _ci_pin():
     workflow = _uncommented(_read(".github", "workflows", "lint.yml"))
-    pins = re.findall(r"^\s*- run: pip install\b.*\bruff==(\d+\.\d+\.\d+)\b", workflow, re.M)
+    pins = re.findall(r"^\s*- run: pip install\b.*\bruff==(\d+\.\d+\.\d+)\b", workflow, re.MULTILINE)
     assert len(pins) == 1, f"CI must pip install one pinned ruff, found {pins}"
     return pins[0]
 
@@ -37,8 +37,8 @@ def test_ruff_checks_against_the_target():
 
 def test_ci_runs_both_ruff_and_flake8():
     workflow = _uncommented(_read(".github", "workflows", "lint.yml"))
-    assert re.search(r"^\s*- run: ruff check \.\s*$", workflow, re.M)
-    assert re.search(r"^\s*- run: flake8 \.\s*$", workflow, re.M)
+    assert re.search(r"^\s*- run: ruff check \.\s*$", workflow, re.MULTILINE)
+    assert re.search(r"^\s*- run: flake8 \.\s*$", workflow, re.MULTILINE)
 
 
 def test_pre_commit_runs_the_ruff_ci_runs():
@@ -48,4 +48,4 @@ def test_pre_commit_runs_the_ruff_ci_runs():
     assert m, "pre-commit must run ruff-check from astral-sh/ruff-pre-commit"
     assert m.group(1) == _ci_pin()
     assert re.search(r"repo: https://github\.com/pycqa/flake8\s*\n\s*rev: \S+\s*\n\s*hooks:\s*\n"
-                     r"\s*- id: flake8$", config, re.M), "pre-commit must still run flake8"
+                     r"\s*- id: flake8$", config, re.MULTILINE), "pre-commit must still run flake8"

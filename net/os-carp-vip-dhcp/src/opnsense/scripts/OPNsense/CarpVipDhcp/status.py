@@ -149,7 +149,7 @@ def iface_names():
         if not device:
             continue
         descr = iface.findtext("descr")
-        names[device] = descr if descr else iface.tag.upper()
+        names[device] = descr or iface.tag.upper()
     return names
 
 

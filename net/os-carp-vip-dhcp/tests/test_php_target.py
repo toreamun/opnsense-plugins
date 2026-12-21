@@ -61,5 +61,5 @@ def test_one_setup_php_step_installs_the_matrix_version():
     assert len(re.findall(r"uses:\s*shivammathur/setup-php@", job)) == 1
 
     # A value is an expression (its braces are part of it) or plain text up to , } or the line end.
-    versions = re.findall(r"php-version\s*:\s*(\$\{\{[^}]*\}\}|[^,}\n]+?)\s*(?:[,}]|$)", job, re.M)
+    versions = re.findall(r"php-version\s*:\s*(\$\{\{[^}]*\}\}|[^,}\n]+?)\s*(?:[,}]|$)", job, re.MULTILINE)
     assert versions == ["${{ matrix.php }}"], f"setup-php must take the matrix version, not {versions}"

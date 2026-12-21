@@ -192,7 +192,7 @@ def _build_script(iface, mac):
 
 _HEADER_RE = re.compile(r"Name:\s+(\S+)\s+Type:\s+(\S+)(?:\s+ID:\s+([0-9A-Fa-f]+))?")
 _FIELD_RE = re.compile(r"(\w+)=(0x[0-9A-Fa-f]+|-?\d+)")
-_OPS_RE = re.compile(r"ops=\[(.*)\]", re.S)      # the ops list of a getconfig reply
+_OPS_RE = re.compile(r"ops=\[(.*)\]", re.DOTALL)      # the ops list of a getconfig reply
 _BRACED_RE = re.compile(r"\{([^{}]*)\}")         # one { ... } operation in that list
 
 

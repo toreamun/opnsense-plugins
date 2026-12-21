@@ -369,7 +369,7 @@ def test_follow_update_repoints_the_gateway_in_the_gateways_model():
         os.path.dirname(__file__), "..", "src", "opnsense", "scripts",
         "OPNsense", "CarpVipDhcp", "follow_update.php")
     with open(php, encoding="utf-8") as fh:
-        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", fh.read(), flags=re.S)
+        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", fh.read(), flags=re.DOTALL)
     assert "$repoint($config['OPNsense']['Gateways']['gateway_item'])" in code
     assert "$repoint($config['gateways']['gateway_item'])" in code
 
@@ -387,7 +387,7 @@ def test_unchanged_marker_agrees_between_daemon_and_follow_update(lk):
         os.path.dirname(__file__), "..", "src", "opnsense", "scripts",
         "OPNsense", "CarpVipDhcp", "follow_update.php")
     with open(php, encoding="utf-8") as fh:
-        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", fh.read(), flags=re.S)
+        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", fh.read(), flags=re.DOTALL)
     assert lk.NO_CHANGE == "-"
     assert "$argv[$i] !== '' && $argv[$i] !== '-'" in code
 

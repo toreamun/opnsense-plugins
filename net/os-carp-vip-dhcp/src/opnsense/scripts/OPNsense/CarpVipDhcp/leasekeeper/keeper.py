@@ -27,7 +27,7 @@ from .backup_egress import BackupEgressReconciler
 from .renewal import BoundLeasePass, RenewalHooks
 from .route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
 from .signals import _SignalFlags
-from .syscmd import CONFIGCTL, ifconfig, spawn
+from .syscmd import configctl_follow_update, ifconfig
 from .util import _UNSET, _RateLimit, _clock_at, _jittered, _sane_ipv4
 from .vmac import VmacEgress
 from .wire import _parse_reply
@@ -357,14 +357,12 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         path touches a system binary lives here in the orchestration layer, not
         in the decision module. Fire-and-forget: the resulting service restart
         replaces this daemon with one bound to the new address."""
-        cmd = [CONFIGCTL, "-d", "carpvipdhcp", "follow_update", old_ip, new_ip]
-        cmd += gw_args   # [old_gw, new_gw, bits], "-" = unchanged part; empty = address only
-
-        # Fire-and-forget via syscmd.spawn: this configctl triggers a service restart
-        # that replaces this very daemon, so we must not wait on it. spawn does NOT
-        # swallow a launch failure -- it raises, so FollowPolicy catches it, leaves the
-        # target unadvanced, and defers the follow to the next renewal.
-        spawn(cmd)
+        # gw_args: [old_gw, new_gw, bits], "-" = unchanged part; empty = address only.
+        # Fire-and-forget: this configctl triggers a service restart that replaces this
+        # very daemon, so we must not wait on it. A launch failure is NOT swallowed -- it
+        # raises, so FollowPolicy catches it, leaves the target unadvanced, and defers
+        # the follow to the next renewal.
+        configctl_follow_update(old_ip, new_ip, gw_args)
 
     # ---- CARP role (master probe, transitions) ----
 

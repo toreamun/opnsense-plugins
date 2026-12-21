@@ -356,7 +356,7 @@ def test_dispatch_sends_no_empty_arguments(lk, monkeypatch):
     # gateway's place; an unchanged part travels as "-".
     keeper = _keeper(lk, follow=True)
     cmds = []
-    monkeypatch.setattr(f"{type(keeper).__module__}.spawn", cmds.append)
+    monkeypatch.setattr("leasekeeper.syscmd.spawn", cmds.append)   # where the command line is built
     keeper._dispatch_follow_update("100.64.4.7", "100.64.4.7", ["-", "-", "21"])
     assert all(arg != "" for arg in cmds[0])
     assert cmds[0][-3:] == ["-", "-", "21"]

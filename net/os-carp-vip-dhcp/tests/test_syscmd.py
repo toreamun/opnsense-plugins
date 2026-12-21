@@ -191,7 +191,6 @@ def test_the_program_path_rule_sees_what_it_should():
 # commands, the seam is whole and the list is empty. Keyed by path under the source.
 _STILL_BUILDING_COMMANDS = {
     "leasekeeper/backup_egress.py": {"IFCONFIG", "NETSTAT", "ROUTE", "run"},
-    "leasekeeper/keeper.py": {"CONFIGCTL", "spawn"},
     "leasekeeper/route.py": {"ROUTE", "run"},
     "leasekeeper/vmac.py": {"IFCONFIG", "KLDLOAD", "KLDSTAT", "NGCTL", "run"},
 }

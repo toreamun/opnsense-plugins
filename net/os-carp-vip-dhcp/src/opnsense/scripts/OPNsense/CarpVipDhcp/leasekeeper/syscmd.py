@@ -80,3 +80,11 @@ def sysctl(name):
     """`sysctl -n <name>`: the CompletedProcess, or None if it could not run. Quiet:
     the status page reads an unreadable value as unknown and says so itself."""
     return run([SYSCTL, "-n", name], quiet=True)
+
+
+def configctl_follow_update(old_ip, new_ip, gw_args):
+    """Start the configd action that moves the CARP VIP to the lease's address:
+    `configctl -d carpvipdhcp follow_update <old> <new> [gw args]`, detached (spawn).
+    The action restarts the service, replacing this daemon, so nothing waits for it;
+    a launch failure RAISES (spawn's contract), for the follow policy to retry."""
+    spawn([CONFIGCTL, "-d", "carpvipdhcp", "follow_update", old_ip, new_ip, *gw_args])

@@ -7,6 +7,7 @@ so both are pinned here alongside the ifconfig() helper. Comments over docstring
 """
 # pylint: disable=missing-function-docstring
 import ast
+import ipaddress
 import re
 import subprocess
 import types
@@ -167,6 +168,32 @@ def program_paths(src):
     absolute path of a program."""
     return [(n.lineno, n.value) for n in ast.walk(ast.parse(src))
             if isinstance(n, ast.Constant) and isinstance(n.value, str) and _PROGRAM.match(n.value)]
+
+
+@pytest.mark.parametrize("call, argv, text, parsed", [
+    (lambda: syscmd.route_get("default"), ["/sbin/route", "-n", "get", "-inet", "default"],
+     "    gateway: 192.0.2.1\n  interface: vtnet0\n", {"gateway": "192.0.2.1", "interface": "vtnet0"}),
+    (syscmd.inet_routes, ["/usr/bin/netstat", "-rn", "-f", "inet"],
+     "Destination  Gateway  Flags  Netif\n0.0.0.0/1  192.0.2.1  UGS  vtnet0\n",
+     {ipaddress.ip_network("0.0.0.0/1"): "192.0.2.1"}),
+    (lambda: syscmd.iface_inet("vtnet0"), ["/sbin/ifconfig", "-f", "inet:cidr", "vtnet0", "inet"],
+     "\tinet 192.0.2.88/24 broadcast 192.0.2.255\n", ("192.0.2.88", 24)),
+], ids=["route_get", "inet_routes", "iface_inet"])
+def test_a_reading_operation_parses_a_success_and_reads_any_failure_as_none(monkeypatch, call, argv, text, parsed):
+    # A non-zero exit is unreadable even when it printed something: the callers tell
+    # "unknown, defer" (None) from "read, nothing there" (an empty value).
+    results = [_cp(0, text), _cp(1, text), None]
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append((cmd, kw.get("quiet", False)))
+        return results.pop(0)
+    monkeypatch.setattr(syscmd, "run", fake_run)
+
+    assert call() == parsed     # ran, exit 0: the parsed value
+    assert call() is None       # ran, non-zero exit
+    assert call() is None       # could not run
+    assert seen == [(argv, False)] * 3   # not quiet: syscmd.run logs a launch failure
 
 
 def test_program_paths_are_written_only_in_syscmd():

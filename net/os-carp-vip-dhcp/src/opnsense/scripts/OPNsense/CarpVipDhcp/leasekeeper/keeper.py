@@ -23,9 +23,9 @@ from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks, _fmt_client_id, _i
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
 from .ifprobe import carrier_up
 from .policy import ArpNudge, FollowHooks, FollowPolicy, NetConfig
+from .backup_egress import BackupEgressReconciler
 from .renewal import BoundLeasePass, RenewalHooks
-from .route import (BackupEgressReconciler, DefaultRouteMode, DefaultRouteReconciler,
-                    withdraw_unless_master)
+from .route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
 from .signals import _SignalFlags
 from .syscmd import ifconfig, spawn
 from .util import _UNSET, _RateLimit, _clock_at, _jittered, _sane_ipv4

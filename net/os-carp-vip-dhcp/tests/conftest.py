@@ -190,7 +190,8 @@ def lk():
     # In flatten order (a later module's re-export of an earlier one's name is fine).
     _flatten(ns, [importlib.import_module(f"leasekeeper.{name}") for name in (
         "constants", "util", "wire", "codec", "capture", "capture_bpf", "carp",
-        "dhcpclient", "heartbeat", "policy", "renewal", "route", "vmac", "keeper")])
+        "dhcpclient", "heartbeat", "policy", "renewal", "route", "backup_egress", "vmac",
+        "keeper")])
     ns.subprocess = subprocess
     ns.time = time
     return ns

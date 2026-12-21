@@ -74,9 +74,8 @@ from leasekeeper.capture_bpf import BpfCapture
 from leasekeeper.carp import carp_master
 from leasekeeper.constants import LOGGER_NAME, MIN_LEASE_TIME_DEFAULT, MIN_LEASE_TIME_MAX
 from leasekeeper.keeper import Keeper
-from leasekeeper.route import (
-    BackupEgressConfig, BackupEgressForm, BackupEgressReconciler, DefaultRouteMode,
-    DefaultRouteReconciler, withdraw_unless_master)
+from leasekeeper.backup_egress import BackupEgressConfig, BackupEgressForm, BackupEgressReconciler
+from leasekeeper.route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
 from leasekeeper.util import MAC_RE
 from leasekeeper.vmac import VmacEgress
 

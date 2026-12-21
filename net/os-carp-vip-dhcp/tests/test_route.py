@@ -1,5 +1,5 @@
-"""Unit tests for leasekeeper.route (DefaultRouteReconciler, BackupEgressReconciler
-and the module-level withdraw_unless_master).
+"""Unit tests for leasekeeper.route (DefaultRouteReconciler and the module-level
+withdraw_unless_master) and leasekeeper.backup_egress (BackupEgressReconciler).
 
 A FakeRoute stands in for /sbin/route (monkeypatched onto subprocess.run) and
 tracks a single default nexthop plus the verbs issued, so tests assert both the
@@ -11,7 +11,8 @@ import types
 
 import pytest
 
-from leasekeeper.route import BackupEgressConfig, BackupEgressForm, RouteCommand
+from leasekeeper.backup_egress import BackupEgressConfig, BackupEgressForm
+from leasekeeper.route import RouteCommand
 from fakes import CGNAT_GW, GW, GW2, FakeRoute
 
 

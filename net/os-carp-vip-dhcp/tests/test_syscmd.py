@@ -191,7 +191,7 @@ def test_the_program_path_rule_sees_what_it_should():
 # takes its names off this list; nothing may be added. When only syscmd builds
 # commands, the seam is whole and the list is empty. Keyed by path under the source.
 _STILL_BUILDING_COMMANDS = {
-    "leasekeeper/backup_egress.py": {"NETSTAT", "ROUTE", "run"},
+    "leasekeeper/backup_egress.py": {"ROUTE", "run"},
     "leasekeeper/route.py": {"ROUTE", "run"},
     "leasekeeper/vmac.py": {"NGCTL", "run"},
 }

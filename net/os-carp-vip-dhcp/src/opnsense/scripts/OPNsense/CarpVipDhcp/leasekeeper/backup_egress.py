@@ -14,7 +14,7 @@ from enum import StrEnum
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import iface_ipv4
 from .route import _AF_INET, _NUMERIC, DefaultRouteMode, RouteCommand, _log_at, _route
-from .syscmd import NETSTAT, ROUTE, ifconfig_inet_cidr, run
+from .syscmd import ROUTE, ifconfig_inet_cidr, netstat_routes_inet, run
 from .util import _UNSET, _RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -452,8 +452,8 @@ class BackupEgressReconciler:
         `netstat -rn` has been stable for decades, whereas netstat's libxo(3) JSON key
         names are explicitly NOT a stable API across FreeBSD releases -- so the text is
         the more robust substrate for this one parse, not the less."""
-        res = run([NETSTAT, "-rn", "-f", "inet"])
-        if res is None or res.returncode != 0:
+        table = netstat_routes_inet()
+        if table is None:
             if not self._warn.fib_unreadable:   # once per unreadable episode (re-armed below)
                 # Neutral wording: on install this defers the write, but on the master
                 # removal path the deletes ARE issued and only the confirm is deferred.
@@ -464,7 +464,7 @@ class BackupEgressReconciler:
         self._warn.fib_unreadable = False
 
         routes = {}
-        for line in res.stdout.splitlines():
+        for line in table.splitlines():
             parts = line.split()
             if len(parts) < 2:
                 continue

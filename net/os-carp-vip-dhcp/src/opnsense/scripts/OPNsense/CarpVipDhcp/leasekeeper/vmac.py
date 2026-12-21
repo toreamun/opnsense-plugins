@@ -47,7 +47,7 @@ from typing import NamedTuple
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import carp_roles
 from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, _UnreadableRole, _log_at
-from .syscmd import NGCTL, ifconfig, kmod_load, kmod_loaded, run
+from .syscmd import ifconfig, kmod_load, kmod_loaded, ngctl
 from .util import MAC_RE, _RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -234,10 +234,6 @@ def _parse_config(text):
 def _parse_dropped(text):
     """The Dropped counter of getstats text (a zero counter is not printed)."""
     return _fields(text or "").get("Dropped", 0)
-
-
-def _ngctl(*args, stdin=None):
-    return run([NGCTL, *args], quiet=True, stdin=stdin)
 
 
 def _enoent(res):
@@ -596,7 +592,7 @@ class VmacEgress:
         rows and a getconfig equal to the wanted ops. Only "no such node" is ABSENT: any
         other ngctl failure is UNREADABLE, so a transient error never triggers a build
         over a working graph."""
-        res = _ngctl("show", f"{self._t.node}:")
+        res = ngctl("show", f"{self._t.node}:")
         if res is None:
             return _Presence.UNREADABLE
         if res.returncode != 0:
@@ -615,7 +611,7 @@ class VmacEgress:
     def _config_presence(self):
         """BUILT when getconfig equals the wanted ops, HALF when it differs (a stale
         config, such as an earlier lease MAC), UNREADABLE when ngctl failed."""
-        cfg = _ngctl("msg", f"{self._t.node}:", "getconfig")
+        cfg = ngctl("msg", f"{self._t.node}:", "getconfig")
         if cfg is None or cfg.returncode != 0:
             return _Presence.UNREADABLE
         wanted = (2, 0, 0, tuple(sorted(_patch_ops(self._t.mac))))
@@ -624,7 +620,7 @@ class VmacEgress:
     def _read_ether(self):
         """The interface's ether node: _Shown when read, _NO_ETHER when there is no such
         node, None when it could not be read (never mistaken for clean hooks)."""
-        res = _ngctl("show", f"{self._t.ether}:")
+        res = ngctl("show", f"{self._t.ether}:")
         if res is None or (res.returncode != 0 and not _enoent(res)):
             return None
         if res.returncode != 0:
@@ -658,7 +654,7 @@ class VmacEgress:
         leave a one-hook node). A build that did not finish (ngctl timed out or could not
         run: run() returns None for both) may have attached the node to upper already, so
         it is torn down too."""
-        res = _ngctl("-f", "-", stdin=_build_script(self._t.iface, self._t.mac))
+        res = ngctl("-f", "-", stdin=_build_script(self._t.iface, self._t.mac))
         if res is None or res.returncode != 0:
             detail = ("ngctl did not finish" if res is None
                       else (res.stderr or res.stdout or "").strip() or f"exit {res.returncode}")
@@ -673,7 +669,7 @@ class VmacEgress:
         self._run.gates = _Gates()
         self._run.failed = None
 
-        auto = _ngctl("msg", f"{self._t.ether}:", "getautosrc")
+        auto = ngctl("msg", f"{self._t.ether}:", "getautosrc")
         if auto is not None:
             LOG.debug("vmac egress on %s: %s getautosrc: %s (want 0)", self._t.iface,
                       self._t.ether, " ".join(auto.stdout.split()[-1:]))
@@ -691,7 +687,7 @@ class VmacEgress:
         """A built graph: confirm, and warn once when Dropped rises (memory pressure in
         ng_patch, not a half-built graph: do not rebuild)."""
         self._run.gates.half = False
-        stats = _ngctl("msg", f"{self._t.node}:", "getstats")
+        stats = ngctl("msg", f"{self._t.node}:", "getstats")
         if stats is not None and stats.returncode == 0:
             dropped = _parse_dropped(stats.stdout)
             if dropped > self._run.dropped and not self._run.gates.dropped:
@@ -704,7 +700,7 @@ class VmacEgress:
     def _own_patch_id(self):
         """The netgraph ID of the patch node under our name, or None (no such node, of
         another type, or unreadable: the hooks still reach a wired one)."""
-        res = _ngctl("show", f"{self._t.node}:")
+        res = ngctl("show", f"{self._t.node}:")
         if res is None or res.returncode != 0:
             return None
         shown = _parse_show(res.stdout)
@@ -723,12 +719,12 @@ class VmacEgress:
         own = self._own_patch_id()
         shut = own is not None
         if shut:
-            _ngctl("shutdown", f"[{own}]:")
+            ngctl("shutdown", f"[{own}]:")
         ether = self._read_ether()
         if ether is not None:
             for hook in self._ours_on(ether) or {}:
                 shut = True
-                _ngctl("shutdown", f"[{ether.ids[hook]}]:")
+                ngctl("shutdown", f"[{ether.ids[hook]}]:")
 
         held = self._ours_on(self._read_ether())
         if self._present() in (_Presence.ABSENT, _Presence.FOREIGN) and held == {}:

@@ -186,13 +186,6 @@ def test_the_program_path_rule_sees_what_it_should():
     assert program_paths(src) == [(1, "/sbin/route"), (2, "/usr/local/sbin/configctl")]
 
 
-# The modules that still build their own command lines: they import run/spawn or a
-# program path from syscmd. Moving a command family behind a named syscmd operation
-# takes its names off this list; nothing may be added. When only syscmd builds
-# commands, the seam is whole and the list is empty. Keyed by path under the source.
-_STILL_BUILDING_COMMANDS = {
-    "leasekeeper/vmac.py": {"NGCTL", "run"},
-}
 _PROGRAMS = {name for name, value in vars(syscmd).items()
              if name.isupper() and isinstance(value, str) and value.startswith("/")}
 _CMD_ROOT = _SRC / "opnsense/scripts/OPNsense/CarpVipDhcp"
@@ -216,7 +209,9 @@ def command_building_imports(src):
     return names
 
 
-def test_only_the_listed_modules_build_their_own_commands():
+def test_only_syscmd_builds_command_lines():
+    # Every module asks syscmd for a named operation (route_get, ngctl, ...); none
+    # imports run/spawn or a program path to build a command line of its own.
     found = {}
     for path in sorted(_CMD_ROOT.rglob("*.py")):
         if path.name != "syscmd.py":
@@ -224,7 +219,7 @@ def test_only_the_listed_modules_build_their_own_commands():
             if names:
                 found[path.relative_to(_CMD_ROOT).as_posix()] = names
 
-    assert found == _STILL_BUILDING_COMMANDS
+    assert not found, f"command lines built outside syscmd.py: {found}"
 
 
 def test_the_command_building_rule_sees_what_it_should():

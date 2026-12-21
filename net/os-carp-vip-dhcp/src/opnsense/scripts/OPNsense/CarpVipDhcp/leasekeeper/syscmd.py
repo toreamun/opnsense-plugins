@@ -95,6 +95,13 @@ def netstat_routes_inet():
     return res.stdout if res is not None and res.returncode == 0 else None
 
 
+def ngctl(*args, stdin=None):
+    """`ngctl <args>` with `stdin` (a netgraph script, or None): the CompletedProcess, or
+    None if it could not run. Quiet: the vMAC reconciler runs it every tick and keeps
+    its own warn-once policy for an ngctl that cannot run."""
+    return run([NGCTL, *args], quiet=True, stdin=stdin)
+
+
 def route_command(command, dest, gateway=None):
     """`route -n <command> -inet <dest> [<gateway>]` (add, change or delete): the
     CompletedProcess, or None if it could not run. Not quiet: a launch failure is

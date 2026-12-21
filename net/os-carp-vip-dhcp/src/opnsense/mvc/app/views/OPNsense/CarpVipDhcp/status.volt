@@ -108,7 +108,7 @@
         }
         if (k.mismatch === true) {
             return '<span class="label label-warning">'
-                + "{{ lang._('mismatch') }}" + ': ' + dash(k.bound) + '</span>';
+                + "{{ lang._('mismatch') }}" + ': ' + dash(k.mismatch_got) + '</span>';
         }
         if (k.bound && k.bound === k.request) {
             return '<span class="label label-success">' + "{{ lang._('held') }}" + '</span>';

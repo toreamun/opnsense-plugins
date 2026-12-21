@@ -14,7 +14,7 @@ from enum import StrEnum
 from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
 from .ifprobe import iface_ipv4
 from .route import DefaultRouteMode, RouteCommand, _log_at, _route
-from .syscmd import ifconfig_inet_cidr, netstat_routes_inet, route_get
+from .syscmd import ifconfig_inet_cidr, inet_routes, route_get
 from .util import _UNSET, _RateLimit
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -439,17 +439,11 @@ class BackupEgressReconciler:
                       " ".join(still_present))
 
     def _fib_routes(self):
-        """{network: gateway} for the IPv4 FIB from one `netstat -rn` pass, or None when
-        the table cannot be read -- callers must not mistake an unreadable table for 'no
-        routes' and skip the master-side removal. A bare host address parses as /32;
-        header and default rows that are not a network are skipped.
-
-        Parses the plain-text table on purpose: the destination/gateway column layout of
-        `netstat -rn` has been stable for decades, whereas netstat's libxo(3) JSON key
-        names are explicitly NOT a stable API across FreeBSD releases -- so the text is
-        the more robust substrate for this one parse, not the less."""
-        table = netstat_routes_inet()
-        if table is None:
+        """{network: gateway} for the IPv4 FIB from one `netstat -rn` pass (see
+        routeprobe.inet_routes), or None when the table cannot be read -- callers must
+        not mistake an unreadable table for 'no routes' and skip the master-side removal."""
+        routes = inet_routes()
+        if routes is None:
             if not self._warn.fib_unreadable:   # once per unreadable episode (re-armed below)
                 # Neutral wording: on install this defers the write, but on the master
                 # removal path the deletes ARE issued and only the confirm is deferred.
@@ -458,17 +452,6 @@ class BackupEgressReconciler:
                 self._warn.fib_unreadable = True
             return None
         self._warn.fib_unreadable = False
-
-        routes = {}
-        for line in table.splitlines():
-            parts = line.split()
-            if len(parts) < 2:
-                continue
-            try:
-                net = ipaddress.ip_network(parts[0], strict=False)
-            except ValueError:
-                continue
-            routes.setdefault(net, parts[1])
         return routes
 
     @staticmethod

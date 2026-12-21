@@ -18,8 +18,8 @@ BpfCapture.
 import logging
 import subprocess
 
+from . import routeprobe
 from .constants import LOGGER_NAME
-from .routeprobe import route_fields
 
 LOG = logging.getLogger(LOGGER_NAME)
 SUBPROC_TIMEOUT = 5
@@ -89,11 +89,12 @@ def ifconfig_inet_cidr(iface):
     return res.stdout if res is not None and res.returncode == 0 else None
 
 
-def netstat_routes_inet():
-    """`netstat -rn -f inet` stdout -- the IPv4 routing table as text -- or None if it
-    could not run or exited non-zero. Not quiet: a launch failure is logged here."""
+def inet_routes():
+    """The IPv4 routing table as {network: gateway} (`netstat -rn -f inet`, read by
+    routeprobe.inet_routes), or None if netstat could not run or exited non-zero. Not
+    quiet: a launch failure is logged here."""
     res = run([NETSTAT, "-rn", "-f", "inet"])
-    return res.stdout if res is not None and res.returncode == 0 else None
+    return routeprobe.inet_routes(res.stdout) if res is not None and res.returncode == 0 else None
 
 
 def ngctl(*args, stdin=None):
@@ -118,7 +119,7 @@ def route_get(dest):
     routeprobe.route_fields), or None if route could not run or exited non-zero (no
     route: an empty table exits non-zero). Not quiet: a launch failure is logged here."""
     res = run([ROUTE, _ROUTE_NUMERIC, "get", _ROUTE_INET, dest])
-    return route_fields(res.stdout) if res is not None and res.returncode == 0 else None
+    return routeprobe.route_fields(res.stdout) if res is not None and res.returncode == 0 else None
 
 
 def sysctl(name):

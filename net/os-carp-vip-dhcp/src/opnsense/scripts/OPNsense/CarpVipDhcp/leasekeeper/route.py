@@ -92,8 +92,6 @@ _DEFAULT = "default"
 # tick; only a stuck probe reaches this ceiling.
 DEFAULT_UNREADABLE_ROLE_STRIKES = 3
 
-_GATEWAY_FIELD = "gateway:"  # the field label parsed from `route get` output
-
 
 # ---- /sbin/route helpers (stateless; wrap syscmd.route_command; shared by both reconcilers) ----
 
@@ -533,11 +531,7 @@ class DefaultRouteReconciler:
         -- the common, quiet steady state on a backup -- rather than an error; a
         genuinely stuck route op is surfaced by the install/withdraw confirm, not
         by second-guessing this read."""
-        out = route_get(_DEFAULT)
-        if out is None:
+        fields = route_get(_DEFAULT)
+        if fields is None:
             return None
-        for line in out.splitlines():
-            stripped = line.strip()
-            if stripped.startswith(_GATEWAY_FIELD):
-                return stripped[len(_GATEWAY_FIELD):].strip() or None
-        return None
+        return fields.get("gateway") or None

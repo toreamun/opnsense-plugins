@@ -256,14 +256,10 @@ class BackupEgressReconciler:
         not active locally, so it resolves via the real interface, not lo0 -- the
         recommended VIP gateway is not caught. Never cached: a transient route-get failure
         must not permanently disable the guard, so the caller defers on None and re-checks."""
-        out = route_get(gateway)
-        if out is None:
+        fields = route_get(gateway)
+        if fields is None:
             return None   # could not determine -> caller defers rather than routing blind
-        for line in out.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("interface:"):
-                return stripped.split(":", 1)[1].strip() == "lo0"
-        return False
+        return fields.get("interface") == "lo0"
 
     def _derive_peer(self, iface):
         """The other host of a point-to-point (/30 or /31) subnet on `iface` = the

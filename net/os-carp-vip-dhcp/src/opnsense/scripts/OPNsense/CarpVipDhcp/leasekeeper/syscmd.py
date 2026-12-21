@@ -19,6 +19,7 @@ import logging
 import subprocess
 
 from .constants import LOGGER_NAME
+from .routeprobe import route_fields
 
 LOG = logging.getLogger(LOGGER_NAME)
 SUBPROC_TIMEOUT = 5
@@ -113,11 +114,11 @@ def route_command(command, dest, gateway=None):
 
 
 def route_get(dest):
-    """`route -n get -inet <dest>` stdout -- the route to `dest` as `field: value` lines --
-    or None if it could not run or exited non-zero (no route: an empty table exits
-    non-zero). Not quiet: a launch failure is logged here."""
+    """The route to `dest` as {field: value} (`route -n get -inet <dest>`, read by
+    routeprobe.route_fields), or None if route could not run or exited non-zero (no
+    route: an empty table exits non-zero). Not quiet: a launch failure is logged here."""
     res = run([ROUTE, _ROUTE_NUMERIC, "get", _ROUTE_INET, dest])
-    return res.stdout if res is not None and res.returncode == 0 else None
+    return route_fields(res.stdout) if res is not None and res.returncode == 0 else None
 
 
 def sysctl(name):

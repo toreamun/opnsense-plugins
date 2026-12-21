@@ -7,9 +7,10 @@ A FakeRoute stands in for /sbin/route, /usr/bin/netstat and /sbin/ifconfig
 that idempotent / observe / off paths issue no mutation.
 
 Tests reach into private state by design; comments over per-test docstrings."""
-# pylint: disable=missing-function-docstring
+# pylint: disable=protected-access, missing-function-docstring
 import pytest
 
+from leasekeeper import backup_egress as backup_egress_module
 from leasekeeper.backup_egress import BackupEgressConfig, BackupEgressForm
 from leasekeeper.route import RouteCommand
 from fakes import GW, fake_route
@@ -356,6 +357,21 @@ def test_backup_egress_rejects_own_ip_gateway(lk, monkeypatch, caplog):
         rec.reconcile_backup_egress(False)
     assert "0.0.0.0/1" not in fake.routes
     assert any("own address" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("fields, own", [
+    ({"interface": "lo0"}, True),           # this node's own address
+    ({"interface": "vtnet0"}, False),       # a real next hop on any other interface
+    ({"gateway": "192.0.2.1"}, False),      # no interface line: not shown to be own
+    (None, None),                           # route get failed: unknown, the caller defers
+])
+def test_only_a_route_via_lo0_marks_the_gateway_as_own(lk, monkeypatch, fields, own):
+    # Faked at the operation (syscmd.route_get), not at the argv: the reconciler reads
+    # fields, whatever text route(8) printed.
+    rec, _ = _backup(lk, monkeypatch, "enforce", backup_egress=_becfg(gateway="192.0.2.1"))
+    monkeypatch.setattr(backup_egress_module, "route_get", lambda _dest: fields)
+
+    assert rec._gateway_is_own("192.0.2.1") is own
 
 
 def test_backup_egress_derive_peer_on_31(lk, monkeypatch):

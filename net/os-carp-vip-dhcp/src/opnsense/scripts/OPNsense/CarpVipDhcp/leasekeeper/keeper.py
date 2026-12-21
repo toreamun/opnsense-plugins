@@ -745,7 +745,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 try:
                     self._hb()
                 except Exception:  # pylint: disable=broad-exception-caught
-                    pass
+                    pass   # the error above is logged; the next pass writes the heartbeat again
                 self._sleep(LOOP_ERROR_BACKOFF)
 
         # shutdown: relinquish an owned default unless we are the CARP master, so a

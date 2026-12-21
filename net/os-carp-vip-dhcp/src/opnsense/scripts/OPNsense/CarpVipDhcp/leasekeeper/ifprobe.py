@@ -64,7 +64,7 @@ def carrier_up(ifconfig_text):
 
 
 def iface_ipv4(ifconfig_text):
-    """(address, prefixlen) of the first IPv4 in `ifconfig -f inet:cidr <iface> inet`
+    """(address, bits) of the first IPv4 in `ifconfig -f inet:cidr <iface> inet`
     text ('inet A.B.C.D/NN ...'), or None when the text is missing or has no valid inet
     address with a prefix length.
 
@@ -77,13 +77,13 @@ def iface_ipv4(ifconfig_text):
     toks = ifconfig_text.split()
     for i, tok in enumerate(toks):
         if tok == "inet" and i + 1 < len(toks):
-            addr, slash, bits = toks[i + 1].partition("/")
+            addr, slash, bits_text = toks[i + 1].partition("/")
             if not slash:
                 return None            # not the -f inet:cidr form -> no prefix length
             try:
-                prefixlen = int(bits)
+                bits = int(bits_text)
                 ipaddress.IPv4Address(addr)   # IPv4 only: reject an inet6 slipping through
             except ValueError:
                 return None
-            return (addr, prefixlen) if 0 <= prefixlen <= 32 else None
+            return (addr, bits) if 0 <= bits <= 32 else None
     return None

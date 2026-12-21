@@ -69,7 +69,7 @@ def test_take_link_return_edge(lk):
 def _gate_keeper(lk, carrier):
     """Unbound keeper with a stubbed carrier probe and recorded acquire calls."""
     k = _keeper(lk)
-    k._ensure_sniffer = lambda: None
+    k._ensure_capture = lambda: None
     k.acquired = []
     k._dhcp.acquire = lambda rip: (k.acquired.append(rip), False)[1]
     k._iface_link_up = lambda: carrier
@@ -113,7 +113,7 @@ def _failing_acquire_keeper(lk, monkeypatch, carrier=True):
     k._defroute = rec
     rec.reconcile = lambda is_master, bound, gateway: k.events.append(("route", is_master, bound))
     k._probe_carp_master = lambda: None
-    k._ensure_sniffer = lambda: None
+    k._ensure_capture = lambda: None
     k._iface_link_up = lambda: carrier
     k._dhcp.acquire = lambda rip: False
     k._wait_for_link_return = lambda secs: (k.events.append(("wait", secs)), False)[1]
@@ -162,7 +162,7 @@ def test_a_demotion_during_the_acquire_is_no_failure_and_starts_no_backoff(lk, m
     del k._dhcp.acquire                                   # the real acquire again
     k._dhcp._tried_reboot = True                          # straight to DORA
     k._dhcp._is_backup = lambda: True
-    k._dhcp._ensure_sniffer = lambda: None
+    k._dhcp._ensure_capture = lambda: None
     sent = []
     k._dhcp._send_dhcp = lambda *a, **kw: sent.append(a)
 
@@ -180,7 +180,7 @@ def test_a_later_acquire_the_server_leaves_unanswered_is_a_failure_again(lk, mon
     k = _failing_acquire_keeper(lk, monkeypatch)
     del k._dhcp.acquire
     k._dhcp._tried_reboot = True
-    k._dhcp._ensure_sniffer = lambda: None
+    k._dhcp._ensure_capture = lambda: None
     k._dhcp._send_dhcp = lambda *a, **kw: None
     k._dhcp._wait_for_dhcp_reply = lambda *a, **kw: None     # the server stays silent
     no_pauses(monkeypatch, lk)                               # the DORA's own retry pauses
@@ -551,7 +551,7 @@ def test_sigusr2_edge_drives_default_route_reconcile(lk):
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
 
-    k._signals.request_recheck_role()          # what the CARP syshook's SIGUSR2 sets
+    k._signals.request_role_recheck()          # what the CARP syshook's SIGUSR2 sets
     k._wait_and_serve(1)
     assert rec.calls == [(True, True, "100.64.4.1")]   # reconciled on the failover edge
     assert probes["n"] == 1                             # one shared probe feeds poll + reconcile
@@ -662,7 +662,7 @@ def test_a_demotion_seen_by_an_exchange_outlives_a_failed_probe(lk, monkeypatch)
     roles = iter([True, False])                         # then unreadable
     k._probe_carp_master = lambda: next(roles, None)
     sent = []
-    monkeypatch.setattr(k._dhcp, "_ensure_sniffer", lambda: None)
+    monkeypatch.setattr(k._dhcp, "_ensure_capture", lambda: None)
     monkeypatch.setattr(k._dhcp, "_send_dhcp", lambda mtype, *_a, **_kw: sent.append(mtype))
     monkeypatch.setattr(k._dhcp, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
     no_pauses(monkeypatch, lk)

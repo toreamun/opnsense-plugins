@@ -82,10 +82,10 @@ def test_acquire_reboot_first_then_dora(lk):
 
 def test_absorb_reply_floors_lease(lk):
     # A tiny (or spoofed) opt-51 must not drive a tight renew spin: the accepted
-    # lease is floored at MIN_LEASE, while a normal lease passes through.
+    # lease is floored at LEASE_TIME_FLOOR, while a normal lease passes through.
     c = _client(lk)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=1))
-    assert c.binding.lease_secs == lk.MIN_LEASE
+    assert c.binding.lease_secs == lk.LEASE_TIME_FLOOR
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=3600))
     assert c.binding.lease_secs == 3600
 
@@ -237,7 +237,7 @@ def test_failed_dora_clears_unconfirmed_offer(lk):
     # maintain loop reads a set yiaddr as bound and would then renew -- and the
     # route reconciler install a default for -- a lease that was never confirmed.
     c = _client(lk)
-    c._ensure_sniffer = lambda: None
+    c._ensure_capture = lambda: None
     replies = iter([
         _reply(lk, lk.OFFER, "100.64.4.7", router="100.64.4.1"),  # OFFER
         _reply(lk, lk.NAK, lease=None),                     # REQUEST -> NAK
@@ -254,7 +254,7 @@ def test_failed_dora_after_offer_timeout_clears_yiaddr(lk, monkeypatch):
     # a REQUEST that simply times out cannot leave a phantom bound yiaddr either.
     no_pauses(monkeypatch, lk)
     c = _client(lk)
-    c._ensure_sniffer = lambda: None
+    c._ensure_capture = lambda: None
     calls = {"n": 0}
 
     def reply(_want, _timeout, *_a):
@@ -279,7 +279,7 @@ def test_renew_keeps_lease_router_when_ack_omits_option3(lk):
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
     assert c.binding.lease_router == "100.64.4.1"
 
-    c._ensure_sniffer = lambda: None
+    c._ensure_capture = lambda: None
     c._wait_for_dhcp_reply = lambda _want, _timeout, *a: _reply(lk, lk.ACK, "100.64.4.7")   # same lease, no opt 3
     assert c.renew() is True
     assert c.binding.lease_router == "100.64.4.1"
@@ -337,7 +337,7 @@ def test_renew_nak_forgets_binding(lk):
     # REBINDing an address the server refused. Hints stay for the re-DORA (expire()).
     c = _client(lk)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
-    c._ensure_sniffer = lambda: None
+    c._ensure_capture = lambda: None
     c._wait_for_dhcp_reply = lambda _want, _timeout, *a: _reply(lk, lk.NAK, lease=None)
 
     assert c.renew() is False
@@ -357,7 +357,7 @@ def test_renew_nak_forgets_binding(lk):
     (30, 0, False),      # 0 turns the rule off
 ])
 def test_temporary_lease_is_judged_on_the_server_value(lk, lease, minimum, temporary):
-    # The server's own option 51, not the MIN_LEASE floor (a 30 s offer is floored to
+    # The server's own option 51, not the LEASE_TIME_FLOOR floor (a 30 s offer is floored to
     # 60 s once absorbed, so the floored value could never be "shorter than 60").
     c = _client(lk, min_lease_time=minimum)
     rx = _reply(lk, lk.OFFER, "192.168.100.10", **{**_BOOTSTRAP, "lease": lease})
@@ -631,7 +631,7 @@ def test_release_carries_secs_zero(lk, monkeypatch):
 def test_a_zero_lease_time_is_floored_not_replaced_by_the_default(lk):
     c = _client(lk, min_lease_time=0)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=0))
-    assert c.binding.lease_secs == lk.MIN_LEASE
+    assert c.binding.lease_secs == lk.LEASE_TIME_FLOOR
 
 
 def test_an_ack_without_a_usable_lease_time_says_so_once(lk, caplog):
@@ -881,7 +881,7 @@ def test_a_stop_during_a_pause_between_attempts_ends_the_exchange_within_a_secon
             raise OSError("no buffer space")
     monkeypatch.setattr(c, "_send_dhcp", send)
     monkeypatch.setattr(c, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
-    monkeypatch.setattr(c, "_should_stop", lambda: clock["now"] >= stop_at[0])
+    monkeypatch.setattr(c, "_is_stopping", lambda: clock["now"] >= stop_at[0])
 
     run = {"discover": lambda: c._discover("192.0.2.10"),
            "request": lambda: c._request_offer("192.0.2.10"),

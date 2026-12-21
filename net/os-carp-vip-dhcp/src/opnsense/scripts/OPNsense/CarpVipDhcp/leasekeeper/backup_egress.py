@@ -11,7 +11,7 @@ import logging
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
+from .constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
 from .route import DefaultRouteMode, RouteCommand, _log_at, _route
 from .syscmd import iface_inet, inet_routes, route_get
 from .util import _UNSET, _RateLimit
@@ -83,7 +83,7 @@ _SPLIT_PREFIXES = ("0.0.0.0/1", "128.0.0.0/1")
 _DEFAULT_NET = ipaddress.ip_network("0.0.0.0/0")
 
 # Point-to-point prefix lengths a backup-egress peer can be derived from unambiguously.
-_PTP_PREFIXLENS = (30, 31)
+_PTP_BITS = (30, 31)
 
 
 class BackupEgressReconciler:
@@ -103,7 +103,7 @@ class BackupEgressReconciler:
         self._mode = DefaultRouteMode.coerce(mode)
         self._cfg = backup_egress or BackupEgressConfig()
         self._last_backup_desired = _UNSET
-        self._backup_heartbeat = _RateLimit(RECONCILE_HEARTBEAT_INTERVAL)
+        self._backup_steady_log = _RateLimit(RECONCILE_LOG_INTERVAL)
         self._valid_prefixes = None            # cached validated prefixes (warn-once via the cache)
         self._backup_installed_gws = set()     # gateways our prefixes are confirmed at (ownership)
         self._warn = _WarnGates()              # rising-edge one-shot warn flags
@@ -268,13 +268,13 @@ class BackupEgressReconciler:
         if info is None:
             self._warn_unresolved("backup egress: cannot read an IPv4 address on %s", iface)
             return None
-        own, prefixlen = info
-        if prefixlen not in _PTP_PREFIXLENS:
+        own, bits = info
+        if bits not in _PTP_BITS:
             self._warn_unresolved("backup egress: %s is /%d, not a point-to-point /30 or /31 "
                                   "-- the peer is not unique, set an explicit gateway",
-                                  iface, prefixlen)
+                                  iface, bits)
             return None
-        net = ipaddress.ip_network(f"{own}/{prefixlen}", strict=False)
+        net = ipaddress.ip_network(f"{own}/{bits}", strict=False)
 
         # The peer is the other host of the /30 or /31 (the one that is not us).
         return next((str(host) for host in net.hosts() if str(host) != own), None)
@@ -353,7 +353,7 @@ class BackupEgressReconciler:
         if not route_set:
             return
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._backup_heartbeat)(
+            _log_at(changed, self._backup_steady_log)(
                 "[observe] would route backup egress via %s (%s)", gateway, " ".join(route_set))
             return
         have = self._fib_routes()
@@ -376,7 +376,7 @@ class BackupEgressReconciler:
 
         if not pending:
             if not collisions:
-                _log_at(changed, self._backup_heartbeat)(
+                _log_at(changed, self._backup_steady_log)(
                     "backup egress via %s (%s)", gateway, " ".join(route_set))
             return
 
@@ -391,7 +391,7 @@ class BackupEgressReconciler:
         # did not happen: the reconcile master path uses the default, the shutdown
         # boundary passes "keeper stopping".
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._backup_heartbeat)(
+            _log_at(changed, self._backup_steady_log)(
                 "[observe] would remove backup egress (%s)", " ".join(removal_set))
             return
         have = self._fib_routes()
@@ -413,7 +413,7 @@ class BackupEgressReconciler:
         self._note_backup_collisions(collisions, None)
         if not present:
             self._prune_backup_ownership(have, removal_set)   # nothing of ours here -> drop stale gws
-            _log_at(changed, self._backup_heartbeat)("no backup egress (%s)", reason)
+            _log_at(changed, self._backup_steady_log)("no backup egress (%s)", reason)
             return
 
         for prefix in present:

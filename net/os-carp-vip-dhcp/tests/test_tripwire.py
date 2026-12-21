@@ -18,7 +18,7 @@ def test_a_stub_of_an_existing_private_name_and_a_scratch_attribute_are_allowed(
     k = _keeper(lk)
     k._probe_carp_master = lambda: True       # an existing method: a real stub
     k.events = []                             # the test's own scratch attribute
-    k._dhcp._ensure_sniffer = lambda: None    # a component of the keeper
+    k._dhcp._ensure_capture = lambda: None    # a component of the keeper
     assert k._probe_carp_master() is True
 
 

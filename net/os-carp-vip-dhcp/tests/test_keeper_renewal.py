@@ -69,7 +69,7 @@ def test_acquire_clears_renew_asap(lk, monkeypatch):
     # would immediately renew the just-acquired lease -- a redundant vMAC transmit.
     k = _keeper(lk, vhid=254)
     k._role._renew_asap = True
-    monkeypatch.setattr(k, "_ensure_sniffer", lambda: None)
+    monkeypatch.setattr(k, "_ensure_capture", lambda: None)
     monkeypatch.setattr(k, "_iface_link_up", lambda: True)
     monkeypatch.setattr(k._dhcp, "acquire", lambda *a, **kw: True)   # DORA succeeds
     monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
@@ -81,7 +81,7 @@ def test_acquire_clears_renew_asap(lk, monkeypatch):
 def test_acquire_step_asks_for_the_wait_that_fits(lk, monkeypatch):
     # No carrier: hold for the link (no backoff growth). A failed DORA: back off.
     k = _keeper(lk, vhid=254)
-    monkeypatch.setattr(k, "_ensure_sniffer", lambda: None)
+    monkeypatch.setattr(k, "_ensure_capture", lambda: None)
     monkeypatch.setattr(k, "_iface_link_up", lambda: False)
     assert k._acquire_step() is _UnboundWait.HOLD
 

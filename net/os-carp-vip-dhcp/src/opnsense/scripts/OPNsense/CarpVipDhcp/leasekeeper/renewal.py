@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .constants import HB_REFRESH, LOGGER_NAME, Phase, REBIND_POLL_STEP, REBIND_PROGRESS_INTERVAL
+from .constants import HEARTBEAT_REFRESH, LOGGER_NAME, Phase, REBIND_POLL_STEP, REBIND_PROGRESS_INTERVAL
 from .util import _clock_at, _jittered
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -24,7 +24,7 @@ LOG = logging.getLogger(LOGGER_NAME)
 class RenewalHooks:
     """What the pass needs from the keeper. stopping() is read each time it is called:
     a signal can set the flag between any two steps of the pass."""
-    stopping: Callable[[], bool]
+    is_stopping: Callable[[], bool]
     wait_and_serve: Callable[[float], bool]           # the interruptible sleep; False on a stop
     tick: Callable[..., object]              # the maintenance tick (its result is not used here)
     role_tick: Callable[[], object]          # poll the CARP role and commit a change
@@ -44,7 +44,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
 
     def _wait_for_t1(self, secs):
         """Sleep up to secs while holding a lease, rewriting the heartbeat every
-        HB_REFRESH so a healthy keeper never looks stale (leases can be hours and
+        HEARTBEAT_REFRESH so a healthy keeper never looks stale (leases can be hours and
         the CARP demotion hook only sees heartbeat freshness). Returns False early
         on stop, and when the sleep took a lease of its own (a follow): `secs` was
         the old lease's T1, and the caller's next pass times the new one. The wait
@@ -52,20 +52,20 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         sleep that a wake-up cuts short moves it."""
         deadline = time.monotonic() + secs
         acks = self._dhcp.acks_taken
-        while time.monotonic() < deadline and not self._hooks.stopping():
+        while time.monotonic() < deadline and not self._hooks.is_stopping():
             if self._role.take_renew():
                 # Return as if T1 elapsed: the caller renews right away, which
                 # re-teaches upstream DHCP-snooping state after a master change.
                 self._renewed_early = True
-                return not self._hooks.stopping()
+                return not self._hooks.is_stopping()
 
-            if not self._hooks.wait_and_serve(min(HB_REFRESH, deadline - time.monotonic())):
+            if not self._hooks.wait_and_serve(min(HEARTBEAT_REFRESH, deadline - time.monotonic())):
                 return False
             if self._dhcp.acks_taken != acks:
                 return False
 
             self._hooks.tick()
-        return not self._hooks.stopping()
+        return not self._hooks.is_stopping()
 
     def run(self):
         """Maintain a held lease: wait until T1 then RENEW; on failure REBIND until
@@ -89,7 +89,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         # A pending early renew (a promotion, a network-change check) is taken before the
         # wait: with T1 already past on the lease clock, the wait loop would not run. Not
         # on a stop: the latch stays, and the wait returns at once.
-        self._renewed_early = not self._hooks.stopping() and self._role.take_renew()
+        self._renewed_early = not self._hooks.is_stopping() and self._role.take_renew()
         if not self._renewed_early and not self._wait_for_t1(max(0.0, t1_in)):
             return
 
@@ -146,7 +146,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         rebinds = 0
         progress_at = time.monotonic() + REBIND_PROGRESS_INTERVAL
         acks = self._dhcp.acks_taken
-        while not self._hooks.stopping():
+        while not self._hooks.is_stopping():
             remaining = rebind_deadline - time.monotonic()
 
             # Jittered: both nodes have identical lease timers and would otherwise
@@ -176,7 +176,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
                 return
             progress_at = self._rebind_progress(progress_at, rebind_deadline)
 
-        if self._hooks.stopping():
+        if self._hooks.is_stopping():
             return   # the lease is still valid: a stop is not an expiry
         LOG.error("%s (%s since the renewal began) -- re-acquiring (back to %s)",
                   self._give_up_reason(deadlines), self._dhcp.round.summary(), Phase.DORA)
@@ -243,7 +243,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
             self._log_lease_revoked(phase)
             return True
         self._hooks.role_tick()
-        return self._hooks.stopping() or self._role.was_master is False
+        return self._hooks.is_stopping() or self._role.was_master is False
 
     def _log_lease_revoked(self, phase):
         """A RENEW or REBIND (the Phase) drew a DHCPNAK: renew() has already

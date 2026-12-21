@@ -21,9 +21,9 @@ def _client(lk, id_opts=None, on_changed=None, min_lease_time=0, is_backup=None)
     c = lk.DhcpClient(None, CHADDR_STR, CHADDR_STR,
                       lk.ClientOptions(tuple(id_opts or []), min_lease_time=min_lease_time),
                       hooks=lk.DhcpHooks(
-                          should_stop=lambda: False,
+                          is_stopping=lambda: False,
                           is_backup=is_backup or (lambda: False),
-                          ensure_sniffer=lambda: None,
+                          ensure_capture=lambda: None,
                           on_changed_address=on_changed or (lambda *a: False)))
     c.sent = []
     c._send_dhcp = lambda mtype, extra, ciaddr="0.0.0.0", **_kw: c.sent.append((mtype, extra, ciaddr))
@@ -55,7 +55,7 @@ def _follow_keeper(lk, tmp_path, **kw):
         keeper.fired.append(ip)
         return True
     keeper._follow._follow_update = _rec_follow_update
-    keeper._follow._hb_mismatch = lambda got, want: None
+    keeper._follow._publish_mismatch = lambda got, want: None
     keeper._dhcp.release = lambda *a: None
     return keeper
 

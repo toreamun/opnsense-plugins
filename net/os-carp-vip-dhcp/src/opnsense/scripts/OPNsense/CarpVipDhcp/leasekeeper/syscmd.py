@@ -89,7 +89,7 @@ def ifconfig(iface=None, *, quiet=True):
 
 
 def iface_inet(iface):
-    """(address, prefixlen) of the first IPv4 address on `iface`, or None if ifconfig
+    """(address, bits) of the first IPv4 address on `iface`, or None if ifconfig
     could not run, exited non-zero or shows no such address. Runs `ifconfig -f
     inet:cidr <iface> inet`, so the address prints as A.B.C.D/NN (a direct prefix
     length) instead of the default hex netmask, and ifprobe.iface_ipv4 reads it. Not

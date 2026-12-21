@@ -21,7 +21,7 @@ CGNAT_GW = "100.64.4.1"   # the production case: a 100.64/10 single-IP CGNAT WAN
 class FakeRoute:  # pylint: disable=too-many-instance-attributes
     """In-memory stand-in for /sbin/route + /usr/bin/netstat + /sbin/ifconfig: a
     dest->nexthop table (dest 'default' or a CIDR), a verb log, and per-interface
-    (addr, prefixlen) for backup-egress peer derivation. `gw` is the default's
+    (addr, bits) for backup-egress peer derivation. `gw` is the default's
     nexthop, kept as a property so the default-route tests read it unchanged."""
 
     def __init__(self, initial=None, *, broken=(), lying=(), none=(),  # pylint: disable=too-many-arguments
@@ -33,7 +33,7 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
         self.broken = set(broken)  # verbs that fail with a genuine (non-benign) error
         self.lying = set(lying)    # verbs that exit 0 but do NOT mutate the FIB
         self.none = set(none)      # verbs whose run() could not launch at all (returns None)
-        self.ifaces = dict(ifaces or {})   # iface -> (addr, prefixlen)
+        self.ifaces = dict(ifaces or {})   # iface -> (addr, bits)
         self.netstat_fails = netstat_fails  # netstat -rn exits non-zero (unreadable table)
         self.local_ips = set(local_ips)     # addresses a `route get` resolves to lo0 (own IPs)
 
@@ -108,8 +108,8 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
         info = self.ifaces.get(iface)
         if info is None:
             return self._reply(1, "", f"ifconfig: interface {iface} does not exist")
-        addr, prefixlen = info
-        body = f"{iface}: flags=8843<UP>\n\tinet {addr}/{prefixlen} broadcast 0.0.0.0\n"
+        addr, bits = info
+        body = f"{iface}: flags=8843<UP>\n\tinet {addr}/{bits} broadcast 0.0.0.0\n"
         return self._reply(0, body)
 
     @staticmethod

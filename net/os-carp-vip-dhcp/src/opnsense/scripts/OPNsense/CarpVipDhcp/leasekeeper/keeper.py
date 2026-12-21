@@ -16,9 +16,9 @@ from .capture_bpf import BpfCapture
 from .carp import RoleWatcher, _carp_master
 from .constants import (
     LOGGER_NAME,
-    ACK, BootpOp, ExitCode, HB_REFRESH, LEASE_PULSE_INTERVAL, LINK_KICK_DEBOUNCE,
+    ACK, BootpOp, ExitCode, HEARTBEAT_REFRESH, LEASE_PULSE_INTERVAL, LINK_KICK_DEBOUNCE,
     LINK_POLL_STEP, LOOP_ERROR_BACKOFF, Phase, REDORA_MAX,
-    REDORA_MIN, RFC2131_MIN_MESSAGE, SNIFFER_RETRY, SNIFFER_WARMUP)
+    REDORA_MIN, RFC2131_MIN_MESSAGE, CAPTURE_RETRY, CAPTURE_WARMUP)
 from .codec import dhcp_options_check
 from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks, _fmt_client_id, _identity_options
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
@@ -151,16 +151,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             ClientOptions(tuple(id_opts), tuple(send_opts), tuple(request_codes),
                           min_lease_time=min_lease_time),
             hooks=DhcpHooks(
-                should_stop=lambda: self._signals.stopping,
+                is_stopping=lambda: self._signals.stopping,
                 is_backup=self._role.poll_is_backup,
-                ensure_sniffer=self._ensure_sniffer,
+                ensure_capture=self._ensure_capture,
                 on_changed_address=self._on_changed_address))
 
         # A configuration error stops all DHCP (_config_error_step); logged here.
         problem, size = dhcp_options_check(id_opts, send_opts, request_codes)
         self._config_error = config_error or problem
 
-        # (got, want, acks_taken) of a refused address, kept in the heartbeat (_hb_mismatch).
+        # (got, want, acks_taken) of a refused address, kept in the heartbeat (_publish_mismatch).
         self._mismatch = None
 
         if self._config_error is not None:
@@ -174,7 +174,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # follow bookkeeping; drives the client via adopt()/release()/expire().
         self._follow = FollowPolicy(
             request_ip, follow, self._dhcp,
-            hooks=FollowHooks(hb_mismatch=self._hb_mismatch, dispatch=self._dispatch_follow_update,
+            hooks=FollowHooks(on_refused_address=self._publish_mismatch, dispatch=self._dispatch_follow_update,
                               renew=self._role.request_renew),
             net=NetConfig(vip_bits, wan_gateway or None))
 
@@ -215,7 +215,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         self._wake_w.setblocking(False)
 
     # ---- capture (resilient) ----
-    def _ensure_sniffer(self):
+    def _ensure_capture(self):
         if not self._capture.alive():
             LOG.warning("DHCP-reply capture down on %s -- (re)starting", self._cfg.iface)
             if not self._capture.start():
@@ -297,7 +297,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     def _hb(self):
         """Rewrite the heartbeat file from the current state (format: heartbeat.py).
         A refused address (enforce) stays as the MISMATCH line until a later ACK is
-        adopted or the node is a confirmed backup; see _hb_mismatch."""
+        adopted or the node is a confirmed backup; see _publish_mismatch."""
         if self._mismatch is not None:
             got, want, acks = self._mismatch
             if self._dhcp.acks_taken == acks and self._role.was_master is not False:
@@ -339,7 +339,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return None
         return self._dhcp.binding.yiaddr
 
-    def _hb_mismatch(self, got, want):
+    def _publish_mismatch(self, got, want):
         """The server handed another address than the reservation (enforce): the CARP
         hook and the status banner read MISMATCH from the heartbeat file, so it stays
         there through every later heartbeat until an ACK is adopted. In enforce mode an
@@ -584,15 +584,15 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         wakes the loop so it exits at once."""
         self._signals.request_stop()
 
-    def trigger_nudge(self):
+    def request_nudge(self):
         """Request an immediate ARP nudge (SIGUSR1 / configd action). Flag only;
         no network I/O in signal context."""
         self._signals.request_nudge()
 
-    def recheck_carp_role(self):
+    def request_role_recheck(self):
         """Re-check the CARP role now (SIGUSR2 from the CARP syshook) instead of
         waiting for the next ~30s poll. Flag only."""
-        self._signals.request_recheck_role()
+        self._signals.request_role_recheck()
 
     # ---- main loop / sleeps ----
 
@@ -617,7 +617,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         end = time.monotonic() + secs
         next_link_poll = time.monotonic()
         while time.monotonic() < end and not self._signals.stopping:
-            if self._signals.take_recheck_role():
+            if self._signals.take_role_recheck():
                 # A CARP transition just fired (kernel -> devd -> rc.syshook.d/carp
                 # -> SIGUSR2); re-check the role now so a backup->master keeper
                 # nudges + renews immediately instead of at the next ~30s poll, and
@@ -709,8 +709,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # Start the packet capture, retrying forever: a keeper must self-heal, not
         # die, if the interface is briefly unavailable at startup.
         while not self._signals.stopping and not self._capture.start():
-            LOG.warning("capture start failed -- retrying in %ds", SNIFFER_RETRY)
-            self._sleep_unless_stopped(SNIFFER_RETRY)
+            LOG.warning("capture start failed -- retrying in %ds", CAPTURE_RETRY)
+            self._sleep_unless_stopped(CAPTURE_RETRY)
 
         # eth-src matters for L2 debugging but only when it differs from the chaddr.
         ethsrc = f", eth-src {self._cfg.eth_src}" if self._cfg.eth_src != self._cfg.chaddr else ""
@@ -732,7 +732,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                  self._cfg.chaddr, ethsrc, _fmt_client_id(self._dhcp.client_id), extras,
                  self._follow.target or "any")
         self._role.seed_initial_role()
-        time.sleep(SNIFFER_WARMUP)
+        time.sleep(CAPTURE_WARMUP)
 
         while not self._signals.stopping:
             # The keeper must NEVER die on a bad DHCP state: catch any unexpected
@@ -768,7 +768,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return ExitCode.CONFIG
         if not self._capture.start():
             return ExitCode.BACKEND
-        time.sleep(SNIFFER_WARMUP)
+        time.sleep(CAPTURE_WARMUP)
         ok = self._dhcp.dora(self._follow.target)
         LOG.info("DHCP claim %s -> %s", self._cfg.chaddr, self._dhcp.binding.yiaddr if ok else "FAIL")
         if ok:
@@ -792,7 +792,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         unknown here (see DhcpClient.deadlines)."""
         self._dhcp.binding.acquired_at = None
         self._maintenance_tick(master=False)
-        self._wait_and_serve(HB_REFRESH, poll_link=False)
+        self._wait_and_serve(HEARTBEAT_REFRESH, poll_link=False)
 
     def _config_error_step(self, role):
         """A keeper with a configuration error sends no DHCP, on either node: it
@@ -800,7 +800,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the default route), so the banner shows the cause. It holds no lease, so a
         master withdraws its default as on any lost lease."""
         self._maintenance_tick(master=role)
-        self._wait_and_serve(HB_REFRESH, poll_link=False)
+        self._wait_and_serve(HEARTBEAT_REFRESH, poll_link=False)
 
     def _maintain_step(self):
         """One iteration of the maintain loop. Returns to run() (which loops again)
@@ -883,7 +883,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         """A pass over the held lease (renewal.BoundLeasePass), its hooks bound to this
         keeper's methods now: a test that replaced one of them is seen by this pass."""
         return BoundLeasePass(self._dhcp, self._role, RenewalHooks(
-            stopping=lambda: self._signals.stopping,
+            is_stopping=lambda: self._signals.stopping,
             wait_and_serve=self._wait_and_serve,
             tick=self._maintenance_tick,
             role_tick=self._role_tick,
@@ -908,7 +908,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         otherwise try one acquire. Returns the wait that should follow before the next
         attempt (an _UnboundWait or None); the caller runs it with
         _apply_unbound_wait after it has withdrawn the default of a node left unbound."""
-        self._ensure_sniffer()  # a dead sniffer would silently fail every DORA
+        self._ensure_capture()  # a dead capture would silently fail every DORA
         self._hb()  # active but not holding yet -> publish bound=-
 
         # (The default-route withdraw for the unbound state is in _maintain_step,

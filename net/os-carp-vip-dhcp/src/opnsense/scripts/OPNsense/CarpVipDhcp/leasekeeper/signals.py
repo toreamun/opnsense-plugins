@@ -10,7 +10,7 @@ class _SignalFlags:
     """The only shared state a signal handler may write, behind a tiny protocol
     that makes the safe usage the only usage.
 
-    A signal handler (request_stop / request_nudge / request_recheck_role) runs
+    A signal handler (request_stop / request_nudge / request_role_recheck) runs
     on the MAIN thread, between bytecodes; the single safe thing it does is flip
     one of these booleans to True -- one bytecode, hence atomic w.r.t. signal
     delivery (never torn), and independent of the others. The maintain loop
@@ -37,7 +37,7 @@ class _SignalFlags:
         """Ask for an immediate ARP nudge (SIGUSR1 handler)."""
         self._nudge = True
 
-    def request_recheck_role(self):
+    def request_role_recheck(self):
         """Ask for a CARP-role re-check (SIGUSR2 handler)."""
         self._recheck_role = True
 
@@ -65,7 +65,7 @@ class _SignalFlags:
         pending, self._nudge = self._nudge, False
         return pending
 
-    def take_recheck_role(self):
+    def take_role_recheck(self):
         """Whether a CARP-role re-check was requested; clears it (loop only)."""
         pending, self._recheck_role = self._recheck_role, False
         return pending

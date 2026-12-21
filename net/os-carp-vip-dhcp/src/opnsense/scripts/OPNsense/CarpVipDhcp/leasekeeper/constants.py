@@ -120,7 +120,7 @@ def mtype_name(code):
 
 
 # Bound for joining the capture backend's reader thread on stop: a stuck
-# reader/sniffer is left to exit on its own rather than hang the main thread.
+# reader/capture is left to exit on its own rather than hang the main thread.
 THREAD_JOIN_TIMEOUT = 2
 
 # Options we ask the server to include on every DISCOVER/REQUEST (RFC 2132 option
@@ -146,7 +146,7 @@ MAX_REQUEST_BYTES = 1500
 RFC2131_MIN_MESSAGE = 576
 
 # Timing / retry tunables (seconds unless noted).
-HB_REFRESH = 30            # rewrite the heartbeat at least this often while holding a lease
+HEARTBEAT_REFRESH = 30            # rewrite the heartbeat at least this often while holding a lease
 DEFAULT_LEASE = 3600       # fallback lease time if the server sends none
 DORA_ATTEMPTS = 5          # DISCOVER and REQUEST attempts per acquire
 REBOOT_ATTEMPTS = 2        # INIT-REBOOT REQUEST attempts before falling back to a full DISCOVER
@@ -173,8 +173,8 @@ LINK_KICK_DEBOUNCE = 8     # min seconds between link-return re-DORA kicks (damp
 # never demoted mid-acquire; far below the operator-facing STALE/MAX_AGE thresholds.
 DEMOTE_GRACE = 45
 
-SNIFFER_RETRY = 5          # wait before retrying a failed packet-sniffer start
-SNIFFER_WARMUP = 0.5       # let the capture thread attach before the first send
+CAPTURE_RETRY = 5          # wait before retrying a failed packet-capture start
+CAPTURE_WARMUP = 0.5       # let the capture thread attach before the first send
 LOOP_ERROR_BACKOFF = 10    # wait after an unexpected main-loop error before retrying
 
 # Logging rate limits (seconds).
@@ -188,14 +188,14 @@ LEASE_PULSE_INTERVAL = 3600    # emit a throttled "lease healthy" INFO pulse at 
 # throttles the per-tick "still the same" heartbeat so it does not dominate the log
 # file (which is written at DEBUG regardless of the GUI view level) and churn the
 # rotation, flushing real events out of the retained backups.
-RECONCILE_HEARTBEAT_INTERVAL = 300
+RECONCILE_LOG_INTERVAL = 300
 
 # How often the enforce reconciler re-asserts an already-correct default via
 # `route change` (a zebra-resync safety net; see DefaultRouteReconciler._reassert).
 # A CARP promotion re-asserts at once and covers the common case (a real WAN flap
 # demotes the CARP role, so recovery rides the promotion); this only bounds the
 # residual case -- a desync that never moved the CARP role -- to at most one
-# interval of stale advertising. Checked every HB_REFRESH tick, and idempotent (no
+# interval of stale advertising. Checked every HEARTBEAT_REFRESH tick, and idempotent (no
 # redistribute flap when already in sync), so a short interval is nearly free.
 DEFAULT_RESYNC_INTERVAL = 60
 
@@ -207,9 +207,9 @@ FOLLOW_RETRY_DEADLINE = 120  # re-drive follow_update if we are not restarted wi
 T1_FACTOR = 0.5            # renew at this fraction of the lease (RFC default)
 T2_FACTOR = 0.875          # rebind by this fraction of the lease (RFC default)
 MIN_T1 = 30                # floor for the renew timer (very short leases)
-MIN_LEASE = 2 * MIN_T1     # floor for an accepted lease time, so a tiny (even hostile) opt-51 can't spin renews
+LEASE_TIME_FLOOR = 2 * MIN_T1     # floor for an accepted lease time, so a tiny (even hostile) opt-51 can't spin renews
 
-# A lease shorter than this (the server's own option 51, before the MIN_LEASE floor) is
+# A lease shorter than this (the server's own option 51, before the LEASE_TIME_FLOOR floor) is
 # temporary and ignored: a cable modem hands out such a stop-gap lease while it starts.
 # Configurable per keeper (minlease); 0 turns it off.
 MIN_LEASE_TIME_DEFAULT = 60

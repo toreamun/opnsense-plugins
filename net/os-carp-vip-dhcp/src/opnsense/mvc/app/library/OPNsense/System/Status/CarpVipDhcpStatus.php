@@ -44,13 +44,13 @@ class CarpVipDhcpStatus extends AbstractStatus
     // A healthy keeper rewrites its heartbeat every ~30s; the largest legitimate
     // gap is a failed acquire and its backoff, a few minutes at worst. 600s
     // reliably means a stalled daemon (the CARP hook uses the same limit).
-    private const STALE = 600;
+    private const HEARTBEAT_STALE_SECS = 600;
     // Only alert once a problem has persisted this long, to ride out restarts.
-    private const GRACE = 300;
+    private const ALERT_GRACE_SECS = 300;
     // How long the gateway may go without answering ARP before we call the return
     // path blackholed. The keeper nudges every ~120s; 600s = several missed
     // replies. Only judged once the gateway has answered at least once (arpok>0).
-    private const ARP_STALE = 600;
+    private const ARP_REPLY_STALE_SECS = 600;
 
     public function __construct()
     {
@@ -93,7 +93,7 @@ class CarpVipDhcpStatus extends AbstractStatus
         }
 
         // Debounce against the wall clock (survives irregular polling): record
-        // when the problem was first seen, alert only once it outlasts GRACE.
+        // when the problem was first seen, alert only once it outlasts ALERT_GRACE_SECS.
         // This also rides out the normal acquire/re-acquire window, where the
         // keeper legitimately publishes bound=- (which reads as "not holding").
         $now = time();
@@ -102,7 +102,7 @@ class CarpVipDhcpStatus extends AbstractStatus
             @file_put_contents(self::STATE_FILE, (string)$now);
             return;
         }
-        if ($now - $since < self::GRACE) {
+        if ($now - $since < self::ALERT_GRACE_SECS) {
             return;
         }
 
@@ -159,7 +159,7 @@ class CarpVipDhcpStatus extends AbstractStatus
             return gettext('no heartbeat');
         }
         $epoch = (int)explode(' ', $content)[0];
-        if ($epoch <= 0 || (time() - $epoch) > self::STALE) {
+        if ($epoch <= 0 || (time() - $epoch) > self::HEARTBEAT_STALE_SECS) {
             return gettext('daemon stalled (no fresh heartbeat)');
         }
         if (strpos($content, 'MISMATCH') !== false) {
@@ -236,7 +236,7 @@ class CarpVipDhcpStatus extends AbstractStatus
     /**
      * The keeper holds its lease -- but if it is also driving ARP nudges and the
      * gateway, having answered before (arpok>0), has since gone silent for
-     * ARP_STALE, the return path is likely blackholed. That is the flagship
+     * ARP_REPLY_STALE_SECS, the return path is likely blackholed. That is the flagship
      * failure mode the nudge exists to prevent, and it is otherwise invisible on
      * the dashboard (CARP still masters, the lease is still held). We ignore
      * arpok==0 (never seen): freshly acquired, or a NIC that drops the unicast
@@ -261,7 +261,7 @@ class CarpVipDhcpStatus extends AbstractStatus
             return null;
         }
         $arpok = (int)$m[1];
-        if ($arpok > 0 && (time() - $arpok) > self::ARP_STALE) {
+        if ($arpok > 0 && (time() - $arpok) > self::ARP_REPLY_STALE_SECS) {
             return gettext('gateway stopped answering ARP (return path may be blackholed)');
         }
         return null;

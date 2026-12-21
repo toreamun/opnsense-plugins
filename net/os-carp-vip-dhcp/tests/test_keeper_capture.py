@@ -1,4 +1,4 @@
-"""The keeper's capture callbacks: ARP replies, the sniffer filter and restart."""
+"""The keeper's capture callbacks: ARP replies, the capture filter and restart."""
 # pylint: disable=protected-access, missing-function-docstring
 import types
 
@@ -28,11 +28,11 @@ def test_arp_reply_stamps_reachability_and_logs(lk, caplog):
     assert any("ARP reply from 100.64.4.1" in r.getMessage() for r in caplog.records)
 
 
-def test_sniffer_filter_is_static(lk):
+def test_capture_filter_is_static(lk):
     # A fixed BPF boundary: DHCP + ARP replies (nudge reachability), no lease
     # dependence; the clauses repeat under `vlan 0` (802.1Q priority-tagged
     # replies), untagged first because libpcap's `vlan` shifts every later offset.
-    assert lk.SNIFFER_FILTER == ("(udp and (port 67 or port 68)) or (arp and arp[6:2] = 2)"
+    assert lk.CAPTURE_FILTER == ("(udp and (port 67 or port 68)) or (arp and arp[6:2] = 2)"
                                  " or (vlan 0 and ((udp and (port 67 or port 68)) or (arp and arp[6:2] = 2)))")
 
 
@@ -52,12 +52,12 @@ def test_promisc_ignored_when_nudge_disabled(lk, caplog):
     assert any("ARP nudge is disabled" in r.getMessage() for r in caplog.records)
 
 
-def test_ensure_sniffer_logs_when_restart_fails(lk, monkeypatch, caplog):
+def test_ensure_capture_logs_when_restart_fails(lk, monkeypatch, caplog):
     # A restart that does not take must not read as success (the "(re)starting"
     # warning precedes it): the persistent-failure ERROR makes it explicit.
     keeper = _keeper(lk)
     keeper._capture = types.SimpleNamespace(alive=lambda: False, start=lambda: False)
     monkeypatch.setattr(lk.time, "sleep", lambda *_a: None)
     with caplog.at_level("ERROR", logger="lease-keeper"):
-        keeper._ensure_sniffer()
+        keeper._ensure_capture()
     assert any("capture restart failed" in r.getMessage() for r in caplog.records)

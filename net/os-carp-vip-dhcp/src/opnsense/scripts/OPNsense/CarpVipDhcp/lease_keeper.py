@@ -40,7 +40,7 @@ Security posture (this daemon parses untrusted WAN traffic as root):
   * Follow mode never rewrites the CARP VIP from a single ACK: the new address
     is validated (plausibility, routability class, expected server) and
     rate-throttled against flap/spoof storms (see FollowPolicy.on_changed_address).
-  * A parse error in the sniffer callback is dropped (debug-logged).
+  * A parse error in the capture thread callback is dropped (debug-logged).
 
 Cooperating with ISP access-network policing (DHCP snooping, Dynamic ARP
 Inspection, IP source guard, per-subscriber MAC limits): the lease stays on the
@@ -426,12 +426,12 @@ def _handle_signals(keeper):
     # suppression that is then flagged as useless where the attributes do exist.
     def _sig_arp_nudge(*_):
         # Operator-requested immediate ARP nudge (configd action / kill -USR1).
-        keeper.trigger_nudge()
+        keeper.request_nudge()
     signal.signal(getattr(signal, "SIGUSR1"), _sig_arp_nudge)
 
     def _sig_carp(*_):
         # CARP transition (rc.syshook.d/carp/50-carpvipdhcp sends SIGUSR2).
-        keeper.recheck_carp_role()
+        keeper.request_role_recheck()
     signal.signal(getattr(signal, "SIGUSR2"), _sig_carp)
 
 

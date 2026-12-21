@@ -112,9 +112,9 @@ def test_sigusr2_flag_rechecks_carp_role_within_a_second(lk):
     keeper._role.poll()   # first observation: records backup
     assert keeper._role._renew_asap is False
 
-    keeper._signals.request_recheck_role()       # what the SIGUSR2 handler sets on a CARP event
+    keeper._signals.request_role_recheck()       # what the SIGUSR2 handler sets on a CARP event
     keeper._wait_and_serve(1)   # services the flag -> re-check -> transition
-    assert keeper._signals.take_recheck_role() is False   # loop already drained it
+    assert keeper._signals.take_role_recheck() is False   # loop already drained it
     assert keeper._role._renew_asap is True     # backup->master: renew early
     assert keeper._nudge.last_nudge > 0         # and nudge immediately
 
@@ -143,9 +143,9 @@ def test_probe_glitch_falls_back_to_last_known_role(lk, monkeypatch):
 def test_promotion_wakes_passive_sleep(lk, monkeypatch):
     # A CARP promotion during a sleep returns _wait_and_serve early (via the
     # _renew_asap the role recheck sets), so a promoted passive backup starts its
-    # acquire/renew at once instead of waiting out HB_REFRESH.
+    # acquire/renew at once instead of waiting out HEARTBEAT_REFRESH.
     k = _keeper(lk, vhid=254)
-    k._signals.request_recheck_role()              # SIGUSR2 pending (CARP transition)
+    k._signals.request_role_recheck()              # SIGUSR2 pending (CARP transition)
 
     def role_tick(*_a, **_kw):
         # Model the became-master branch of _poll_carp_role faithfully: it both arms
@@ -212,7 +212,7 @@ def test_role_is_read_after_a_capture_restart(lk, monkeypatch, exchange):
     role = {"backup": False}
     c, sent = _unanswered_client(lk, monkeypatch, [True])
     c._is_backup = lambda: role["backup"]
-    c._ensure_sniffer = lambda: role.update(backup=True)
+    c._ensure_capture = lambda: role.update(backup=True)
     if exchange == "renew":
         c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
         assert c.renew() is False
@@ -225,7 +225,7 @@ def test_stop_during_the_role_probe_sends_nothing(lk, monkeypatch):
     # The probe runs ifconfig: a stop that arrives meanwhile counts before the send.
     stop = {"now": False}
     c, sent = _unanswered_client(lk, monkeypatch, [True])
-    c._should_stop = lambda: stop["now"]
+    c._is_stopping = lambda: stop["now"]
     c._is_backup = lambda: bool(stop.update(now=True))
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
 

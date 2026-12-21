@@ -1,5 +1,5 @@
 """The heartbeat file: one status line the keeper rewrites at least every
-HB_REFRESH seconds. This module owns its format; the readers are status.py
+HEARTBEAT_REFRESH seconds. This module owns its format; the readers are status.py
 (_HB_TOKENS), the system status banner (CarpVipDhcpStatus.php) and the CARP
 eligibility hook (rc.carp_service_status.d), so a token added or changed here
 must be added or changed there too; tests/test_heartbeat_readers.py feeds them what

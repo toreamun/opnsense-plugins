@@ -28,7 +28,7 @@ collapsed onto one boolean flag -- converges quietly rather than raising.
 import logging
 from enum import StrEnum
 
-from .constants import DEFAULT_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
+from .constants import DEFAULT_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_LOG_INTERVAL
 from .syscmd import route_command, route_get
 from .util import _UNSET, _RateLimit, _sane_ipv4
 
@@ -110,20 +110,20 @@ def _route(command, dest, gateway=None):
     return res
 
 
-def _log_at(changed, heartbeat):
+def _log_at(changed, steady_log):
     """Pick the log callable for a desired-state confirmation. A state change
-    logs at INFO the first time the state is entered, and re-arms the heartbeat
+    logs at INFO the first time the state is entered, and re-arms the throttle
     so the identical DEBUG repeat does not fire on the very next tick. An
-    unchanged repeat logs at DEBUG at most once per RECONCILE_HEARTBEAT_INTERVAL
+    unchanged repeat logs at DEBUG at most once per RECONCILE_LOG_INTERVAL
     (proof the reconciler is alive and its decision); the ticks in between are
     dropped, so a steady node does not fill the log file with a per-tick
-    heartbeat and churn the rotation. `heartbeat` is the deciding reconciler's own
+    line and churn the rotation. `steady_log` is the deciding reconciler's own
     throttle -- the 0/0 and backup-egress decisions pass separate ones so the two
     do not interfere."""
     if changed:
-        heartbeat.reset()
+        steady_log.reset()
         return LOG.info
-    ok, _ = heartbeat.take()
+    ok, _ = steady_log.take()
     return LOG.debug if ok else _drop
 
 
@@ -273,7 +273,7 @@ class DefaultRouteReconciler:
         # Throttle for the unchanged steady-state DEBUG heartbeat, so a quiet
         # backup/master does not log its (identical) decision every tick and churn
         # the log rotation. A change re-arms it (see _log_at).
-        self._heartbeat = _RateLimit(RECONCILE_HEARTBEAT_INTERVAL)
+        self._steady_log = _RateLimit(RECONCILE_LOG_INTERVAL)
 
         # Zebra-resync decision (see _reassert / request_resync): a CARP promotion
         # drives an immediate re-assert, and a periodic gate bounds the residual case
@@ -409,17 +409,17 @@ class DefaultRouteReconciler:
         gateway, so there is nothing to install -- state ownership positively
         instead of returning silently."""
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._heartbeat)("[observe] default already via %s -- would own", gateway)
+            _log_at(changed, self._steady_log)("[observe] default already via %s -- would own", gateway)
         else:
-            _log_at(changed, self._heartbeat)("owning default via %s", gateway)
+            _log_at(changed, self._steady_log)("owning default via %s", gateway)
 
     def _confirm_no_default(self, changed, reason):
         """Steady-state no-default heartbeat: there is correctly no default to
         hold (backup / no lease / liveness-gated)."""
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._heartbeat)("[observe] no default held (%s) -- as wanted", reason)
+            _log_at(changed, self._steady_log)("[observe] no default held (%s) -- as wanted", reason)
         else:
-            _log_at(changed, self._heartbeat)("no default held (%s)", reason)
+            _log_at(changed, self._steady_log)("no default held (%s)", reason)
 
     def _on_unknown_role(self):
         """An unreadable (is_master is None) probe: do not install when unsure,
@@ -456,8 +456,8 @@ class DefaultRouteReconciler:
 
     def _install(self, changed, gateway, replacing=None):
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._heartbeat)("[observe] would install default via %s%s", gateway,
-                                              "" if replacing is None else f" (replacing {replacing})")
+            _log_at(changed, self._steady_log)("[observe] would install default via %s%s", gateway,
+                                               "" if replacing is None else f" (replacing {replacing})")
             return
 
         # Replace atomically with `route change`, not delete-then-add. A bench
@@ -484,8 +484,8 @@ class DefaultRouteReconciler:
 
     def _withdraw(self, changed, current, reason):
         if self._mode == DefaultRouteMode.OBSERVE:
-            _log_at(changed, self._heartbeat)("[observe] would withdraw default (currently via %s) -- %s",
-                                              current, reason)
+            _log_at(changed, self._steady_log)("[observe] would withdraw default (currently via %s) -- %s",
+                                               current, reason)
             return
         _route(RouteCommand.DELETE, _DEFAULT)
 

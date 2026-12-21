@@ -492,7 +492,7 @@ def test_reconcile_heartbeat_throttle_cycle(lk, monkeypatch, caplog):
         rec.reconcile(True, True, GW)        # within the window -> suppressed
         assert _levels_for(caplog, "would install default") == ["INFO"]
 
-        rec._heartbeat._deadline = 0         # the heartbeat window has elapsed
+        rec._steady_log._deadline = 0         # the steady-log window has elapsed
         rec.reconcile(True, True, GW)        # -> a single DEBUG heartbeat
         assert _levels_for(caplog, "would install default") == ["INFO", "DEBUG"]
 

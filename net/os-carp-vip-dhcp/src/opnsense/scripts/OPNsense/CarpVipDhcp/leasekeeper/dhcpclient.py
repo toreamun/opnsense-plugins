@@ -12,7 +12,7 @@ from typing import Callable
 from .constants import (
     LOGGER_NAME,
     ACK, ATTEMPT_BACKOFF_CAP, BROADCAST_FLAG, CLIENT_ID_MAC, DEFAULT_LEASE, DhcpOpt, DhcpOptName,
-    DORA_ATTEMPTS, HTYPE_ETHERNET, IPV4_BROADCAST, MIN_LEASE, MIN_T1, NAK, OFFER, Phase,
+    DORA_ATTEMPTS, HTYPE_ETHERNET, IPV4_BROADCAST, LEASE_TIME_FLOOR, MIN_T1, NAK, OFFER, Phase,
     REBIND_MARGIN, REBOOT_ATTEMPTS, RENEW_ATTEMPTS, RENEW_TIMEOUT, REPLY_LOG_INTERVAL, REPLY_TIMEOUT,
     SEND_RETRY_DELAY, SendMsgType, T1_FACTOR, T2_FACTOR, TimingSource)
 from .util import _jittered, _mask_to_bits, _new_xid, _RateLimit, _sane_ipv4, mac2raw
@@ -166,14 +166,14 @@ class ClientOptions:
 @dataclass(frozen=True)
 class DhcpHooks:
     """The policy hooks the caller injects into DhcpClient, grouped so the
-    follow/keeper policy (not the protocol engine) owns them: should_stop aborts
+    follow/keeper policy (not the protocol engine) owns them: is_stopping aborts
     a sequence mid-flight, is_backup (True only on a confirmed CARP backup) ends it
-    before its next send, ensure_sniffer guarantees the capture is live before a
+    before its next send, ensure_capture guarantees the capture is live before a
     send, and on_changed_address(got, rx, phase, release_on_enforce) -> bool
     adjudicates an ACK whose address differs from the expected one."""
-    should_stop: Callable[[], bool]
+    is_stopping: Callable[[], bool]
     is_backup: Callable[[], bool]
-    ensure_sniffer: Callable[[], None]
+    ensure_capture: Callable[[], None]
     on_changed_address: Callable[[str | None, DhcpReply, Phase, bool], bool]
 
 
@@ -184,7 +184,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     machinery. It does NOT own the packet capture: sends travel through the
     injected capture backend, and the capture owner hands xid-matched replies
     to feed(). Policy stays with the caller through the injected DhcpHooks
-    (should_stop / is_backup / ensure_sniffer / on_changed_address; see that type)."""
+    (is_stopping / is_backup / ensure_capture / on_changed_address; see that type)."""
 
     def __init__(self, capture, chaddr, eth_src, options: ClientOptions, *, hooks: DhcpHooks):
         self._capture = capture
@@ -206,9 +206,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         # The Parameter Request List: Request Options first, then the keeper's own.
         self._prl = request_list(options.request_codes)
 
-        self._should_stop = hooks.should_stop
+        self._is_stopping = hooks.is_stopping
         self._is_backup = hooks.is_backup
-        self._ensure_sniffer = hooks.ensure_sniffer
+        self._ensure_capture = hooks.ensure_capture
         self._on_changed = hooks.on_changed_address
 
         self._min_lease_time = options.min_lease_time   # 0 = off; see is_temporary
@@ -236,7 +236,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.ended_as_backup = False   # the last acquire ended because this node is a backup
         self.acks_taken = 0            # ACKs adopted as lease state (a refused address is not)
 
-        self._rx = None                # latest DhcpReply snapshot (set via feed(), sniffer thread)
+        self._rx = None                # latest DhcpReply snapshot (set via feed(), capture thread)
         self._reply_ready = threading.Event()
 
     def send_options_summary(self):
@@ -255,7 +255,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
     def feed(self, rx):
         """Hand a first-party (xid-matched) DhcpReply to the waiting sequence.
-        Called on the sniffer thread; a lone ref-assign plus the event set. A
+        Called on the capture thread; a lone ref-assign plus the event set. A
         temporary lease (see is_temporary) is no answer and is dropped here, so it
         never replaces a real answer still waiting to be read.
 
@@ -286,7 +286,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
     def _send_dhcp(self, mtype, extra, ciaddr="0.0.0.0"):
         # ciaddr is set for RENEW/REBIND (the client already owns the address);
-        # the broadcast flag stays on so the reply is reliably captured by the sniffer.
+        # the broadcast flag stays on so the reply is reliably captured by the capture thread.
         self._answered = False
         self._awaiting = True   # until the reply wait ends (see feed)
         try:
@@ -319,14 +319,14 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         return secs
 
     def _cut_short(self, phase):
-        """Asked right before every send of an exchange (after _ensure_sniffer, which can
+        """Asked right before every send of an exchange (after _ensure_capture, which can
         take a second): True on a stop, or once this node is a confirmed CARP backup. The
         role can change during the reply waits, and a backup that keeps retrying sends from
         the MAC the new master now uses. An unreadable role does not end the exchange."""
-        if self._should_stop():
+        if self._is_stopping():
             return True
         if not self._is_backup():
-            return self._should_stop()   # again: the probe takes time too
+            return self._is_stopping()   # again: the probe takes time too
         LOG.info("CARP backup now -- no further DHCP %s attempts", phase)
         self.ended_as_backup = True
         return True
@@ -338,7 +338,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         ATTEMPT_BACKOFF_CAP. The next attempt's _cut_short then ends the exchange; a
         demotion waits for that check, which probes the CARP role, once per attempt."""
         end = time.monotonic() + secs
-        while (left := end - time.monotonic()) > 0 and not self._should_stop():
+        while (left := end - time.monotonic()) > 0 and not self._is_stopping():
             time.sleep(min(1.0, left))
 
     def _wait_for_dhcp_reply(self, want, timeout, phase, for_addr=None) -> DhcpReply | None:
@@ -346,7 +346,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         DhcpReply on a match OR on a DHCPNAK (the caller checks rx.mtype == NAK
         to tell them apart -- a NAK ends the attempt, a match proceeds), or None
         on timeout. Returning the snapshot avoids re-reading self._rx (set by the
-        sniffer thread) after the wait. phase / for_addr give the NAK log the
+        capture thread) after the wait. phase / for_addr give the NAK log the
         operator's actual context (which exchange, which address was refused)."""
         rx = None
         try:
@@ -362,7 +362,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         """The body of _wait_for_dhcp_reply. On the monotonic clock: a wall clock that
         steps (an NTP step after boot) must not stretch or cut the wait."""
         end = time.monotonic() + timeout
-        while time.monotonic() < end and not self._should_stop():
+        while time.monotonic() < end and not self._is_stopping():
             self._reply_ready.clear()
             self._reply_ready.wait(min(1.0, max(0.05, end - time.monotonic())))
 
@@ -391,7 +391,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         """True when rx offers a lease shorter than the minimum lease time: a stop-gap
         lease (a cable modem hands one out from 192.168.100.1 while it starts), which
         must never move the VIP or become the VIP's lease. Judged on the server's own
-        option 51, before the MIN_LEASE floor; a NAK, or a reply without option 51,
+        option 51, before the LEASE_TIME_FLOOR floor; a NAK, or a reply without option 51,
         is not temporary. Logged once until a real lease is absorbed."""
         if (rx.mtype == NAK or not self._min_lease_time or rx.lease is None
                 or rx.lease >= self._min_lease_time):
@@ -408,7 +408,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         -- the one place that knows which DhcpReply fields carry lease state.
         gateway + mask are what the Parameter Request List asks for; keep them for
         logging + the cross-subnet follow decision. The lease time is floored at
-        MIN_LEASE so a server (or a spoofed ACK) offering a 1-second lease cannot
+        LEASE_TIME_FLOOR so a server (or a spoofed ACK) offering a 1-second lease cannot
         drive the renew loop into a tight broadcast/CPU spin. fresh_bind: this ACK
         is a new binding (a DORA/adopt), not a renew of the held lease.
 
@@ -439,7 +439,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             self._no_lease_logged = False
 
         lease = default_lease if rx.lease is None else rx.lease
-        self.binding.lease_secs = max(lease, MIN_LEASE)
+        self.binding.lease_secs = max(lease, LEASE_TIME_FLOOR)
         self.binding.t1_server, self.binding.t2_server = rx.t1, rx.t2
         self.binding.router = rx.router or self.binding.router
         self.binding.mask_bits = _mask_to_bits(rx.subnet_mask) or self.binding.mask_bits
@@ -523,7 +523,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         offered address and server. False on NAK/timeout/stop."""
         extra = [(DhcpOptName.REQUESTED_ADDR, request_ip)] if request_ip else []
         for attempt in range(1, DORA_ATTEMPTS + 1):
-            self._ensure_sniffer()
+            self._ensure_capture()
             if self._cut_short(Phase.DORA):
                 return False
             self._rx = None
@@ -555,7 +555,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         goes through the on_changed_address policy hook."""
         sent_at = None   # the lease counts from the first REQUEST (RFC 2131 4.4.5)
         for attempt in range(1, DORA_ATTEMPTS + 1):
-            self._ensure_sniffer()   # an interface flap between OFFER and here would leave us deaf
+            self._ensure_capture()   # an interface flap between OFFER and here would leave us deaf
             if self._cut_short(Phase.DORA):
                 return False
             self._rx = None
@@ -608,7 +608,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         extra = [(DhcpOptName.REQUESTED_ADDR, request_ip)]
         sent_at = None
         for attempt in range(1, REBOOT_ATTEMPTS + 1):
-            self._ensure_sniffer()
+            self._ensure_capture()
             if self._cut_short(Phase.REBOOT):
                 return False
             self._rx = None
@@ -647,7 +647,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         reply is waited for past it: its ciaddr would name a lease that has run out."""
         # RENEWING/REBINDING (RFC 2131 4.3.2): ciaddr identifies the lease, so
         # server_id AND requested_addr MUST NOT be set in either state. We always
-        # broadcast (the co-resident non-promiscuous sniffer needs the reply
+        # broadcast (the co-resident non-promiscuous capture needs the reply
         # broadcast), so any server may answer, which is fine for a single-server
         # ISP WAN. `rebind` is still load-bearing: it picks the log label AND
         # (via the `phase` it sets) relaxes the expected-server check in the
@@ -664,7 +664,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         expiry_at = deadlines[2] if deadlines is not None else None
         sent_at = None
         for attempt in range(1, RENEW_ATTEMPTS + 1):
-            self._ensure_sniffer()
+            self._ensure_capture()
             if self._cut_short(phase):
                 self.round.active = False   # a stop or a backup spell ends the round
                 return False

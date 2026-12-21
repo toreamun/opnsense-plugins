@@ -42,13 +42,13 @@
 
     // Matches the health banner's staleness ceiling: a keeper rewrites its
     // heartbeat every ~30s, so an age past this means a stalled/dead daemon.
-    const STALE_MAX_AGE = 600;
+    const HEARTBEAT_STALE_SECS = 600;
 
     function hbAgeCell(age) {
         if (age === null || age === undefined) {
             return '<span class="text-muted">-</span>';
         }
-        let cls = age > STALE_MAX_AGE ? ' class="text-danger"' : '';
+        let cls = age > HEARTBEAT_STALE_SECS ? ' class="text-danger"' : '';
         return '<span' + cls + '>' + fmtAge(age) + '</span>';
     }
 
@@ -245,7 +245,7 @@
         }
         // A stalled keeper's last word is not the state now: the CARP event hook or a
         // stop may have removed the rewrite since. Never show it as active.
-        if (k.hb_age > STALE_MAX_AGE) {
+        if (k.hb_age > HEARTBEAT_STALE_SECS) {
             return line + '</small><small class="text-warning">'
                 + "{{ lang._('not known, the keeper has stalled') }}" + '</small>';
         }

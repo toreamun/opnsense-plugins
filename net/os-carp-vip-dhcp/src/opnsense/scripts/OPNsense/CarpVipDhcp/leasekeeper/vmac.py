@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import NamedTuple
 
-from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
+from .constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
 from .ifprobe import carp_roles
 from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, _UnreadableRole, _log_at
 from .syscmd import ifconfig, kmod_load, kldstat_module, ngctl
@@ -363,7 +363,7 @@ class VmacEgress:
                           _static_refusal(mac, vhid, shared_iface))
         self._run = _Runtime()
         self._unreadable = _UnreadableRole(DEFAULT_UNREADABLE_ROLE_STRIKES)
-        self._heartbeat = _RateLimit(RECONCILE_HEARTBEAT_INTERVAL)
+        self._steady_log = _RateLimit(RECONCILE_LOG_INTERVAL)
         self._retry = _RateLimit(BUILD_RETRY_INTERVAL)   # re-armed by each failed build
 
     def status(self):
@@ -570,7 +570,7 @@ class VmacEgress:
         if state in _HEALTHY:
             _clear_marker(self._t.node)
             what = "rewriting the source MAC to " + self._t.mac if state is VmacState.BUILT else "native"
-            _log_at(changed, self._heartbeat)("vmac egress on %s: %s", self._t.iface, what)
+            _log_at(changed, self._steady_log)("vmac egress on %s: %s", self._t.iface, what)
             return
         if not changed:
             return

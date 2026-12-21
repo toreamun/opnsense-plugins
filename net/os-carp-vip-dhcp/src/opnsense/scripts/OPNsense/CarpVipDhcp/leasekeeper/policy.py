@@ -43,7 +43,7 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
 
         self.last_nudge = 0.0          # epoch of the last sent nudge (0 = never)
 
-        # Reachability: the sniffer stamps last_reply when the gateway answers
+        # Reachability: the capture thread stamps last_reply when the gateway answers
         # a nudge (a lone atomic float write); the status page surfaces its age.
         self.last_reply = 0.0          # epoch of the gateway's last ARP reply (0 = none)
         self._logged_gw = None                # last nudge target we logged (log again on change)
@@ -160,12 +160,12 @@ class NetConfig:
 @dataclass(frozen=True)
 class FollowHooks:
     """FollowPolicy's injected side-effect seams, grouped so the system coupling
-    stays out of this decision module: hb_mismatch(got, want) records an address the
+    stays out of this decision module: on_refused_address(got, want) records an address the
     server granted that is not the target (the heartbeat's MISMATCH line),
     dispatch(old, new, gw_args) drives the configd CARP-VIP rewrite, and renew()
     asks for an early renew (to confirm a changed network). Their return values
     are ignored (fire-and-forget)."""
-    hb_mismatch: Callable[[str, str], None]
+    on_refused_address: Callable[[str, str], None]
     dispatch: Callable[[str, str, list], None]
     renew: Callable[[], None]
 
@@ -202,7 +202,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             LOG.info("the VIP's prefix is not in keeper.conf -- it will not follow the lease's subnet mask")
 
         self._dhcp = dhcp
-        self._hb_mismatch = hooks.hb_mismatch
+        self._publish_mismatch = hooks.on_refused_address
         self._dispatch = hooks.dispatch    # configd CARP-VIP rewrite; see FollowHooks
         self._renew = hooks.renew          # early renew, to confirm a changed network
 
@@ -213,7 +213,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         self._state_file = f"/var/run/carpvipdhcp-follow-{_fs_safe(dhcp.chaddr)}"
 
         # A changed ISP address first seen in the PEER's ACK (both HA nodes run
-        # an identical keeper on the same shared chaddr). The sniffer thread
+        # an identical keeper on the same shared chaddr). The capture thread
         # records it via observe() -- a lone atomic ref-assign -- and the main
         # thread consumes it in process_observed().
         self._observed = None
@@ -310,7 +310,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                   "the server still holds %s for another client identity, e.g. after a client-id "
                   "change, until that lease runs out)",
                   phase, rx.server_id, got, self.target, self.target)
-        self._hb_mismatch(got, self.target)
+        self._publish_mismatch(got, self.target)
         if release_on_enforce:
             self._dhcp.release(got, rx.server_id)
 
@@ -522,7 +522,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
     def process_observed(self):
         """Adopt an address change first seen in the PEER's DHCP ACK (same shared
-        chaddr) without waiting for our own renewal timer. The sniffer only
+        chaddr) without waiting for our own renewal timer. The capture thread only
         records the observation; the follow itself runs here on the main thread,
         through the same hardening/throttle as a first-party ACK. This collapses
         the follow window that would otherwise leave the two nodes on different

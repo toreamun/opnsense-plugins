@@ -86,7 +86,7 @@ _DHCP_ARP_CLAUSE = f"(udp and (port {DHCP_SERVER_PORT} or port {DHCP_CLIENT_PORT
 # (VID 0, see codec._ether_payload) is accepted like its untagged twin. libpcap's
 # `vlan` keyword shifts the offsets of everything after it by the 4-byte tag, so
 # the untagged clauses must come first.
-SNIFFER_FILTER = f"{_DHCP_ARP_CLAUSE} or (vlan 0 and ({_DHCP_ARP_CLAUSE}))"
+CAPTURE_FILTER = f"{_DHCP_ARP_CLAUSE} or (vlan 0 and ({_DHCP_ARP_CLAUSE}))"
 
 
 def _msg_text(msg) -> str:

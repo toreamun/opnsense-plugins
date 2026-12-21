@@ -96,7 +96,7 @@ def test_own_xid_reply_uses_first_party_path(lk, tmp_path):
 
 
 def test_observed_latest_wins(lk, tmp_path):
-    # Two peer ACKs in quick succession (the sniffer overwrites _observed):
+    # Two peer ACKs in quick succession (the capture thread overwrites _observed):
     # the handler acts on the LATEST address -- the older one is superseded (the
     # shared lease is now the newer address), so dropping it is correct.
     keeper = _observe_keeper(lk, tmp_path)
@@ -140,7 +140,7 @@ def test_process_observed_rejects_wrong_server(lk, tmp_path):
 def test_observed_serviced_by_maintain_loop(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
     keeper._follow._observed = _ack(lk, "100.64.4.60")
-    keeper._wake_loop()   # as the sniffer would -> loop returns at once
+    keeper._wake_loop()   # as the capture thread would -> loop returns at once
     keeper._wait_and_serve(1)
     assert keeper.fired == ["100.64.4.60"]
     assert not _woken(keeper)   # the wake byte was drained -> the loop paces at 1s again
@@ -362,7 +362,7 @@ def test_acquire_with_a_changed_network_keeps_the_confirm_renew(lk, monkeypatch,
     k = _keeper(lk, vhid=254, follow=True, vip_bits=24, wan_gateway="100.64.4.1")
     k._follow._state_file = str(tmp_path / "follow_state")
     k._role._renew_asap = True
-    monkeypatch.setattr(k, "_ensure_sniffer", lambda: None)
+    monkeypatch.setattr(k, "_ensure_capture", lambda: None)
     monkeypatch.setattr(k, "_iface_link_up", lambda: True)
     monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
 
@@ -440,7 +440,7 @@ def test_changed_address_from_the_server_that_last_renewed_is_followed(lk, tmp_p
     keeper = _follow_keeper(lk, tmp_path)
     dhcp = keeper._dhcp
     dhcp._send_dhcp = lambda *a, **k: None
-    dhcp._ensure_sniffer = lambda: None   # no real capture: its failed start waits in real time
+    dhcp._ensure_capture = lambda: None   # no real capture: its failed start waits in real time
     assert _renewed_by(lk, dhcp, "100.64.4.2")            # the ISP moved the lease to .2
     _renewed_by(lk, dhcp, "100.64.4.2", yiaddr="100.64.4.8")
     assert keeper.fired == ["100.64.4.8"]

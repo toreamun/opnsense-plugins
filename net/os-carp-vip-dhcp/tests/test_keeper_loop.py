@@ -12,6 +12,7 @@ from fakes import FakeRoute
 from keeper_helpers import (
     _dhcp_frame,
     _fake_clock,
+    _follow_keeper,
     _ifc,
     _keeper,
     _nudge_keeper,
@@ -799,3 +800,22 @@ def test_a_heartbeat_that_fails_after_a_main_loop_error_is_logged(lk, monkeypatc
 
     (line,) = [r for r in caplog.records if "heartbeat not rewritten" in r.getMessage()]
     assert line.exc_info and "heartbeat bug" in str(line.exc_info[1])
+
+
+@pytest.mark.parametrize("reboot_binds, phase", [(True, "INIT-REBOOT"), (False, "DORA")])
+def test_the_network_check_after_an_acquire_names_the_exchange_that_got_the_lease(lk, monkeypatch, tmp_path,
+                                                                                  reboot_binds, phase):
+    keeper = _follow_keeper(lk, tmp_path)
+    phases = []
+
+    def bind(_request_ip):
+        keeper._dhcp.binding.yiaddr = keeper._follow_policy.target
+        return True
+
+    monkeypatch.setattr(keeper._dhcp, "init_reboot", bind if reboot_binds else lambda _ip: False)
+    monkeypatch.setattr(keeper._dhcp, "dora", bind)
+    monkeypatch.setattr(keeper, "_ensure_capture", lambda: None)
+    monkeypatch.setattr(keeper, "_iface_link_up", lambda: True)
+    monkeypatch.setattr(keeper._follow_policy, "reconcile_network", lambda phase, *_args: phases.append(phase))
+    keeper._acquire_step()
+    assert phases == [phase]

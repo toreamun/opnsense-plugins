@@ -268,6 +268,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.xid = new_xid()
         self.binding = Lease()         # the held (or last-held) DHCP binding
         self._acquire_started = False  # the first acquire tries INIT-REBOOT before a full DISCOVER
+        self.acquired_by = Phase.DORA  # the exchange of the last acquire that got a lease
         self.ended_as_backup = False   # the last acquire ended because this node is a backup
         self.acks_accepted = 0         # ACKs adopted as lease state (a refused address is not)
 
@@ -535,9 +536,11 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             self._acquire_started = True
             if request_ip:
                 if self.init_reboot(request_ip):
+                    self.acquired_by = Phase.INIT_REBOOT
                     return True
                 LOG.info("INIT-REBOOT did not bind %s -- falling back to %s", request_ip, Phase.DORA)
 
+        self.acquired_by = Phase.DORA
         return self.dora(request_ip)
 
     def dora(self, request_ip=None):

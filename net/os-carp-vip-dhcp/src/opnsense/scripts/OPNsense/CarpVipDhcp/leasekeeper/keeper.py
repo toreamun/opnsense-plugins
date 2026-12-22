@@ -958,10 +958,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             self._publish_heartbeat()
             self._maybe_arp_nudge(force=True)
 
-            # A fresh DORA supersedes a pending "renew asap" (e.g. a promotion that landed while
+            # A fresh lease supersedes a pending "renew asap" (e.g. a promotion that landed while
             # unbound): clear it first; the network check may re-arm it to confirm a change.
             self._role.cancel_renew()
-            self._follow_policy.reconcile_network(Phase.DORA, binding.ack_mask_bits, binding.ack_router)
+            self._follow_policy.reconcile_network(self._dhcp.acquired_by, binding.ack_mask_bits, binding.ack_router)
             self._redora_backoff = REDORA_BACKOFF_MIN
 
             # Owning the default is the loop-head reconcile on the next _maintain_step

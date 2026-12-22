@@ -303,6 +303,10 @@ $new_id = \OPNsense\CarpVipDhcp\KeeperFiles::keeperId($new_ip);
 $stop_out = array();
 $stop_rc = 0;
 exec('/usr/local/etc/rc.d/carpvipdhcp stop ' . escapeshellarg($old_id) . ' 2>&1', $stop_out, $stop_rc);
+if ($stop_rc !== 0) {
+    // Not fatal: the new keeper must start either way, or nothing renews the lease.
+    fwrite(STDERR, "keeper stop failed (rc={$stop_rc}): " . implode(' | ', $stop_out) . "\n");
+}
 $start_out = array();
 $start_rc = 0;
 exec('/usr/local/etc/rc.d/carpvipdhcp start ' . escapeshellarg($new_id) . ' 2>&1', $start_out, $start_rc);

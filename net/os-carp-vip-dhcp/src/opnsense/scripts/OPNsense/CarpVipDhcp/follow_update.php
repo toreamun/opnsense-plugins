@@ -151,51 +151,13 @@ if (isset($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'])) {
 }
 
 // 2b. Repoint the WAN gateway on the VIP's interface (the enabled IPv4 entry whose
-// current gateway is old_gw) to the new gateway. Current OPNsense keeps the
-// gateways in its Gateways model (OPNsense/Gateways/gateway_item); an older
-// configuration keeps them in the legacy gateways/gateway_item list. Look in both.
-// A single entry deserializes as one associative array (the same quirk as the
-// VIPs and keepers above), so normalize each to a list first.
-// An explicit monitor address equal to the old gateway moves with it, or dpinger
-// keeps probing the dead address and marks the gateway down. A gateway already on
+// current gateway is old_gw) to the new gateway, with its monitor. A gateway already on
 // new_gw (a retry, or HA sync got there first) still needs routing reapplied below.
 $gw_entry_changed = false;
 $gw_already_moved = false;
-$repoint = function (array &$items) use ($vip_interface, $old_gw, $new_gw, &$gw_entry_changed, &$gw_already_moved) {
-    if (isset($items['@attributes']) || isset($items['gateway']) || isset($items['interface'])) {
-        $items = [$items];
-    }
-    foreach ($items as $gidx => $gw) {
-        if (
-            !is_array($gw) || ($gw['interface'] ?? '') !== $vip_interface
-            || ($gw['ipprotocol'] ?? 'inet') !== 'inet' || ($gw['disabled'] ?? '0') === '1'
-        ) {
-            continue;
-        }
-        if (($gw['gateway'] ?? '') === $old_gw) {
-            $items[$gidx]['gateway'] = $new_gw;
-            if (($gw['monitor'] ?? '') === $old_gw) {
-                $items[$gidx]['monitor'] = $new_gw;
-            }
-            $gw_entry_changed = true;
-        } elseif (($gw['gateway'] ?? '') === $new_gw) {
-            $gw_already_moved = true;
-            // The gateway may have been corrected by hand without its monitor.
-            if (($gw['monitor'] ?? '') === $old_gw) {
-                $items[$gidx]['monitor'] = $new_gw;
-                $gw_entry_changed = true;
-            }
-        }
-    }
-};
 if ($new_gw !== null && $vip_interface !== '') {
-    if (isset($config['OPNsense']['Gateways']['gateway_item'])
-            && is_array($config['OPNsense']['Gateways']['gateway_item'])) {
-        $repoint($config['OPNsense']['Gateways']['gateway_item']);
-    }
-    if (isset($config['gateways']['gateway_item']) && is_array($config['gateways']['gateway_item'])) {
-        $repoint($config['gateways']['gateway_item']);
-    }
+    list($gw_entry_changed, $gw_already_moved) =
+        \OPNsense\CarpVipDhcp\WanGateway::repoint($config, $vip_interface, $old_gw, $new_gw);
     if (!$gw_entry_changed && !$gw_already_moved) {
         fwrite(STDERR, "warning: no enabled IPv4 gateway on {$vip_interface} with address {$old_gw} to repoint\n");
         // A network-only update (same address, no new prefix) has nothing else to do,

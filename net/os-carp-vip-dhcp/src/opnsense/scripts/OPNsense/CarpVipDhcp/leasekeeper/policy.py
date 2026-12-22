@@ -378,6 +378,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         addresses), so its prefix is never changed and its gateway may move without
         a mask."""
         host_vip = self._net.bits == 32
+
         if self._net.shared_iface:
             ref_gw = None
         else:

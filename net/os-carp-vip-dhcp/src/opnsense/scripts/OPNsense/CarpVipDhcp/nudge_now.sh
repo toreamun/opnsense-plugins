@@ -15,8 +15,13 @@ if [ ! -f "${child_pidfile}" ]; then
     exit 0
 fi
 
-if ! pid=$(carpvipdhcp_read_pid "${child_pidfile}"); then
+if ! carpvipdhcp_read_pid "${child_pidfile}" >/dev/null; then
     echo '{"status": "bad_pidfile"}'
+    exit 0
+fi
+
+if ! pid=$(carpvipdhcp_keeper_pid "${child_pidfile}"); then
+    echo '{"status": "not_running"}'    # the keeper died without removing the file
     exit 0
 fi
 

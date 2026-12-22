@@ -75,8 +75,11 @@ carpvipdhcp_start()
         [ -n "${only_keeper_id}" ] && [ "${keeper_id}" != "${only_keeper_id}" ] && continue
         found=1
         sup_pidfile=$(carpvipdhcp_run_file "${keeper_id}" pid)
-        if _keeper_pid "${sup_pidfile}" >/dev/null; then
+        if carpvipdhcp_keeper_pid "${sup_pidfile}" >/dev/null; then
             continue
+        fi
+        if [ -n "${carpvipdhcp_beside_survivors}" ] && _keeper_has_process "${keeper_id}"; then
+            continue    # never a second keeper beside one that survived the stop
         fi
         # The daemon reads its settings from its own keeper.conf record (by id), so no
         # setting -- the DHCP client-id, vendor class or hostname among them -- is on
@@ -123,21 +126,11 @@ _supervisor_pids()
     pgrep -f "^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-" 2>/dev/null
 }
 
-# _keeper_pid <pidfile>: print the pid it holds when that process lives and is the keeper
-# or supervisor the file is named after. An old file may hold the pid of another process.
-_keeper_pid()
-(
-    pid=$(carpvipdhcp_read_pid "$1") || return 1
-    owner=${1##*/}
-    owner=${owner%.pid}
-    owner=${owner%.child}
-    # The supervisor has it in its title, or in -t before its first launch; the keeper in
-    # its --pidfile.
-    case "$(ps -ww -o args= -p "${pid}" 2>/dev/null)" in
-        "daemon: ${owner}["*|*/daemon\ -f\ *" -t ${owner} "*|*keeper.py\ *"/${owner}.child.pid"*) printf '%s' "${pid}" ;;
-        *) return 1 ;;
-    esac
-)
+# True when any process of the keeper with this id lives, also one whose pidfile is lost.
+_keeper_has_process()
+{
+    pgrep -f "(^daemon: |-t |/)${name}-$1([[]| |[.]child[.]pid)" >/dev/null 2>&1
+}
 
 _any_keeper_alive()
 {
@@ -212,8 +205,14 @@ carpvipdhcp_restart()
     # no need to re-branch here. carpvipdhcp_restarting makes stop's message say
     # the stop is part of a restart.
     carpvipdhcp_restarting=1
-    carpvipdhcp_stop || return 1    # never a second keeper beside one that survived
+    if carpvipdhcp_stop; then
+        carpvipdhcp_start
+        return
+    fi
+    # A process survived: the other keepers were stopped and must run again.
+    carpvipdhcp_beside_survivors=1
     carpvipdhcp_start
+    return 1
 }
 
 # Stop only the keeper with the given filesystem-safe id (the daemon(8)
@@ -229,7 +228,7 @@ carpvipdhcp_stop_keeper()
     sup_pidfile=$(carpvipdhcp_run_file "${keeper_id}" pid)
     child_pidfile=$(carpvipdhcp_run_file "${keeper_id}" child.pid)
     for pf in "${sup_pidfile}" "${child_pidfile}"; do
-        pid=$(_keeper_pid "${pf}") || continue
+        pid=$(carpvipdhcp_keeper_pid "${pf}") || continue
         kill -TERM "${pid}" 2>/dev/null
     done
     n=0
@@ -239,7 +238,7 @@ carpvipdhcp_stop_keeper()
     done
     if _any_keeper_pid_alive "${sup_pidfile}" "${child_pidfile}"; then
         for pf in "${sup_pidfile}" "${child_pidfile}"; do
-            pid=$(_keeper_pid "${pf}") || continue
+            pid=$(carpvipdhcp_keeper_pid "${pf}") || continue
             kill -KILL "${pid}" 2>/dev/null
         done
         sleep 1
@@ -265,7 +264,7 @@ _remove_dead_pidfiles()
 _any_keeper_pid_alive()
 {
     for pf in "$@"; do
-        _keeper_pid "${pf}" >/dev/null && return 0
+        carpvipdhcp_keeper_pid "${pf}" >/dev/null && return 0
     done
     return 1
 }
@@ -277,7 +276,7 @@ carpvipdhcp_status()
     for pidfile in $(carpvipdhcp_run_file '*' pid); do
         [ -f "${pidfile}" ] || continue
         case "${pidfile}" in *.child.pid) continue ;; esac
-        if _keeper_pid "${pidfile}" >/dev/null; then
+        if carpvipdhcp_keeper_pid "${pidfile}" >/dev/null; then
             running=$((running + 1))
         fi
     done

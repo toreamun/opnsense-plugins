@@ -81,7 +81,10 @@ def test_start_of_all_without_a_configuration_is_no_error(tmp_path):
 # A process table: "<pid> <parent> <command line>" per living process. pgrep and ps read it,
 # and a kill with the signal in $DIES_ON removes the line.
 _FAKE_PROCESSES = """
-pgrep() { awk -v pat="$2" '{ line = $0; sub(/^[0-9]+ [0-9]+ /, "", line); if (line ~ pat) print $1 }' "$TABLE"; }
+pgrep() {
+    awk -v pat="$2" '{ line = $0; sub(/^[0-9]+ [0-9]+ /, "", line) }
+                     line ~ pat { print $1; found = 1 } END { exit !found }' "$TABLE"
+}
 ps() {
     for last; do :; done
     case "$*" in
@@ -137,8 +140,29 @@ def test_a_restart_does_not_start_beside_a_keeper_that_survived(tmp_path, args):
     # Two keepers on one lease. The pidfile of the survivor stays, so a later start sees it.
     res = _rcd_with_processes(tmp_path, args, "never", _KEEPER.replace("4243 4242", "4243 1"))
     assert res.returncode != 0
-    assert not _launches(tmp_path)
+    assert not [line for line in _launches(tmp_path) if "192_0_2_10" in line]
     assert _pidfiles(tmp_path) == ["carpvipdhcp-192_0_2_10.child.pid"]
+
+
+@pytest.mark.parametrize("survivor", [_SUPERVISOR, _KEEPER.replace("4243 4242", "4243 1")])
+@pytest.mark.parametrize("pidfile_lost", [False, True])
+def test_a_restart_of_all_starts_the_keepers_that_did_stop(tmp_path, survivor, pidfile_lost):
+    # One hung keeper left every other lease without a keeper, also after a package upgrade.
+    lost = f"rm -f {tmp_path}/carpvipdhcp-192_0_2_10.*\n" if pidfile_lost else ""
+    table = tmp_path / "processes"
+    table.write_text(f"{survivor}\n")
+    (tmp_path / "carpvipdhcp-192_0_2_10.pid").write_text("4242\n")
+    (tmp_path / "carpvipdhcp-192_0_2_10.child.pid").write_text("4243\n")
+    res = _rcd(tmp_path, "restart", prelude=f"{lost}TABLE={table}\nDIES_ON=never\n{_FAKE_PROCESSES}")
+    assert res.returncode != 0
+    assert ["192_0_2_20" in line for line in _launches(tmp_path)] == [True]
+
+
+def test_a_stop_of_all_ends_the_parent_that_would_respawn_a_keeper(tmp_path):
+    # A supervisor without the title start gives it (an older version's) is found by its child.
+    res = _rcd_with_processes(tmp_path, ("stop",), "-TERM", "4242 1 daemon: lease_keeper.py[4243]", _KEEPER)
+    assert res.returncode == 0
+    assert (tmp_path / "processes").read_text() == ""
 
 
 @pytest.mark.parametrize("supervisor", [_SUPERVISOR, _SUPERVISOR_BEFORE_ITS_FIRST_FORK])
@@ -179,6 +203,52 @@ def test_starting_a_keeper_that_already_runs_succeeds(tmp_path):
 @pytest.mark.parametrize("process, running", [(_SUPERVISOR, True), (_OTHER_DAEMON, False), (_LOG_READER, False)])
 def test_status_counts_only_keepers(tmp_path, process, running):
     assert (_rcd_with_processes(tmp_path, ("status",), "never", process).returncode == 0) is running
+
+
+def test_status_counts_a_keeper_once(tmp_path):
+    assert "(1 keeper(s))" in _rcd_with_processes(tmp_path, ("status",), "never", _SUPERVISOR, _KEEPER).stdout
+
+
+# ---- the scripts that wake a running keeper ----
+
+def _signalling_script(tmp_path, path, args, *processes, pid="4243"):
+    """Run a script that signals the keeper 192_0_2_10; its output and the signals sent."""
+    with open(os.path.join(_SRC, *path), encoding="utf-8") as f:
+        script = f.read()
+    script = script.replace("/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp", _SCRIPTS)
+    script = script.replace("$(dirname \"$0\")", _SCRIPTS)
+    (tmp_path / "carpvipdhcp-192_0_2_10.child.pid").write_text(f"{pid}\n")
+    table = tmp_path / "processes"
+    table.write_text("".join(f"{line}\n" for line in processes))
+    env = {**os.environ, "CARPVIPDHCP_RUN_DIR": str(tmp_path), "CARPVIPDHCP_KLDSTAT": "false"}
+    res = subprocess.run(["sh", "-c", f"TABLE={table}\nDIES_ON=never\n{_FAKE_PROCESSES}\n{script}", "script", *args],
+                         env=env, capture_output=True, text=True, check=True, timeout=30)
+    log = tmp_path / "processes.log"
+    return res.stdout, log.read_text().splitlines() if log.exists() else []
+
+
+_NUDGE = ("opnsense", "scripts", "OPNsense", "CarpVipDhcp", "nudge_now.sh")
+_CARP_HOOK = ("etc", "rc.syshook.d", "carp", "50-carpvipdhcp")
+_REUSED_PID = "4243 1 /usr/local/sbin/unbound"
+
+
+def test_the_nudge_script_signals_the_keeper(tmp_path):
+    out, signals = _signalling_script(tmp_path, _NUDGE, ["192.0.2.10"], _SUPERVISOR, _KEEPER)
+    assert signals == ["-USR1 4243"]
+    assert '"ok"' in out
+
+
+@pytest.mark.parametrize("pid, status", [("4243", "not_running"), ("0", "bad_pidfile")])
+def test_the_nudge_script_leaves_a_process_that_got_an_old_pid(tmp_path, pid, status):
+    # SIGUSR1 ends a process that does not handle it.
+    out, signals = _signalling_script(tmp_path, _NUDGE, ["192.0.2.10"], _REUSED_PID, pid=pid)
+    assert not signals
+    assert f'"{status}"' in out
+
+
+@pytest.mark.parametrize("process, signals", [(_KEEPER, ["-USR2 4243"]), (_REUSED_PID, [])])
+def test_the_carp_hook_wakes_only_a_keeper(tmp_path, process, signals):
+    assert _signalling_script(tmp_path, _CARP_HOOK, ["1@vtnet0", "MASTER"], process)[1] == signals
 
 
 def test_stopping_a_keeper_that_is_gone_succeeds(tmp_path):

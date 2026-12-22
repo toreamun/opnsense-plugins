@@ -49,6 +49,23 @@ carpvipdhcp_read_pid()
     printf '%s' "${pid}"
 )
 
+# carpvipdhcp_keeper_pid <pidfile>: print the pid it holds when that process lives and
+# is the keeper or supervisor the file is named after. An old file may hold the pid of
+# another process.
+carpvipdhcp_keeper_pid()
+(
+    pid=$(carpvipdhcp_read_pid "$1") || return 1
+    owner=${1##*/}
+    owner=${owner%.pid}
+    owner=${owner%.child}
+    # The supervisor has it in its title, or in -t before its first launch; the keeper in
+    # its --pidfile.
+    case "$(ps -ww -o args= -p "${pid}" 2>/dev/null)" in
+        "daemon: ${owner}["*|*/daemon\ -f\ *" -t ${owner} "*|*keeper.py\ *"/${owner}.child.pid"*) printf '%s' "${pid}" ;;
+        *) return 1 ;;
+    esac
+)
+
 # carpvipdhcp_parse_line <line>: parse one record into the shell field variables
 # (request, iface, chaddr, demote): the ones the shell scripts read. The daemon reads the rest
 # of its record itself (lease_keeper.py --conf), so settings such as the DHCP client-id are not

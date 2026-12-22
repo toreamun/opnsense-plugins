@@ -27,7 +27,7 @@ fi
 . "${scripts_dir}/keeperconf.sh"     # the keeper file names
 # shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
 for pf in $(carpvipdhcp_run_file '*' child.pid); do
-    pid=$(carpvipdhcp_read_pid "${pf}") || continue
+    pid=$(carpvipdhcp_keeper_pid "${pf}") || continue
     kill -USR2 "${pid}" 2>/dev/null
 done
 

@@ -48,11 +48,14 @@ def _run_node(script):
     return res.stdout
 
 
-def _run_page_function(name, record, *, constants=()):
+def _run_page_function(name, record, *, constants=(), each=False):
+    """What the page's function answers for the record; each: a JSON list, one answer per
+    record in the list, from one start of node."""
     page = _page()
+    call = f"JSON.stringify({json.dumps(record)}.map((r) => {name}(r)))" if each else f"{name}({json.dumps(record)})"
     parts = [page[(start := page.index(f"const {c} = {{")):page.index("};", start) + 2] for c in constants]
     parts += [_function(page, "orDash"), _function(page, name)]
-    return _run_node("\n".join(parts) + f"\nprocess.stdout.write({name}({json.dumps(record)}));")
+    return _run_node("\n".join(parts) + f"\nprocess.stdout.write({call});")
 
 
 def test_a_mismatch_shows_the_address_the_keeper_got():
@@ -82,7 +85,9 @@ def _nudge_statuses():
 def test_every_nudge_status_but_ok_has_a_message_of_its_own():
     statuses = _nudge_statuses()
     assert {"ok", "not_running", "failed"} <= statuses
-    texts = {s: _run_page_function("nudgeFailureText", {"status": s}, constants=["nudgeFailures"]) for s in statuses}
+    texts = json.loads(_run_page_function("nudgeFailureText", [{"status": s} for s in sorted(statuses)],
+                                          constants=["nudgeFailures"], each=True))
+    texts = dict(zip(sorted(statuses), texts, strict=True))
 
     assert texts.pop("ok") == ""
     assert all(texts.values()) and len(set(texts.values())) == len(texts), texts

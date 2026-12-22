@@ -54,7 +54,8 @@ class ServiceController extends ApiMutableServiceControllerBase
             $answer = trim((string)(new Backend())->configdRun('carpvipdhcp sync_aliases'));
             if ($answer !== 'OK') {
                 // No reason to fail the Apply: the keepers run without it. The script logs why.
-                syslog(LOG_ERR, "carpvipdhcp: Apply could not sync the firewall aliases ({$answer})");
+                openlog('carpvipdhcp', LOG_ODELAY, LOG_USER);
+                syslog(LOG_ERR, "Apply could not sync the firewall aliases ({$answer})");
             }
         }
         return $response;

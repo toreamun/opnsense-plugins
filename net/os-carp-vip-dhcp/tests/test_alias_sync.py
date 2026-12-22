@@ -27,7 +27,8 @@ def test_configd_reports_a_failed_sync():
 def test_apply_logs_a_sync_that_did_not_answer_ok():
     code = _code("mvc", "app", "controllers", "OPNsense", "CarpVipDhcp", "Api", "ServiceController.php")
     assert re.search(r"\$(\w+) = trim\(\(string\)\(new Backend\(\)\)->configdRun\('carpvipdhcp sync_aliases'\)\);\s*"
-                     r"if \(\$\1 !== 'OK'\) \{\s*syslog\(LOG_ERR,", code)
+                     r"if \(\$\1 !== 'OK'\) \{\s*openlog\('carpvipdhcp', LOG_ODELAY, LOG_USER\);\s*"
+                     r"syslog\(LOG_ERR,", code)
 
 
 def test_apply_syncs_also_when_a_keeper_did_not_start():

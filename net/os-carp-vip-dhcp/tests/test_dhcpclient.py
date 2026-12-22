@@ -112,6 +112,21 @@ def test_acquire_reboot_first_then_dora(lk):
     assert calls == ["dora"]   # subsequent acquires: DISCOVER only
 
 
+def test_a_failed_acquire_leaves_the_exchange_that_got_the_lease(lk):
+    c = _client(lk)
+    c.init_reboot = lambda _ip: True
+    assert c.acquire("100.64.4.7") is True
+    assert c.acquired_by == lk.Phase.INIT_REBOOT
+
+    c.dora = lambda _ip=None: False
+    assert c.acquire("100.64.4.7") is False
+    assert c.acquired_by == lk.Phase.INIT_REBOOT
+
+    c.dora = lambda _ip=None: True
+    assert c.acquire("100.64.4.7") is True
+    assert c.acquired_by == lk.Phase.DORA
+
+
 def test_absorb_reply_floors_lease(lk):
     # A tiny (or spoofed) opt-51 must not drive a tight renew spin: the accepted
     # lease is floored at LEASE_TIME_FLOOR, while a normal lease passes through.

@@ -171,7 +171,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             LOG.warning("the DHCP request is %d bytes, larger than the %d that RFC 2131 guarantees; "
                         "most servers accept it", size, RFC2131_SAFE_REQUEST_BYTES)
 
-        # Follow/enforce policy component: owns the target address and the
+        # Lease policy component (follow, or enforce the reservation): owns the target address and the
         # follow bookkeeping; drives the client via adopt()/release()/forget_binding().
         self._follow = FollowPolicy(
             request_ip, follow, self._dhcp,
@@ -297,7 +297,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _hb(self):
         """Rewrite the heartbeat file from the current state (format: heartbeat.py).
-        A refused address (enforce) stays as the MISMATCH line until a later ACK is
+        A refused address (enforce reservation) stays as the MISMATCH line until a later ACK is
         adopted or the node is a confirmed backup; see _publish_mismatch."""
         if self._mismatch is not None:
             got, want, acks = self._mismatch
@@ -341,9 +341,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         return self._dhcp.binding.yiaddr
 
     def _publish_mismatch(self, got, want):
-        """The server handed another address than the reservation (enforce): the CARP
+        """The server handed another address than the enforced reservation: the CARP
         hook and the status banner read MISMATCH from the heartbeat file, so it stays
-        there through every later heartbeat until an ACK is adopted. In enforce mode an
+        there through every later heartbeat until an ACK is adopted. When the reservation is enforced an
         adopted ACK is one for the requested address (another goes through here), so
         that ACK is the proof the server is right again; holding the requested address
         is not (a RENEW handed another address keeps the held lease). It also ends when

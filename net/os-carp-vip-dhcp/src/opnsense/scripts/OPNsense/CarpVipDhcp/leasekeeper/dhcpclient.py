@@ -709,7 +709,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 if got and got != self.binding.yiaddr:
                     # Some dynamic servers change the address at renewal (ACK with a
                     # new yiaddr) instead of NAKing. Route it through the same
-                    # follow / enforce decision (and hardening) as the initial DORA.
+                    # follow-or-enforce-reservation decision (and hardening) as the initial DORA.
                     return self._on_changed(got, rx, phase, False)
                 self._absorb_reply(rx, self.binding.lease_secs, sent_at=sent_at)
                 return True
@@ -730,7 +730,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
     def release(self, yiaddr=None, server=None):
         """RELEASE a lease -- the held one by default, or an explicit
-        (yiaddr, server) pair (the enforce path releases an address it was
+        (yiaddr, server) pair (an enforced reservation releases an address it was
         granted but refuses to keep)."""
         if yiaddr is None:
             yiaddr, server = self.binding.yiaddr, self.binding.server_id

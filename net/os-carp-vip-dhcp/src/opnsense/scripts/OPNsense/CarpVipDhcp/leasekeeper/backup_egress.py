@@ -22,10 +22,10 @@ LOG = logging.getLogger(LOGGER_NAME)
 class BackupEgressForm(StrEnum):
     """The route form the backup installs for its own egress (docs/backup-egress.md).
     split: 0.0.0.0/1 + 128.0.0.0/1 -- full internet, but not the default, so it never
-    redistributes as a default nor collides with enforce (the recommended default, and
+    redistributes as a default nor collides with default-route enforce (the recommended default, and
     the fail-safe fallback for an unrecognised value). prefixes: a curated list of
     specific destinations. (A plain 0.0.0.0/0 is deliberately not offered: it can only
-    run under observe/enforce, and enforce owns 0/0, so it could never install.)"""
+    run under default-route observe/enforce, and enforce owns 0/0, so it could never install.)"""
     SPLIT = "split"
     PREFIXES = "prefixes"
 
@@ -77,7 +77,7 @@ class _WarnGates:
 
 # The /1-split: two half-internet routes that together cover 0.0.0.0/0 but are each
 # more specific than it (so they win over any default) and are not the default (so
-# redistribute kernel's exact-0/0 route-map never picks them up, and enforce, which
+# redistribute kernel's exact-0/0 route-map never picks them up, and default-route enforce, which
 # only manages 0/0, ignores them). See docs/backup-egress.md.
 _SPLIT_PREFIXES = ("0.0.0.0/1", "128.0.0.0/1")
 _DEFAULT_NET = ipaddress.ip_network("0.0.0.0/0")

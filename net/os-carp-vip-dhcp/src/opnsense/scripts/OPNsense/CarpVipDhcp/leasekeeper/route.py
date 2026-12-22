@@ -383,7 +383,7 @@ class DefaultRouteReconciler:
     def _resync_default_when_due(self, gateway):
         """Already-correct FIB, but a redistributing router may have dropped the route
         from its own RIB on an interface flap: re-assert it (idempotently) when a resync
-        is due, so 0/0 keeps being advertised. Enforce mode only."""
+        is due, so 0/0 keeps being advertised. Default-route mode enforce only."""
         if self._mode != DefaultRouteMode.ENFORCE or not self._resync_gate.due():
             return
 

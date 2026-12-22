@@ -200,7 +200,7 @@ LEASE_PULSE_INTERVAL = 3600    # emit a throttled "lease healthy" INFO pulse at 
 # rotation, flushing real events out of the retained backups.
 RECONCILE_LOG_INTERVAL = 300
 
-# How often the enforce reconciler re-asserts an already-correct default via
+# How often the default-route reconciler (mode enforce) re-asserts an already-correct default via
 # `route change` (a zebra-resync safety net; see DefaultRouteReconciler._resync_default).
 # A CARP promotion re-asserts at once and covers the common case (a real WAN flap
 # demotes the CARP role, so recovery rides the promotion); this only bounds the

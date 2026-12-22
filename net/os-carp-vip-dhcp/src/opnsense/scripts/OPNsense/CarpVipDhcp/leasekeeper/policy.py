@@ -176,7 +176,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
     the target this keeper exists to hold. In follow mode: validate the new
     address (plausibility, routability class, expected server), throttle
     against flap/spoof storms, drive the configd VIP rewrite and adopt it
-    into the DHCP client. Otherwise (enforce, a fixed reservation): alarm,
+    into the DHCP client. Otherwise (enforce reservation): alarm,
     release the refused grant and stay unbound. Owns the target address
     (rewritten on a successful follow), the persisted follow throttle, the
     apply-retry watchdog, the peer-ACK observation handoff, and the check of
@@ -253,7 +253,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
         In follow mode: validate the address (sane, same routability class, from
         the expected server), throttle against flap/spoof storms, then adopt it
-        (rewrite the CARP VIP). Otherwise (enforce): alarm on the mismatch.
+        (rewrite the CARP VIP). Otherwise (enforce reservation): alarm on the mismatch.
         Returns True if we are now bound to `got`, False if the caller should
         re-acquire.
         """
@@ -326,7 +326,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         return True
 
     def _refuse_mismatch(self, got, rx, phase, release_on_enforce):
-        """Enforce mode: the server gave another address than the target. Alarm,
+        """Enforce reservation: the server gave another address than the target. Alarm,
         publish the mismatch and, when asked, release the refused grant and forget it."""
         # A fixed reservation must always return the target. A server that
         # keys on the client-id (option 61) also hands out another address while it

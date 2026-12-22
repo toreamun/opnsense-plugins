@@ -42,16 +42,6 @@ def test_promisc_honoured_when_nudge_enabled(lk):
     assert keeper._capture.promisc is True
 
 
-def test_promisc_ignored_when_nudge_disabled(lk, caplog):
-    # Promiscuous capture only serves the ARP nudge reply; with the nudge disabled it is
-    # ignored rather than needlessly receiving all segment traffic, so a stale promisc flag
-    # (hidden in the GUI when the nudge is 0) has no runtime effect.
-    with caplog.at_level("INFO", logger="lease-keeper"):
-        keeper = _keeper(lk, arp_listen_promisc=True, arp_nudge_interval=0)
-    assert keeper._capture.promisc is False
-    assert any("ARP nudge is disabled" in r.getMessage() for r in caplog.records)
-
-
 def test_ensure_capture_logs_when_restart_fails(lk, monkeypatch, caplog):
     # A restart that does not take must not read as success (the "(re)starting"
     # warning precedes it): the persistent-failure ERROR makes it explicit.

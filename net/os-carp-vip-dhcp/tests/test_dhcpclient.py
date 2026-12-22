@@ -384,7 +384,7 @@ def test_exchange_stops_sending_after_a_demotion(lk, monkeypatch, exchange):
     def run(roles):
         c, sent = _unanswered_client(lk, monkeypatch, roles)
         if exchange in ("renew", "rebind"):
-            c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
+            c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
             assert c.renew(rebind=exchange == "rebind") is False
             assert c.binding.yiaddr == "100.64.4.7"     # the lease is not revoked
         else:

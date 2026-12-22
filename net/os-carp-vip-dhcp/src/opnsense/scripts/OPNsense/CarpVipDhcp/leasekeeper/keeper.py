@@ -124,16 +124,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # back (DHCP replies and ARP replies, routed below). Promiscuous
         # capture is off by default; the rationale lives in lease_keeper.py's
         # module docstring (its security posture section).
-        # Promiscuous capture serves ONLY the ARP nudge reply (unicast to the CARP vMAC);
-        # DHCP replies are forced broadcast, so they are caught without it. With the nudge
-        # disabled (interval 0) there is nothing for it to catch, so a stale promisc flag is
-        # ignored rather than needlessly receiving all segment traffic.
-        effective_promisc = bool(arp_listen_promisc and arp_nudge_interval > 0)
-        if arp_listen_promisc and not effective_promisc:
-            LOG.info("ARP listen promiscuous is set but the ARP nudge is disabled (interval "
-                     "0) -- ignoring it; promiscuous capture only serves the nudge reply")
+        # It serves the frames sent to the CARP vMAC alone, on a NIC that drops those: the
+        # ARP replies (to the nudge and to a renewal's question) and the ACK to a RENEW
+        # sent to the server itself. So it holds with the nudge off too.
         self._capture: Capture = BpfCapture(
-            iface, effective_promisc, self._on_dhcp_reply, self._on_arp_reply, vlan_pcp)
+            iface, bool(arp_listen_promisc), self._on_dhcp_reply, self._on_arp_reply, vlan_pcp)
 
         # ARP nudge component: owns the pacing and reachability state; the
         # keeper supplies the lease binding per nudge (_maybe_arp_nudge) and the
@@ -248,7 +243,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _on_arp_reply(self, frame):
         """Capture-backend ARP callback: the gateway answering our nudge
-        (reachability stamp); the nudge component does the matching."""
+        (reachability stamp) or the question of a renewal under way (the next hop's
+        MAC). Each component does its own matching."""
+        self._dhcp.on_arp_reply(frame)
         self._nudge.on_arp_reply(frame, self._dhcp.binding.yiaddr, self._nudge_target())
 
     def _chaddr_matches(self, frame):

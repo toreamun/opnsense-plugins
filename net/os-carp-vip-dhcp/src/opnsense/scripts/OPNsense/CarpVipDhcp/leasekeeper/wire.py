@@ -13,6 +13,7 @@ from typing import Any, NamedTuple
 from .constants import (
     DHCP_CLIENT_PORT,
     DHCP_SERVER_PORT,
+    ETHER_BROADCAST,
     LOGGER_NAME,
     OWN_REQUEST_CODES,
     DhcpOptName,
@@ -74,15 +75,18 @@ class BootpFrame(NamedTuple):
 
 class ArpFrame(NamedTuple):
     """A received ARP frame (the capture filter already narrows ARP to replies,
-    but op still travels so the handler re-checks rather than trusting it)."""
+    but op still travels so the handler re-checks rather than trusting it).
+    `sender_mac` is the address inside the ARP payload, not the Ethernet source: a
+    router with a virtual MAC (VRRP, CARP) answers with it from its own port's MAC."""
     op: int
     sender_ip: str
     target_ip: str
+    sender_mac: str = ""
 
 
 class OutboundDhcpMessage(NamedTuple):
     """One outbound DHCP client message in backend-neutral shape: the fields
-    that go on the wire (Ethernet source, IP src/dst, the BOOTP
+    that go on the wire (Ethernet src/dst, IP src/dst, the BOOTP
     chaddr/xid/ciaddr/flags, and the option list). DhcpClient builds it; the
     capture backend encodes it to raw bytes. The send-side counterpart to the
     received BootpFrame."""
@@ -95,6 +99,7 @@ class OutboundDhcpMessage(NamedTuple):
     flags: int
     options: list[OutboundOption]
     secs: int = 0      # BOOTP 'secs': seconds since the exchange began (0 in a RELEASE)
+    eth_dst: str = ETHER_BROADCAST
 
 
 # Static BPF capture filter: DHCP (broadcast OFFER/ACK) + ARP replies to our nudge

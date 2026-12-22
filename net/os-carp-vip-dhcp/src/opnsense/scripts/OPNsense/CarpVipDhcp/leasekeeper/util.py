@@ -123,6 +123,17 @@ def plausible_host_ipv4(ip):
             and not addr.is_reserved and not addr.is_loopback and not addr.is_link_local)
 
 
+def plausible_next_hop_mac(mac, own_mac):
+    """True when a frame can be sent to `mac` ("aa:bb:cc:dd:ee:ff"): a unicast address
+    that is not zero and not `own_mac` (a router whose VRRP group has our VHID as its
+    number has our MAC, and a frame to it would not leave the segment's switch)."""
+    try:
+        raw = mac_to_bytes(mac)
+    except ValueError:
+        return False
+    return len(raw) == 6 and any(raw) and not raw[0] & 1 and raw != mac_to_bytes(own_mac)
+
+
 def _is_non_public(ip):
     """True if the address is private (RFC 1918) or CGNAT (RFC 6598) -- i.e. not a
     globally routable public address (independent of the Python version's view of

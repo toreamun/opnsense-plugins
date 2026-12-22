@@ -16,9 +16,12 @@ _RECORDS = ("request=192.0.2.10|iface=vtnet0|chaddr=00:00:5e:00:01:01\n"
             "request=192.0.2.20|iface=vtnet1|chaddr=00:00:5e:00:01:02\n")
 
 
-def _rcd(tmp_path, *args, daemon_exit=0, conf: str | None = _RECORDS, prelude=""):
+def _rcd(tmp_path, *args, daemon_exit=0, conf: str | None = _RECORDS, prelude: str | None = None):
     """Run rc.d with `args`. Every system path points into tmp_path; the fake daemon logs
-    its command line and exits with daemon_exit."""
+    its command line and exits with daemon_exit. Without a prelude no process runs."""
+    if prelude is None:
+        prelude = f"TABLE=/dev/null\nDIES_ON=never\n{_FAKE_PROCESSES}"
+
     with open(os.path.join(_SRC, "etc", "rc.d", "carpvipdhcp"), encoding="utf-8") as f:
         script = f.read()
 
@@ -108,6 +111,7 @@ _KEEPER = ("4243 4242 python3 /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/l
 _OTHER_DAEMON = "4242 1 daemon: /usr/local/sbin/unbound[77]"
 _OTHER_KEEPER = "4242 1 daemon: carpvipdhcp-192_0_2_101[77]"
 _LOG_READER = "4242 1 tail -F /var/log/carpvipdhcp-192_0_2_10.log"
+_WORKER_WITH_OUR_NAME = "4242 1 /usr/sbin/daemon -f -r /usr/local/bin/worker -t carpvipdhcp-192_0_2_10"
 _PIDFILE_READER = "4243 1 tail -F /var/run/carpvipdhcp-192_0_2_10.child.pid"
 _WORKER_DAEMON = "4242 1 /usr/sbin/daemon -f -r /usr/local/bin/worker -t carpvipdhcp-audit"
 
@@ -196,6 +200,30 @@ def test_a_stop_of_one_finds_a_keeper_whose_pidfile_is_lost(tmp_path, args, dies
     assert len(_launches(tmp_path)) == (stopped and args[0] == "restart")
 
 
+@pytest.mark.parametrize("command", ["start", "stop", "restart"])
+@pytest.mark.parametrize("keeper_id", [".*", "192.0.2.10", "192_0_2_1[0]", "x|carpvipdhcp"])
+def test_an_id_that_is_none_is_refused(tmp_path, command, keeper_id):
+    # The id becomes part of the pattern a stop finds its processes by.
+    res = _rcd_with_processes(tmp_path, (command, keeper_id), "-TERM", _SUPERVISOR, _KEEPER)
+    assert res.returncode != 0
+    assert not (tmp_path / "processes.log").exists()
+    assert not _launches(tmp_path)
+
+
+def test_a_stop_of_one_fails_when_the_processes_cannot_be_listed(tmp_path):
+    (tmp_path / "carpvipdhcp-192_0_2_10.pid").write_text("4242\n")
+    prelude = f"TABLE={tmp_path}/processes\nDIES_ON=never\n{_FAKE_PROCESSES}\npgrep() {{ return 3; }}\n"
+    (tmp_path / "processes").write_text(f"{_SUPERVISOR}\n")
+    assert _rcd(tmp_path, "stop", "192_0_2_10", prelude=prelude).returncode != 0
+    assert _pidfiles(tmp_path) == ["carpvipdhcp-192_0_2_10.pid"]
+
+
+def test_a_supervisor_pidfile_with_the_pid_of_its_keeper_is_no_supervisor(tmp_path):
+    # Nothing would restart that keeper: a start must not report it as started.
+    (tmp_path / "carpvipdhcp-192_0_2_10.pid").write_text("4243\n")
+    assert _rcd_without_pidfiles(tmp_path, ("start", "192_0_2_10"), "never", _KEEPER).returncode != 0
+
+
 def test_a_reader_of_a_pidfile_is_no_keeper(tmp_path):
     assert _rcd_without_pidfiles(tmp_path, ("start",), "never", _PIDFILE_READER).returncode == 0
     assert len(_launches(tmp_path)) == 2
@@ -225,7 +253,8 @@ def test_stopping_all_stops_a_supervisor_without_a_child(tmp_path, supervisor, p
 @pytest.mark.parametrize("args, process", [(("stop",), _OTHER_DAEMON), (("stop", "192_0_2_10"), _OTHER_DAEMON),
                                            (("stop", "192_0_2_10"), _OTHER_KEEPER),
                                            (("stop", "192_0_2_10"), _LOG_READER), (("stop",), _LOG_READER),
-                                           (("stop",), _WORKER_DAEMON)])
+                                           (("stop",), _WORKER_DAEMON),
+                                           (("stop", "192_0_2_10"), _WORKER_WITH_OUR_NAME)])
 def test_a_stop_leaves_a_process_that_got_an_old_pid(tmp_path, args, process):
     res = _rcd_with_processes(tmp_path, args, "-TERM", process)
     assert res.returncode == 0

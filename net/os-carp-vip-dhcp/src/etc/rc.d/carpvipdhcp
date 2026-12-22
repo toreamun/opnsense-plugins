@@ -133,7 +133,15 @@ _supervisor_pids()
 # supervisor by its title or its -t, the keeper by its --pidfile.
 _keeper_pids()
 {
-    pgrep -f "^(daemon: |[^ ]*/daemon -f .* -t )${name}-$1([[]| |$)|^[^ ]*python3[^ ]* [^ ]*/lease[-_]keeper[.]py .*/${name}-$1[.]child[.]pid( |$)" 2>/dev/null
+    pgrep -f "^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-$1([[]| |$)|^[^ ]*python3[^ ]* [^ ]*/lease[-_]keeper[.]py .*/${name}-$1[.]child[.]pid( |$)" 2>/dev/null
+}
+
+# True unless no process of the keeper with the id $1 runs: pgrep exits 1 for no match, and
+# with another status it could not tell.
+_keeper_may_run()
+{
+    _keeper_pids "$1" >/dev/null
+    [ "$?" -ne 1 ]
 }
 
 _any_keeper_alive()
@@ -235,16 +243,16 @@ carpvipdhcp_stop_keeper()
         kill -TERM "${pid}" 2>/dev/null
     done
     n=0
-    while [ "${n}" -lt 10 ] && [ -n "$(_keeper_pids "${keeper_id}")" ]; do
+    while [ "${n}" -lt 10 ] && _keeper_may_run "${keeper_id}"; do
         sleep 1
         n=$((n + 1))
     done
-    if [ -n "$(_keeper_pids "${keeper_id}")" ]; then
+    if _keeper_may_run "${keeper_id}"; then
         for pid in $(_keeper_pids "${keeper_id}"); do
             kill -KILL "${pid}" 2>/dev/null
         done
         sleep 1
-        if [ -n "$(_keeper_pids "${keeper_id}")" ]; then
+        if _keeper_may_run "${keeper_id}"; then
             _remove_dead_pidfiles "${sup_pidfile}" "${child_pidfile}"
             return 1
         fi
@@ -289,4 +297,9 @@ load_rc_config "${name}"
 # Empty = act on all keepers, exactly as before -- this is what boot (syshook)
 # and the service reconfigure use, so their path is unchanged.
 only_keeper_id="$2"
+case "${only_keeper_id}" in
+    *[!A-Za-z0-9_]*)    # never a keeper's id, and it becomes part of a search pattern
+        echo "carpvipdhcp: '${only_keeper_id}' is no keeper id" >&2
+        exit 1 ;;
+esac
 run_rc_command "$1"

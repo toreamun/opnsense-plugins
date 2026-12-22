@@ -19,17 +19,20 @@ _QUOTE = re.compile(r'`([a-z_]+\.py):\w+`: "([^"]*)"')
 
 
 _METHOD = re.compile(r"`([A-Z][A-Za-z]+)\.(\w+)(?:\([^`]*\))?`")
+_FILE_SUFFIXES = {"php", "md"}
 
 
 def _class_members():
-    """{class: the names it defines or assigns on self} for every class in the source."""
+    """{class: its methods, fields and what it assigns on self} for every class in the source."""
     members = {}
     for path in SRC.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ClassDef):
                 members[node.name] = {n.name for n in ast.walk(node) if isinstance(n, ast.FunctionDef)} | {
-                    n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)} | {
-                    n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+                    n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)
+                    and isinstance(n.value, ast.Name) and n.value.id == "self"} | {
+                    n.id for stmt in node.body if isinstance(stmt, (ast.Assign, ast.AnnAssign))
+                    for n in ast.walk(stmt) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
     return members
 
 
@@ -78,6 +81,6 @@ def test_the_duty_matrix_names_code_that_exists():
 @pytest.mark.parametrize("matrix", [RFC_MATRIX, DUTY_MATRIX], ids=["rfc", "duty"])
 def test_a_matrix_names_methods_of_the_right_class(matrix):
     members = _class_members()
-    named = {(owner, name) for owner, name in _METHOD.findall(matrix) if owner in members}
+    named = {(owner, name) for owner, name in _METHOD.findall(matrix) if name not in _FILE_SUFFIXES}
     assert named
-    assert not {(owner, name) for owner, name in named if name not in members[owner]}
+    assert not {(owner, name) for owner, name in named if name not in members.get(owner, ())}

@@ -21,7 +21,9 @@ _NUDGE_SCRIPT = os.path.join(_OPNSENSE, "scripts", "OPNsense", "CarpVipDhcp", "n
 _DIAGNOSTICS = os.path.join(_APP, "controllers", "OPNsense", "CarpVipDhcp", "Api", "DiagnosticsController.php")
 _NODE = shutil.which("node") or shutil.which("nodejs")
 
-pytestmark = pytest.mark.skipif(not _NODE and os.environ.get("CI") != "true", reason="needs node")
+# real_time: node is a real program, and its first start on a busy machine takes seconds.
+pytestmark = [pytest.mark.skipif(not _NODE and os.environ.get("CI") != "true", reason="needs node"),
+              pytest.mark.real_time]
 
 
 def _function(volt, name):

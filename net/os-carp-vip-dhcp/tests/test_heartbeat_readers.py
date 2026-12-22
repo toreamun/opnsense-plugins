@@ -145,3 +145,12 @@ def test_the_readers_agree_on_when_a_heartbeat_is_stale():
         "status page": _stale_limit(_VOLT, r"const HEARTBEAT_STALE_SECS = (\d+);"),
     }
     assert len(set(limits.values())) == 1, limits
+
+
+def test_the_banner_and_the_status_page_count_the_same_missed_nudges():
+    # Same number of nudge intervals before the gateway counts as silent; each has its
+    # own floor. With a fixed limit the banner alerted while the page said confirmed.
+    health = os.path.join(_SRC, "opnsense", "mvc", "app", "models", "OPNsense", "CarpVipDhcp", "KeeperHealth.php")
+    intervals = _stale_limit(health, r"const ARP_REPLY_STALE_NUDGE_INTERVALS = (\d+);")
+    assert intervals == status.ARP_CONFIRM_NUDGE_INTERVALS
+    assert "KeeperHealth::arpReplyStaleSecs($nudgeInterval)" in _read(_PHP)

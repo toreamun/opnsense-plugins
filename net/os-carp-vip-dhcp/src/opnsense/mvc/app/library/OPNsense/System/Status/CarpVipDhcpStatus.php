@@ -25,7 +25,9 @@
 namespace OPNsense\System\Status;
 
 use OPNsense\CarpVipDhcp\KeeperFiles;
+use OPNsense\CarpVipDhcp\KeeperHealth;
 use OPNsense\CarpVipDhcp\VmacEgressRules;
+use OPNsense\Core\Config;
 use OPNsense\System\AbstractStatus;
 use OPNsense\System\SystemStatusCode;
 
@@ -47,10 +49,6 @@ class CarpVipDhcpStatus extends AbstractStatus
     private const HEARTBEAT_STALE_SECS = 600;
     // Only alert once a problem has persisted this long, to ride out restarts.
     private const ALERT_GRACE_SECS = 300;
-    // How long the gateway may go without answering ARP before we call the return
-    // path blackholed. The keeper nudges every ~120s; 600s = several missed
-    // replies. Only judged once the gateway has answered at least once (arpok>0).
-    private const ARP_REPLY_STALE_SECS = 600;
 
     public function __construct()
     {
@@ -73,11 +71,18 @@ class CarpVipDhcpStatus extends AbstractStatus
             glob(KeeperFiles::RUN_DIR . '/' . VmacEgressRules::UNREMOVED_MARKER_PREFIX . '*') ?: []
         );
         $problems = [];
-        foreach ($this->keeperRequestIps() as $requestIp) {
-            $reason = $this->unhealthyReason($requestIp, $unremoved !== []);
+        foreach ($this->keeperRecords() as $record) {
+            $requestIp = $record['request'];
+            $reason = $this->unhealthyReason($requestIp, (int)($record['arpnudge'] ?? 0), $unremoved !== []);
             if ($reason !== null) {
                 $problems[] = sprintf('%s (%s)', $requestIp, $reason);
             }
+        }
+        foreach ($this->keepersWithoutCarpVip() as $carpVip) {
+            $problems[] = sprintf(
+                gettext('%s (its CARP VIP does not exist on this node, so the keeper does not run)'),
+                $carpVip
+            );
         }
         if ($unremoved !== []) {
             $problems[] = sprintf(
@@ -114,15 +119,32 @@ class CarpVipDhcpStatus extends AbstractStatus
     }
 
     /**
-     * The request address (keeper id) of every enabled keeper. keeper.conf only
+     * The enabled keepers in the configuration whose CARP VIP is gone (see KeeperHealth).
+     */
+    private function keepersWithoutCarpVip(): array
+    {
+        $config = Config::getInstance()->object();
+        $keepers = [];
+        foreach ($config->OPNsense->CarpVipDhcp->keepers->keeper ?? [] as $keeper) {
+            $keepers[] = ['enabled' => (string)$keeper->enabled === '1', 'carpVip' => (string)$keeper->carpVip];
+        }
+        $vips = [];
+        foreach ($config->virtualip->vip ?? [] as $vip) {
+            $vips[] = ['mode' => (string)$vip->mode, 'subnet' => (string)$vip->subnet];
+        }
+        return KeeperHealth::keepersWithoutCarpVip($keepers, $vips);
+    }
+
+    /**
+     * The keeper.conf record of every enabled keeper, as [key => value]. keeper.conf only
      * lists enabled, resolvable keepers, so each line is one that should be up.
      */
-    private function keeperRequestIps(): array
+    private function keeperRecords(): array
     {
-        $out = [];
+        $records = [];
         $lines = @file(self::KEEPER_CONF, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         if ($lines === false) {
-            return $out;
+            return $records;
         }
         foreach ($lines as $line) {
             $line = trim($line);
@@ -130,20 +152,21 @@ class CarpVipDhcpStatus extends AbstractStatus
                 continue;
             }
             // keeper.conf is one keeper per line, pipe-separated key=value fields
-            // in no fixed order; pull the request= field by name (see the template
-            // and keeperconf.py). A line with no request (or an empty one) is
-            // skipped, matching read_keeper_records and the rc.d reader.
+            // in no fixed order (see the template and keeperconf.py). A line with no
+            // request (or an empty one) is skipped, matching read_keeper_records and
+            // the rc.d reader.
+            $record = [];
             foreach (explode('|', $line) as $field) {
-                if (strncmp($field, 'request=', 8) === 0) {
-                    $requestIp = substr($field, 8);
-                    if ($requestIp !== '') {
-                        $out[] = $requestIp;
-                    }
-                    break;
+                $parts = explode('=', $field, 2);
+                if (count($parts) === 2) {
+                    $record[$parts[0]] = $parts[1];
                 }
             }
+            if (($record['request'] ?? '') !== '') {
+                $records[] = $record;
+            }
         }
-        return $out;
+        return $records;
     }
 
     /**
@@ -151,7 +174,7 @@ class CarpVipDhcpStatus extends AbstractStatus
      * service-status hook's heartbeat semantics (MISMATCH / bound==)
      * and adds staleness detection for a dead or stuck daemon.
      */
-    private function unhealthyReason(string $requestIp, bool $unremovedReported = false): ?string
+    private function unhealthyReason(string $requestIp, int $nudgeInterval, bool $unremovedReported): ?string
     {
         $hbFile = KeeperFiles::runFile(KeeperFiles::keeperId($requestIp), 'hb');
         $heartbeat = trim((string)@file_get_contents($hbFile));   // missing file -> ''
@@ -210,7 +233,7 @@ class CarpVipDhcpStatus extends AbstractStatus
             }
         }
         if (strpos($heartbeat, 'bound=' . $requestIp . ' ') !== false) {
-            return $this->arpReachabilityReason($heartbeat);
+            return $this->arpReachabilityReason($heartbeat, $nudgeInterval);
         }
         // Not holding the requested lease is a fault only on the master (see
         // heartbeatIsMaster): a passive CARP backup holds no lease of its own.
@@ -236,7 +259,7 @@ class CarpVipDhcpStatus extends AbstractStatus
     /**
      * The keeper holds its lease -- but if it is also driving ARP nudges and the
      * gateway, having answered before (arpok>0), has since gone silent for
-     * ARP_REPLY_STALE_SECS, the return path is likely blackholed. That is the flagship
+     * several nudges (KeeperHealth::arpReplyStaleSecs), the return path is likely blackholed. That is the flagship
      * failure mode the nudge exists to prevent, and it is otherwise invisible on
      * the dashboard (CARP still masters, the lease is still held). We ignore
      * arpok==0 (never seen): freshly acquired, or a NIC that drops the unicast
@@ -249,7 +272,7 @@ class CarpVipDhcpStatus extends AbstractStatus
      * master token (an older keeper, or before the first CARP probe) is likewise
      * treated as "not confirmed master" and not judged.
      */
-    private function arpReachabilityReason(string $heartbeat): ?string
+    private function arpReachabilityReason(string $heartbeat, int $nudgeInterval): ?string
     {
         if (!$this->heartbeatIsMaster($heartbeat)) {
             return null;   // not the CARP master -> arpok is not a return-path signal here
@@ -261,7 +284,7 @@ class CarpVipDhcpStatus extends AbstractStatus
             return null;
         }
         $arpok = (int)$m[1];
-        if ($arpok > 0 && (time() - $arpok) > self::ARP_REPLY_STALE_SECS) {
+        if ($arpok > 0 && (time() - $arpok) > KeeperHealth::arpReplyStaleSecs($nudgeInterval)) {
             return gettext('gateway stopped answering ARP (return path may be blackholed)');
         }
         return null;

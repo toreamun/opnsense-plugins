@@ -1,0 +1,75 @@
+<?php
+
+/*
+ * Copyright (C) 2026 Tore Amundsen
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES,
+ * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+ * FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHOR
+ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY OR
+ * CONSEQUENTIAL DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
+ * IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+namespace OPNsense\CarpVipDhcp;
+
+/**
+ * Judgements about a keeper that the system status banner shows, from the configuration
+ * alone. Plain functions, no framework, so tests/php/test_keeper_health.php runs them.
+ */
+final class KeeperHealth
+{
+    /**
+     * The gateway is silent when it has missed this many nudges (the Status page uses
+     * the same number, status.py ARP_CONFIRM_NUDGE_INTERVALS), but never sooner than the
+     * floor: the banner is an alert, so it waits longer than the page's own floor.
+     */
+    public const ARP_REPLY_STALE_NUDGE_INTERVALS = 3;
+    public const ARP_REPLY_STALE_FLOOR_SECS = 600;
+
+    /**
+     * How long the gateway may go without answering ARP before the banner calls the
+     * return path blackholed, for a keeper that nudges every $nudgeInterval seconds.
+     */
+    public static function arpReplyStaleSecs(int $nudgeInterval): int
+    {
+        return max(self::ARP_REPLY_STALE_FLOOR_SECS, self::ARP_REPLY_STALE_NUDGE_INTERVALS * $nudgeInterval);
+    }
+
+    /**
+     * The addresses of the enabled keepers whose CARP VIP does not exist. The keeper.conf
+     * template leaves such a keeper out, so it does not run and nothing else says why.
+     *
+     * @param array $keepers each ['enabled' => bool, 'carpVip' => address]
+     * @param array $vips    the virtualip.vip entries: 'mode', 'subnet'
+     * @return array         the addresses, in the keepers' order
+     */
+    public static function keepersWithoutCarpVip(array $keepers, array $vips): array
+    {
+        $carpVips = [];
+        foreach ($vips as $vip) {
+            if (($vip['mode'] ?? '') === 'carp') {
+                $carpVips[] = $vip['subnet'] ?? '';
+            }
+        }
+
+        $without = [];
+        foreach ($keepers as $keeper) {
+            if ($keeper['enabled'] && $keeper['carpVip'] !== '' && !in_array($keeper['carpVip'], $carpVips, true)) {
+                $without[] = $keeper['carpVip'];
+            }
+        }
+        return $without;
+    }
+}

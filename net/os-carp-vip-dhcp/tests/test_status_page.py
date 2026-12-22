@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -56,12 +57,13 @@ def _run_page_function(name, record, *, constants=(), each=False):
     page = _page()
     call = f"JSON.stringify({json.dumps(record)}.map((r) => {name}(r)))" if each else f"{name}({json.dumps(record)})"
     parts = [page[(start := page.index(f"const {c} = {{")):page.index("};", start) + 2] for c in constants]
+    parts += re.findall(r"const HEARTBEAT_STALE_SECS = \d+;", page)
     parts += [_function(page, "orDash"), _function(page, name)]
     return _run_node("\n".join(parts) + f"\nprocess.stdout.write({call});")
 
 
 def test_a_mismatch_shows_the_address_the_keeper_got():
-    record = status.parse_heartbeat_text(mismatch_line(1_700_000_000, "192.0.2.77", "192.0.2.10"))
+    record = status.parse_heartbeat_text(mismatch_line(time.time(), "192.0.2.77", "192.0.2.10"))
     record.update(running=True, request="192.0.2.10", config_error=False)
 
     cell = _run_page_function("leaseCell", record)
@@ -151,6 +153,9 @@ def _widget_lease_cell(record):
     ({"config_error": True, "carp_state": "BACKUP"}, "configuration error", "configuration error"),
     ({"mismatch": True, "mismatch_got": "192.0.2.77"}, "mismatch", "mismatch"),
     ({"bound_ip": "192.0.2.10"}, "held", "held"),
+    ({"bound_ip": "192.0.2.10", "hb_age": 600}, "held", "held"),
+    ({"bound_ip": "192.0.2.10", "hb_age": 36000}, "stalled", "stalled"),
+    ({"carp_state": "BACKUP", "hb_age": 36000}, "stalled", "stalled"),
     ({"carp_state": "BACKUP"}, "standby", "standby"),
     ({"carp_state": "MASTER"}, "not held", "not held"),
 ])
@@ -170,3 +175,34 @@ def test_the_page_and_the_widget_read_only_fields_status_py_writes(tmp_path, pat
     read = set(re.findall(r"\bk\.(\w+)", _read(path)))
     assert len(read) > 8
     assert not read - set(written)
+
+
+def test_the_widget_error_is_gone_after_the_next_good_answer():
+    # The error stands in the table's place; core's updateTable() removes only its own rows.
+    widget = _read(os.path.join(_WIDGETS, "CarpVipDhcp.js")).replace("export default class", "class")
+    script = """
+let shown = [];
+class BaseTableWidget { updateTable() { shown.push('rows'); } }
+function $(what) {
+    if (what === '<div></div>') { return {text(t) { this.body = t; return this; }}; }
+    return {empty() { shown = []; return this; }, append(e) { shown.push(e.body); return this; }};
+}
+""" + widget + """
+const w = new CarpVipDhcp();
+w.translations = {error: 'ERROR', none: ''};
+w._span = () => ''; w._vipKey = () => ''; w._statusValue = () => '';
+(async () => {
+    for (const answer of [{error: 'no data'}, {keepers: [{}]}, {error: 'no data'}, {keepers: []}]) {
+        w.ajaxCall = async () => answer;
+        await w.onWidgetTick();
+        console.log(shown.join());
+    }
+})();
+"""
+    assert _run_node(script).split() == ["ERROR", "rows", "ERROR", "rows"]
+
+
+def test_debug_all_on_the_log_page_asks_for_every_line():
+    # A line without a level (the rest of a traceback) ranks below DEBUG: only no level at all shows it.
+    log_page = _read(os.path.join(os.path.dirname(_VOLT), "log.volt"))
+    assert re.search(r"""<option value="">\{\{ lang\._\('Debug \(all\)'\)""", log_page)

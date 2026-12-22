@@ -100,6 +100,12 @@
         if (k.running !== true) {
             return '<span class="label label-default">' + "{{ lang._('not held') }}" + '</span>';
         }
+        // A stalled keeper's last word is not the state now.
+        if (k.hb_age > HEARTBEAT_STALE_SECS) {
+            return '<span class="label label-danger" title="'
+                + "{{ lang._('The keeper has written no heartbeat for a long time; its last state is not shown.') }}"
+                + '">' + "{{ lang._('stalled') }}" + '</span>';
+        }
         // A configuration error stops all DHCP; the keeper's log says why.
         if (k.config_error === true) {
             return '<span class="label label-danger" title="'

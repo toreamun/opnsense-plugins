@@ -27,6 +27,10 @@
 // API the plugin's Status page already polls; no widget-specific backend. The
 // cell classification mirrors the Status page (status.volt) in a simpler form
 // -- keep the two in sync when the health rules change.
+
+// The Status page and the health banner use the same limit.
+const HEARTBEAT_STALE_SECS = 600;
+
 export default class CarpVipDhcp extends BaseTableWidget {
     constructor() {
         super();
@@ -58,6 +62,11 @@ export default class CarpVipDhcp extends BaseTableWidget {
             this.displayError(this.translations.error);
             return;
         }
+        if (this.showsError) {
+            // updateTable() removes only its own rows, so the message would stay above them.
+            $('#carpvipdhcp-widget-table').empty();
+            this.showsError = false;
+        }
         if (data.keepers.length === 0) {
             super.updateTable('carpvipdhcp-widget-table', [
                 [this._span(this.translations.none, 'text-muted'), ''],
@@ -69,6 +78,7 @@ export default class CarpVipDhcp extends BaseTableWidget {
     }
 
     displayError(message) {
+        this.showsError = true;
         $('#carpvipdhcp-widget-table').empty().append($('<div></div>').text(message));
     }
 
@@ -108,6 +118,10 @@ export default class CarpVipDhcp extends BaseTableWidget {
     _leaseSpan(k) {
         if (!k.running) {
             return this._span(this.translations.stopped, 'text-danger');
+        }
+        // A stalled keeper's last word is not the state now.
+        if (k.hb_age > HEARTBEAT_STALE_SECS) {
+            return this._span(this.translations.stalled, 'text-danger', this.translations.stalledtip);
         }
         // A configuration error stops all DHCP, on a backup too: never show it as standby.
         if (k.config_error) {

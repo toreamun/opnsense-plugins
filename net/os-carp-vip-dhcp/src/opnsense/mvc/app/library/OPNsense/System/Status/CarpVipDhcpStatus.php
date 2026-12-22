@@ -47,7 +47,7 @@ class CarpVipDhcpStatus extends AbstractStatus
     // gap is a failed acquire and its backoff, a few minutes at worst. 600s
     // reliably means a stalled daemon (the CARP hook uses the same limit).
     private const HEARTBEAT_STALE_SECS = 600;
-    // Only alert once a problem has persisted this long, to ride out restarts.
+    // How long a problem that a start or a role change passes through must last.
     private const ALERT_GRACE_SECS = 300;
 
     public function __construct()
@@ -62,6 +62,23 @@ class CarpVipDhcpStatus extends AbstractStatus
 
     public function collectStatus()
     {
+        try {
+            $this->collectProblems();
+        } catch (\Throwable $e) {
+            // OPNsense collects every status in one script, with no guard of its own: an
+            // exception from here would hide the messages of all the others too.
+            $this->warn(sprintf(gettext('The CARP-VIP DHCP keepers could not be checked: %s'), $e->getMessage()));
+        }
+    }
+
+    private function warn(string $message): void
+    {
+        $this->internalMessage = $message;
+        $this->internalStatus = SystemStatusCode::WARNING;
+    }
+
+    private function collectProblems(): void
+    {
         // A source-MAC rewrite whose removal could not be confirmed (send from the lease
         // MAC, experimental): the shell side and the keeper leave one marker file per node.
         // Its keeper may be disabled or deleted, so no heartbeat reports it. The next
@@ -70,12 +87,21 @@ class CarpVipDhcpStatus extends AbstractStatus
         $unremoved = VmacEgressRules::unremovedNodes(
             glob(KeeperFiles::RUN_DIR . '/' . VmacEgressRules::UNREMOVED_MARKER_PREFIX . '*') ?: []
         );
+        // Certain problems are told at once. Those that a start or a role change passes
+        // through are told only when they last: the status is collected when somebody loads
+        // a page, so nothing here knows how long they had lasted before the first look.
         $problems = [];
+        $maybePassing = [];
         foreach ($this->keeperRecords() as $record) {
             $requestIp = $record['request'];
-            $reason = $this->unhealthyReason($requestIp, (int)($record['arpnudge'] ?? 0), $unremoved !== []);
-            if ($reason !== null) {
-                $problems[] = sprintf('%s (%s)', $requestIp, $reason);
+            $problem = $this->keeperProblem($requestIp, (int)($record['arpnudge'] ?? 0), $unremoved !== []);
+            if ($problem !== null) {
+                $text = sprintf('%s (%s)', $requestIp, $problem['reason']);
+                if ($problem['certain']) {
+                    $problems[] = $text;
+                } else {
+                    $maybePassing[] = $text;
+                }
             }
         }
         foreach ($this->keepersWithoutCarpVip() as $carpVip) {
@@ -85,37 +111,41 @@ class CarpVipDhcpStatus extends AbstractStatus
             );
         }
         if ($unremoved !== []) {
-            $problems[] = sprintf(
+            $maybePassing[] = sprintf(
                 gettext('source MAC rewrite %s could not be removed and may still be active; '
                     . 'Apply on the Settings page tries again'),
                 implode(', ', $unremoved)
             );
         }
 
-        if (empty($problems)) {
-            @unlink(self::PROBLEM_SINCE_FILE);
-            return;
+        if ($this->hasLasted($maybePassing !== [])) {
+            $problems = array_merge($problems, $maybePassing);
         }
+        if ($problems !== []) {
+            $this->warn(sprintf(
+                gettext('CARP-VIP DHCP lease keeper problem: %s. HA failover may not work until resolved.'),
+                implode(', ', $problems)
+            ));
+        }
+    }
 
-        // Debounce against the wall clock (survives irregular polling): record
-        // when the problem was first seen, alert only once it outlasts ALERT_GRACE_SECS.
-        // This also rides out the normal acquire/re-acquire window, where the
-        // keeper legitimately publishes bound=- (which reads as "not holding").
+    /**
+     * Whether a problem that may pass by itself has been there for ALERT_GRACE_SECS, counted
+     * from the first time it was seen. No problem forgets that time.
+     */
+    private function hasLasted(bool $present): bool
+    {
+        if (!$present) {
+            @unlink(self::PROBLEM_SINCE_FILE);
+            return false;
+        }
         $now = time();
         $since = (int)@file_get_contents(self::PROBLEM_SINCE_FILE);   // missing file -> 0
-        if ($since <= 0) {
+        if ($since <= 0 || $since > $now) {   // in the future: the clock was set back
             @file_put_contents(self::PROBLEM_SINCE_FILE, (string)$now);
-            return;
+            return false;
         }
-        if ($now - $since < self::ALERT_GRACE_SECS) {
-            return;
-        }
-
-        $this->internalMessage = sprintf(
-            gettext('CARP-VIP DHCP lease keeper problem: %s. HA failover may not work until resolved.'),
-            implode(', ', $problems)
-        );
-        $this->internalStatus = SystemStatusCode::WARNING;
+        return $now - $since >= self::ALERT_GRACE_SECS;
     }
 
     /**
@@ -170,35 +200,73 @@ class CarpVipDhcpStatus extends AbstractStatus
     }
 
     /**
-     * null if the keeper is healthy, otherwise a short reason. Mirrors the CARP
-     * service-status hook's heartbeat semantics (MISMATCH / bound==)
+     * A problem that is told at once.
+     */
+    private static function certain(string $reason): array
+    {
+        return ['reason' => $reason, 'certain' => true];
+    }
+
+    /**
+     * A problem that is told only when it lasts (see hasLasted).
+     */
+    private static function maybePassing(string $reason): array
+    {
+        return ['reason' => $reason, 'certain' => false];
+    }
+
+    /**
+     * The problem when the keeper has written no heartbeat since it started, or none for
+     * too long; null when its last heartbeat says how it is now. The file outlives a stop,
+     * so a heartbeat from before the start is from another run.
+     */
+    private function heartbeatProblem(string $id, string $heartbeat): ?array
+    {
+        $now = time();
+        $startedAt = (int)@filemtime(KeeperFiles::runFile($id, 'pid'));   // missing file -> 0
+        if ($startedAt > $now) {
+            $startedAt = 0;   // the clock was set back after the start: it cannot be compared
+        }
+        $writtenAt = (int)explode(' ', $heartbeat)[0];
+        if ($heartbeat === '' || ($writtenAt > 0 && $writtenAt < $startedAt)) {
+            $reason = gettext('no heartbeat');
+            return $startedAt > 0 && $now - $startedAt > self::HEARTBEAT_STALE_SECS
+                ? self::certain($reason) : self::maybePassing($reason);
+        }
+        $reason = gettext('daemon stalled (no fresh heartbeat)');
+        if ($writtenAt > $now + self::HEARTBEAT_STALE_SECS) {
+            return self::maybePassing($reason);   // the clock was set back: a running keeper soon writes again
+        }
+        return $now - $writtenAt > self::HEARTBEAT_STALE_SECS ? self::certain($reason) : null;
+    }
+
+    /**
+     * null if the keeper is healthy, otherwise what is wrong and whether that is certain.
+     * Mirrors the CARP service-status hook's heartbeat semantics (MISMATCH / bound==)
      * and adds staleness detection for a dead or stuck daemon.
      */
-    private function unhealthyReason(string $requestIp, int $nudgeInterval, bool $unremovedReported): ?string
+    private function keeperProblem(string $requestIp, int $nudgeInterval, bool $unremovedReported): ?array
     {
-        $hbFile = KeeperFiles::runFile(KeeperFiles::keeperId($requestIp), 'hb');
-        $heartbeat = trim((string)@file_get_contents($hbFile));   // missing file -> ''
-        if ($heartbeat === '') {
-            return gettext('no heartbeat');
-        }
-        $epoch = (int)explode(' ', $heartbeat)[0];
-        if ($epoch <= 0 || (time() - $epoch) > self::HEARTBEAT_STALE_SECS) {
-            return gettext('daemon stalled (no fresh heartbeat)');
+        $id = KeeperFiles::keeperId($requestIp);
+        $heartbeat = trim((string)@file_get_contents(KeeperFiles::runFile($id, 'hb')));   // missing file -> ''
+        $problem = $this->heartbeatProblem($id, $heartbeat);
+        if ($problem !== null) {
+            return $problem;
         }
         if (strpos($heartbeat, 'MISMATCH') !== false) {
-            return gettext('ISP handed a different address than the VIP');
+            return self::certain(gettext('ISP handed a different address than the VIP'));
         }
         // Causes before their symptom, both shown on both nodes: a configuration
         // error stops all DHCP, and without the VLAN priority the ISP may not
         // answer, so both come before the lease checks.
         if (strpos($heartbeat, ' cfgerr=1') !== false) {
-            return gettext('configuration error, the keeper sends no DHCP (its log says why)');
+            return self::certain(gettext('configuration error, the keeper sends no DHCP (its log says why)'));
         }
         if (preg_match('/\bpcperr=(\S+)/', $heartbeat, $m)) {
-            return sprintf(
+            return self::certain(sprintf(
                 gettext('VLAN priority not applied (%s), DHCP is sent without it'),
                 $m[1]
-            );
+            ));
         }
         // Send from the lease MAC while master (experimental; the token is there only
         // when it is on). A rewrite that could not be removed may still be active on
@@ -208,39 +276,48 @@ class CarpVipDhcpStatus extends AbstractStatus
         // interface were not, so the keeper builds nothing and removes the rewrite after a
         // few probes. (With an unreadable role the heartbeat has no master=1.)
         if (preg_match('/\bvmac=unknown\b/', $heartbeat) && $this->heartbeatIsMaster($heartbeat)) {
-            return sprintf(gettext('source MAC rewrite on the master cannot be verified (%s)'), 'unknown');
+            return self::maybePassing(sprintf(
+                gettext('source MAC rewrite on the master cannot be verified (%s)'),
+                'unknown'
+            ));
         }
         if (preg_match('/\bvmac=(refused|failed|unavailable):(\S+)/', $heartbeat, $m)) {
             if ($m[2] === 'teardown') {
                 // The keeper leaves a marker too, and the marker's line names the node:
                 // say it once. This line is for a marker that could not be written.
                 if (!$unremovedReported) {
-                    return gettext('source MAC rewrite could not be removed and may still be active');
+                    return self::maybePassing(
+                        gettext('source MAC rewrite could not be removed and may still be active')
+                    );
                 }
             } elseif ($m[1] === 'unavailable' && $this->heartbeatIsMaster($heartbeat)) {
                 // unavailable: the keeper could not read the graph, and it keeps one that
                 // worked, so the rewrite may well be active; it cannot be confirmed.
-                return sprintf(
+                return self::maybePassing(sprintf(
                     gettext('source MAC rewrite on the master cannot be verified (%s)'),
                     $m[1] . ':' . $m[2]
-                );
+                ));
             } elseif ($this->heartbeatIsMaster($heartbeat)) {
-                return sprintf(
+                return self::maybePassing(sprintf(
                     gettext('source MAC rewrite not active on the master (%s); '
                         . 'an ISP that checks the MAC drops its traffic'),
                     $m[1] . ':' . $m[2]
-                );
+                ));
             }
         }
         if (strpos($heartbeat, 'bound=' . $requestIp . ' ') !== false) {
-            return $this->arpReachabilityReason($heartbeat, $nudgeInterval);
+            $reason = $this->arpReachabilityReason($heartbeat, $nudgeInterval);
+            return $reason === null ? null : self::certain($reason);
         }
         // Not holding the requested lease is a fault only on the master (see
         // heartbeatIsMaster): a passive CARP backup holds no lease of its own.
-        if ($this->heartbeatIsMaster($heartbeat)) {
-            return gettext('not holding the lease');
+        // demote_now is the keeper's own verdict: master, and without a lease for longer than
+        // an acquire takes. Until then a master with no address is still acquiring.
+        if (!$this->heartbeatIsMaster($heartbeat) || strpos($heartbeat, ' demote_now=0') !== false) {
+            return null;
         }
-        return null;
+        $reason = gettext('not holding the lease');
+        return strpos($heartbeat, ' demote_now=1') !== false ? self::certain($reason) : self::maybePassing($reason);
     }
 
     /**

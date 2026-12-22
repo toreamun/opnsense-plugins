@@ -62,8 +62,9 @@ class VmacEgressRules
     public const DYNAMIC_IPV6_TYPES = ['dhcp6', 'slaac'];
 
     /**
-     * The device a CARP VIP's interface key maps to (what the template's
-     * physical_interface gives), or '' when it does not resolve.
+     * The device a CARP VIP's interface key maps to, or '' when it does not resolve. (The
+     * template's physical_interface answers the key itself then, so that keeper is
+     * rendered with an interface that does not exist and cannot send at all.)
      */
     private static function deviceOf($interfaceKey, array $interfaces)
     {
@@ -141,7 +142,7 @@ class VmacEgressRules
             }
             $vip = self::carpVipByAddress((string)($keeper['carpVip'] ?? ''), $vips, $interfaces);
             if ($vip === null || $vip[1] === '') {
-                continue;   // the VIP itself is checked elsewhere; the keeper is not rendered
+                continue;   // the VIP itself is checked elsewhere; this keeper cannot send
             }
             list($key, $device, $vhid) = $vip;
             $shared = false;

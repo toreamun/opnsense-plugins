@@ -14,6 +14,8 @@
             <configerror>configuration error</configerror>
             <configerrortip>The keeper sends no DHCP until its settings are fixed; its log says why.</configerrortip>
             <mismatch>mismatch</mismatch>
+            <stalled>stalled</stalled>
+            <stalledtip>The keeper has written no heartbeat for a long time; its last state is not shown.</stalledtip>
             <stopped>stopped</stopped>
             <off>off</off>
             <never>never</never>

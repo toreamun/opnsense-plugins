@@ -17,7 +17,7 @@
 
 name="carpvipdhcp"
 rcvar="carpvipdhcp_enable"
-keeper="/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/lease_keeper.py"
+keeper_script="/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/lease_keeper.py"
 conf="/usr/local/etc/carpvipdhcp/keeper.conf"
 log_dir="/var/log"
 
@@ -45,7 +45,7 @@ restart_cmd="carpvipdhcp_restart"
 carpvipdhcp_start()
 {
     [ -f "${conf}" ] || { echo "no config"; return 0; }
-    count=0
+    started=0
     # The loop reads keeper.conf and passes its path to each keeper, which only reads
     # it (daemon -f also points the keeper's stdin at /dev/null), so the file is never
     # written here.
@@ -62,12 +62,12 @@ carpvipdhcp_start()
             echo "carpvipdhcp: skipping unparseable keeper.conf line" >&2
             continue
         fi
-        id=$(carpvipdhcp_keeper_id "${request}")
-        # When invoked for one keeper (only_id set), skip every other keeper;
-        # empty only_id starts them all (boot / reconfigure).
-        [ -n "${only_id}" ] && [ "${id}" != "${only_id}" ] && continue
-        pidfile=$(carpvipdhcp_run_file "${id}" pid)
-        if p=$(carpvipdhcp_read_pid "${pidfile}") && kill -0 "${p}" 2>/dev/null; then
+        keeper_id=$(carpvipdhcp_keeper_id "${request}")
+        # When invoked for one keeper (only_keeper_id set), skip every other keeper;
+        # empty only_keeper_id starts them all (boot / reconfigure).
+        [ -n "${only_keeper_id}" ] && [ "${keeper_id}" != "${only_keeper_id}" ] && continue
+        sup_pidfile=$(carpvipdhcp_run_file "${keeper_id}" pid)
+        if pid=$(carpvipdhcp_read_pid "${sup_pidfile}") && kill -0 "${pid}" 2>/dev/null; then
             continue
         fi
         # The daemon reads its settings from its own keeper.conf record (by id), so no
@@ -76,19 +76,19 @@ carpvipdhcp_start()
         # the per-keeper file paths are passed. A respawn by daemon(8) re-reads the
         # record, so it runs the current settings.
         # -f detach; -r supervise/restart on crash; -R 5 restart delay; -P supervisor pidfile.
-        /usr/sbin/daemon -f -r -R 5 -P "${pidfile}" -t "${name}-${id}" "${keeper}" \
-            --conf "${conf}" --keeper-id "${id}" \
-            --pidfile "$(carpvipdhcp_run_file "${id}" child.pid)" \
-            --hbfile "$(carpvipdhcp_run_file "${id}" hb)" \
-            --logfile "${log_dir}/carpvipdhcp-${id}.log"
-        count=$((count + 1))
+        /usr/sbin/daemon -f -r -R 5 -P "${sup_pidfile}" -t "${name}-${keeper_id}" "${keeper_script}" \
+            --conf "${conf}" --keeper-id "${keeper_id}" \
+            --pidfile "$(carpvipdhcp_run_file "${keeper_id}" child.pid)" \
+            --hbfile "$(carpvipdhcp_run_file "${keeper_id}" hb)" \
+            --logfile "${log_dir}/carpvipdhcp-${keeper_id}.log"
+        started=$((started + 1))
     done < "${conf}"
-    echo "Started ${count} keeper(s)."
+    echo "Started ${started} keeper(s)."
 }
 
 # List the python child processes of all keeper daemons (not their daemon(8)
 # supervisors, whose proctitle can also contain the script path).
-_keeper_children()
+_keeper_child_pids()
 {
     pgrep -f "python3.*OPNsense/CarpVipDhcp/lease[-_]keeper.py" 2>/dev/null
 }
@@ -97,11 +97,11 @@ _keeper_children()
 # it does not respawn the child). $1 = signal (e.g. -TERM, -KILL).
 _signal_keepers()
 {
-    for child in $(_keeper_children); do
-        sup=$(ps -o ppid= -p "${child}" 2>/dev/null | tr -d ' ')
-        case "${sup}" in
+    for child in $(_keeper_child_pids); do
+        sup_pid=$(ps -o ppid= -p "${child}" 2>/dev/null | tr -d ' ')
+        case "${sup_pid}" in
             ''|0|1|*[!0-9]*) : ;;    # missing/init/non-numeric parent -> only the child
-            *) kill "$1" "${sup}" 2>/dev/null ;;
+            *) kill "$1" "${sup_pid}" 2>/dev/null ;;
         esac
         kill "$1" "${child}" 2>/dev/null
     done
@@ -109,22 +109,22 @@ _signal_keepers()
 
 carpvipdhcp_stop()
 {
-    # One keeper only (only_id set, e.g. a Services per-row Stop)? Stop just it.
-    if [ -n "${only_id}" ]; then
-        carpvipdhcp_stop_id "${only_id}"
-        echo "Stopped keeper ${only_id}${carpvipdhcp_restarting:+ (for restart)}."
+    # One keeper only (only_keeper_id set, e.g. a Services per-row Stop)? Stop just it.
+    if [ -n "${only_keeper_id}" ]; then
+        carpvipdhcp_stop_keeper "${only_keeper_id}"
+        echo "Stopped keeper ${only_keeper_id}${carpvipdhcp_restarting:+ (for restart)}."
         return
     fi
     # Stop every keeper daemon, including strays whose pidfile was lost across an
     # upgrade. TERM first, wait for exit, then escalate to KILL for stragglers.
-    stopped=$(_keeper_children | wc -l | tr -d ' ')
+    stop_targets=$(_keeper_child_pids | wc -l | tr -d ' ')
     _signal_keepers -TERM
     n=0
-    while [ "${n}" -lt 10 ] && [ -n "$(_keeper_children)" ]; do
+    while [ "${n}" -lt 10 ] && [ -n "$(_keeper_child_pids)" ]; do
         sleep 1
         n=$((n + 1))
     done
-    if [ -n "$(_keeper_children)" ]; then
+    if [ -n "$(_keeper_child_pids)" ]; then
         _signal_keepers -KILL
     fi
     # shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
@@ -132,14 +132,14 @@ carpvipdhcp_stop()
     # Remove every source-MAC rewrite, decided from netgraph alone: the next
     # start rebuilds it on the master, so a restart, an Apply or a package upgrade
     # there opens a short window of own-MAC frames. Only on this all-keepers path: a
-    # per-row Stop or a follow (stop_id) leaves it to the keeper and the CARP syshook.
+    # per-row Stop or a follow (stop_keeper) leaves it to the keeper and the CARP syshook.
     carpvipdhcp_vmac_stop_guard
-    echo "Stopped ${stopped} keeper(s)${carpvipdhcp_restarting:+ (for restart)}."
+    echo "Stopped ${stop_targets} keeper(s)${carpvipdhcp_restarting:+ (for restart)}."
 }
 
 carpvipdhcp_restart()
 {
-    # Both stop and start already honour only_id (one keeper vs. all), so there is
+    # Both stop and start already honour only_keeper_id (one keeper vs. all), so there is
     # no need to re-branch here. carpvipdhcp_restarting makes stop's message say
     # the stop is part of a restart.
     carpvipdhcp_restarting=1
@@ -151,33 +151,33 @@ carpvipdhcp_restart()
 # supervisor first, so it does not respawn the child, then the child). Used by a
 # follow to retire the old-id keeper; follow_update.php then issues a separate
 # `start <new_id>` for the renamed line (a single `restart <old_id>` would skip
-# the new line, since start honours only_id and old_id != new_id).
-carpvipdhcp_stop_id()
+# the new line, since start honours only_keeper_id and old_id != new_id).
+carpvipdhcp_stop_keeper()
 {
-    tid="$1"
-    [ -n "${tid}" ] || return 0
-    sup_pf=$(carpvipdhcp_run_file "${tid}" pid)
-    child_pf=$(carpvipdhcp_run_file "${tid}" child.pid)
-    for pf in "${sup_pf}" "${child_pf}"; do
-        p=$(carpvipdhcp_read_pid "${pf}") || continue
-        kill -TERM "${p}" 2>/dev/null
+    keeper_id="$1"
+    [ -n "${keeper_id}" ] || return 0
+    sup_pidfile=$(carpvipdhcp_run_file "${keeper_id}" pid)
+    child_pidfile=$(carpvipdhcp_run_file "${keeper_id}" child.pid)
+    for pf in "${sup_pidfile}" "${child_pidfile}"; do
+        pid=$(carpvipdhcp_read_pid "${pf}") || continue
+        kill -TERM "${pid}" 2>/dev/null
     done
     n=0
     while [ "${n}" -lt 10 ]; do
-        alive=0
-        for pf in "${sup_pf}" "${child_pf}"; do
-            p=$(carpvipdhcp_read_pid "${pf}") || continue
-            kill -0 "${p}" 2>/dev/null && alive=1
+        any_alive=0
+        for pf in "${sup_pidfile}" "${child_pidfile}"; do
+            pid=$(carpvipdhcp_read_pid "${pf}") || continue
+            kill -0 "${pid}" 2>/dev/null && any_alive=1
         done
-        [ "${alive}" = "0" ] && break
+        [ "${any_alive}" = "0" ] && break
         sleep 1
         n=$((n + 1))
     done
-    for pf in "${sup_pf}" "${child_pf}"; do
-        p=$(carpvipdhcp_read_pid "${pf}") || continue
-        kill -0 "${p}" 2>/dev/null && kill -KILL "${p}" 2>/dev/null
+    for pf in "${sup_pidfile}" "${child_pidfile}"; do
+        pid=$(carpvipdhcp_read_pid "${pf}") || continue
+        kill -0 "${pid}" 2>/dev/null && kill -KILL "${pid}" 2>/dev/null
     done
-    rm -f "${sup_pf}" "${child_pf}"
+    rm -f "${sup_pidfile}" "${child_pidfile}"
 }
 
 carpvipdhcp_status()
@@ -187,7 +187,7 @@ carpvipdhcp_status()
     for pidfile in $(carpvipdhcp_run_file '*' pid); do
         [ -f "${pidfile}" ] || continue
         case "${pidfile}" in *.child.pid) continue ;; esac
-        if p=$(carpvipdhcp_read_pid "${pidfile}") && kill -0 "${p}" 2>/dev/null; then
+        if pid=$(carpvipdhcp_read_pid "${pidfile}") && kill -0 "${pid}" 2>/dev/null; then
             running=$((running + 1))
         fi
     done
@@ -206,5 +206,5 @@ load_rc_config "${name}"
 # one, e.g. the Services overview per-row buttons and follow_update's re-bounce).
 # Empty = act on all keepers, exactly as before -- this is what boot (syshook)
 # and the service reconfigure use, so their path is unchanged.
-only_id="$2"
+only_keeper_id="$2"
 run_rc_command "$1"

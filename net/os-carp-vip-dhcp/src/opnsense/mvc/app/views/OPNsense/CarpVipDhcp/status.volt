@@ -36,7 +36,7 @@
         return Math.floor(sec / 3600) + ' h ' + Math.floor((sec % 3600) / 60) + ' min';
     }
 
-    function dash(value) {
+    function orDash(value) {
         return (value === null || value === undefined || value === '') ? '-' : value;
     }
 
@@ -72,12 +72,12 @@
         if (!state) {
             return '<span class="text-muted">-</span>';
         }
-        let icon = {
+        let iconClass = {
             'MASTER': 'fa fa-play fa-fw text-success',
             'BACKUP': 'fa fa-play fa-fw text-muted',
             'INIT': 'fa fa-play fa-fw text-warning'
         }[state] || 'fa fa-question-circle fa-fw text-muted';
-        return '<span class="' + icon + '"></span> ' + state;
+        return '<span class="' + iconClass + '"></span> ' + state;
     }
 
     function leasePolicyCell(k) {
@@ -86,11 +86,11 @@
                 + "{{ lang._('Accepts a changed DHCP address and rewrites the CARP VIP to match') }}"
                 + '">' + "{{ lang._('follow') }}" + '</span>';
         }
-        let extra = (k.lease_policy === 'failover')
+        let failoverSuffix = (k.lease_policy === 'failover')
             ? ' + ' + "{{ lang._('fail over') }}" : '';
         return '<span class="label label-default" title="'
             + "{{ lang._('Enforces the fixed reservation; a different address raises a mismatch') }}"
-            + '">' + "{{ lang._('enforce') }}" + extra + '</span>';
+            + '">' + "{{ lang._('enforce') }}" + failoverSuffix + '</span>';
     }
 
     function leaseCell(k) {
@@ -108,13 +108,13 @@
         }
         if (k.mismatch === true) {
             return '<span class="label label-warning">'
-                + "{{ lang._('mismatch') }}" + ': ' + dash(k.mismatch_got) + '</span>';
+                + "{{ lang._('mismatch') }}" + ': ' + orDash(k.mismatch_got) + '</span>';
         }
         if (k.bound_ip && k.bound_ip === k.request) {
             return '<span class="label label-success">' + "{{ lang._('held') }}" + '</span>';
         }
         if (k.bound_ip) {
-            return '<span class="label label-warning">' + dash(k.bound_ip) + '</span>';
+            return '<span class="label label-warning">' + orDash(k.bound_ip) + '</span>';
         }
         // A CARP backup sends no DHCP and holds no lease of its own until it is
         // promoted, so that is its normal state. Not holding is a fault anywhere
@@ -131,16 +131,16 @@
         if (!k.lease_seconds) {
             return '-';
         }
-        let txt = k.lease_seconds + ' s';
+        let cell = k.lease_seconds + ' s';
         if (k.t1) {
-            let src = (k.timing_source === 'server')
+            let timingSourceText = (k.timing_source === 'server')
                 ? "{{ lang._('from server (opt 58/59)') }}"
                 : "{{ lang._('derived 0.5/0.875') }}";
             let tip = "{{ lang._('Renew T1') }}: " + k.t1 + ' s, '
-                + "{{ lang._('rebind T2') }}: " + k.t2 + ' s — ' + src;
-            txt += ' <i class="fa fa-info-circle text-muted" title="' + tip + '"></i>';
+                + "{{ lang._('rebind T2') }}: " + k.t2 + ' s — ' + timingSourceText;
+            cell += ' <i class="fa fa-info-circle text-muted" title="' + tip + '"></i>';
         }
-        return txt;
+        return cell;
     }
 
     function nudgeCell(k) {
@@ -153,8 +153,8 @@
         if (k.nudge_age == null) {
             // Enabled but never sent: expected on a CARP backup, suspicious on a
             // bound master (no gateway known, or the daemon predates the setting).
-            let style = (k.carp_state === 'MASTER' && k.bound_ip) ? 'label-warning' : 'label-default';
-            cell = '<span class="label ' + style + '" title="' + tip + '">'
+            let labelClass = (k.carp_state === 'MASTER' && k.bound_ip) ? 'label-warning' : 'label-default';
+            cell = '<span class="label ' + labelClass + '" title="' + tip + '">'
                 + "{{ lang._('never') }}" + '</span>';
         } else {
             cell = '<span title="' + tip + '">' + fmtAge(k.nudge_age) + '</span>';
@@ -191,17 +191,17 @@
         let tip = "{{ lang._('802.1p priority on everything the keeper sends. On an interface that is not a VLAN, frames carry a priority tag with VLAN ID 0.') }}";
         let line = '<br><small class="text-muted" title="' + tip + '">'
             + "{{ lang._('VLAN priority') }}" + ': ' + k.vlan_pcp + '</small>';
-        let warn = null;
+        let warning = null;
         if (k.running === true && k.vlan_pcp_error) {
-            warn = "{{ lang._('VLAN priority not applied') }}" + ' (' + k.vlan_pcp_error + '). '
+            warning = "{{ lang._('VLAN priority not applied') }}" + ' (' + k.vlan_pcp_error + '). '
                 + "{{ lang._('DHCP is sent without priority. On a VLAN interface, set the priority on the VLAN device instead (Interfaces: Devices: VLAN).') }}";
         } else if (mtagPcp === 0) {
-            warn = "{{ lang._('VLAN priority not applied: net.link.vlan.mtag_pcp is 0. Set it to 1 under System: Settings: Tunables.') }}";
+            warning = "{{ lang._('VLAN priority not applied: net.link.vlan.mtag_pcp is 0. Set it to 1 under System: Settings: Tunables.') }}";
         }
         // Visible text, like the ARP nudge's "no reply", so the warning does not
         // depend on hovering the icon; the tooltip carries the detail.
-        if (warn !== null) {
-            line += ' <small class="text-warning" title="' + warn + '">'
+        if (warning !== null) {
+            line += ' <small class="text-warning" title="' + warning + '">'
                 + '<i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>'
                 + "{{ lang._('not applied') }}" + '</small>';
         }
@@ -258,7 +258,7 @@
         if (state === 'unknown') {
             return line + "{{ lang._('CARP role unknown') }}" + '</small>';
         }
-        let why = vmacReasons[k.vmac_reason] || dash(k.vmac_reason);
+        let why = vmacReasons[k.vmac_reason] || orDash(k.vmac_reason);
         return line + '</small><small class="text-warning" title="' + why + '">'
             + '<i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>'
             + state + ': ' + why + '</small>';
@@ -295,8 +295,8 @@
             }
             keepers.forEach(function (k) {
                 rows += '<tr>'
-                    + '<td>' + dash(k.request) + vhidBadge(k) + '</td>'
-                    + '<td><span title="' + dash(k.iface) + '">' + dash(k.iface_name) + '</span></td>'
+                    + '<td>' + orDash(k.request) + vhidBadge(k) + '</td>'
+                    + '<td><span title="' + orDash(k.iface) + '">' + orDash(k.iface_name) + '</span></td>'
                     + '<td>' + leasePolicyCell(k) + '</td>'
                     + '<td>' + carpStateCell(k.carp_state) + '</td>'
                     + '<td>' + runningCell(k.running === true) + '</td>'
@@ -304,9 +304,9 @@
                     + '<td>' + hbAgeCell(k.hb_age) + '</td>'
                     + '<td>' + leaseTimeCell(k) + '</td>'
                     + '<td>' + nudgeCell(k) + '</td>'
-                    + '<td>' + dash(k.chaddr)
+                    + '<td>' + orDash(k.chaddr)
                     + '<br><small class="text-muted">' + "{{ lang._('client identifier') }}" + ': '
-                    + dash(k.client_id_label) + '</small>' + vmacLine(k) + vlanPcpLine(k, data.vlan_mtag_pcp)
+                    + orDash(k.client_id_label) + '</small>' + vmacLine(k) + vlanPcpLine(k, data.vlan_mtag_pcp)
                     + dhcpOptionsLines(k) + '</td>'
                     + '</tr>';
             });

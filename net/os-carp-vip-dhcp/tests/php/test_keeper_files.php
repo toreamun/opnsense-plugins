@@ -29,7 +29,7 @@ check(KeeperFiles::RUN_DIR === $spec['run_dir'], 'the run directory');
 check(count($spec['cases']) >= 5, 'the cases are there');
 check(array_keys($spec['kinds']) === ['pid', 'child.pid', 'hb'], 'every kind is there');
 foreach ($spec['cases'] as $case) {
-    $id = KeeperFiles::id($case['request']);
+    $id = KeeperFiles::keeperId($case['request']);
     check($id === $case['id'], "id of '{$case['request']}': got '{$id}'");
     foreach ($spec['kinds'] as $kind => $name) {
         $want = $spec['run_dir'] . '/' . str_replace('{id}', $case['id'], $name);

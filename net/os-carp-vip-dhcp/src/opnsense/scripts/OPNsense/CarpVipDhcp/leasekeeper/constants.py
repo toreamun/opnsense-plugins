@@ -136,7 +136,7 @@ OWN_REQUEST_CODES = [DhcpOptCode.SUBNET_MASK, DhcpOptCode.ROUTER, DhcpOptCode.LE
 # protocol fields the keeper sets itself (50 requested address, 51 lease time,
 # 52 overload, 53 message type, 54 server identifier, 55 request list), 82 (relay
 # agent, not a client option) and 12 (the Hostname field). Mirrors
-# DhcpOptions::RESERVED in the model, which refuses them on save.
+# DhcpOptions::REFUSED_CODES in the model, which refuses them on save.
 RESERVED_SEND_CODES = frozenset({0, 12, 50, 51, 52, 53, 54, 55, 82, 255})
 
 # Request size (IP datagram bytes). Above MAX_REQUEST_BYTES (a standard Ethernet
@@ -171,7 +171,7 @@ LINK_KICK_DEBOUNCE = 8     # min seconds between link-return re-DORA kicks (damp
 # (demote_now heartbeat token, honoured by the CARP eligibility hook when demote=1). Long
 # enough to cover a normal promotion acquire (INIT-REBOOT sub-1s, a DORA plus one backoff
 # retry: ACQUIRE_REPLY_TIMEOUT 4s + REDORA_BACKOFF_MIN 10s .. REDORA_BACKOFF_MAX 45s), so a just-promoted master is
-# never demoted mid-acquire; far below the operator-facing STALE/MAX_AGE thresholds.
+# never demoted mid-acquire; far below the operator-facing HEARTBEAT_STALE_SECS thresholds.
 DEMOTE_GRACE = 45
 
 CAPTURE_RETRY_DELAY = 5    # wait before retrying a failed packet-capture start

@@ -129,14 +129,14 @@ def _shutdowns(b):
 @pytest.mark.parametrize("state", ["BACKUP", "INIT"])
 def test_carp_event_removes_the_rewrite_off_master(tmp_path, state):
     b = _Bench(tmp_path, _fake())
-    res = b.run(f'carpvipdhcp_vmac_carp_event 149@vtnet0 {state}')
+    res = b.run(f'carpvipdhcp_vmac_carp_guard 149@vtnet0 {state}')
     assert NODE not in b.after().nodes and b.after().nodes["vtnet0"].hooks == {}
     assert f"removed {NODE}: CARP vhid 149 on vtnet0 is {state}" in res.stdout and not _marker(b)
 
 
 def test_carp_event_on_master_does_nothing_at_all(tmp_path):
     b = _Bench(tmp_path, _fake())
-    b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 MASTER')
+    b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 MASTER')
     assert NODE in b.after().nodes and not b.after().calls
 
 
@@ -144,7 +144,7 @@ def test_carp_event_never_reads_keeper_conf(tmp_path):
     # A keeper disabled, deleted or moved since it built is not in keeper.conf any more
     # (or there is none): its rewrite still goes when the interface leaves master.
     b = _Bench(tmp_path, _fake())
-    b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+    b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
     assert NODE not in b.after().nodes
     assert "parse_line" not in _read("opnsense", "scripts", "OPNsense", "CarpVipDhcp", "vmac.sh")
 
@@ -153,9 +153,9 @@ def test_carp_event_acts_on_its_interface_only(tmp_path):
     # Another interface's event leaves it; any CARP group on its own interface leaving
     # master removes it (the keeper of a group still master rebuilds it at once).
     b = _Bench(tmp_path, _fake())
-    b.run('carpvipdhcp_vmac_carp_event 149@igb0.100 BACKUP')
+    b.run('carpvipdhcp_vmac_carp_guard 149@igb0.100 BACKUP')
     assert NODE in b.after().nodes and not _shutdowns(b)
-    b.run('carpvipdhcp_vmac_carp_event 150@vtnet0 BACKUP')
+    b.run('carpvipdhcp_vmac_carp_guard 150@vtnet0 BACKUP')
     assert NODE not in b.after().nodes
 
 
@@ -163,15 +163,15 @@ def test_carp_event_removes_an_unnamed_leftover_and_never_a_foreign_node(tmp_pat
     fake = _unnamed(_fake(built=False))
     fake.nodes["vmac_tee0"] = fake.nodes["vtnet0"].__class__("tee")
     b = _Bench(tmp_path, fake)
-    b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+    b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
     assert "<unnamed>" not in b.after().nodes and b.after().nodes["vtnet0"].hooks == {}
-    b.run('carpvipdhcp_vmac_carp_event 149@tee0 BACKUP')
+    b.run('carpvipdhcp_vmac_carp_guard 149@tee0 BACKUP')
     assert b.after().nodes["vmac_tee0"].type == "tee"
 
 
 def test_carp_event_without_ng_patch_runs_no_ngctl(tmp_path):
     b = _Bench(tmp_path, _fake(unloaded=True))
-    b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+    b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
     assert not _ngctl_calls(b.after())
 
 
@@ -179,13 +179,13 @@ def test_a_carp_event_marks_a_removal_it_cannot_confirm(tmp_path):
     # Not confirmed: a marker for the system status and the next stop; confirmed later:
     # the marker goes.
     b = _Bench(tmp_path, _fake(shutdown_lies=True))
-    res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+    res = b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
     assert f"could not remove {NODE}" in res.stdout and _marker(b)
 
     fake = b.after()
     fake.knobs.shutdown_lies = False
     ngctl_cli.save(b.state, fake)
-    b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+    b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
     assert NODE not in b.after().nodes and not _marker(b)
 
 
@@ -200,7 +200,7 @@ def test_a_carp_event_marks_a_removal_it_cannot_confirm(tmp_path):
 ])
 def test_an_unnamed_node_is_ours_only_with_our_signature(tmp_path, hook, peer_hook, ntype, ours):
     b = _Bench(tmp_path, _unnamed(_fake(built=False), hook=hook, peer_hook=peer_hook, ntype=ntype))
-    b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+    b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
     assert ("<unnamed>" not in b.after().nodes) is ours
     if not ours:
         assert not _shutdowns(b)
@@ -286,7 +286,7 @@ def test_stop_reads_no_ether_node_without_a_hook_in_use(tmp_path):
     assert [c[1:] for c in _ngctl_calls(b.after())] == [["list"]]
 
 
-@pytest.mark.parametrize("call", ["carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP", "carpvipdhcp_vmac_stop_guard"])
+@pytest.mark.parametrize("call", ["carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP", "carpvipdhcp_vmac_stop_guard"])
 def test_a_marker_that_cannot_be_written_never_ends_the_caller(tmp_path, call):
     # ':' is a special builtin: a failed redirection on it ends a POSIX sh, which would be
     # the rc.d script (no keeper starts again) or the syshook (no keeper is woken).
@@ -329,7 +329,7 @@ def test_an_earlier_success_never_clears_a_later_failure(tmp_path, rc):
     b = _Bench(tmp_path, _fake())
     (tmp_path / "run" / f"carpvipdhcp-vmac.left.{NODE}").write_text("")
     b.run(f'carpvipdhcp_vmac_remove() {{ return {rc}; }}\n'
-          'carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+          'carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
     assert _marker(b) and NODE in b.after().nodes
 
 
@@ -338,8 +338,8 @@ def test_markers_need_no_lock_one_file_per_node(tmp_path):
     fake = _fake(ifaces=("vtnet0", "old0"), shutdown_lies=True)
     fake.add_patch("vmac_old0", "old0", config=WANTED)
     b = _Bench(tmp_path, fake)
-    b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
-    b.run('carpvipdhcp_vmac_carp_event 7@old0 BACKUP')
+    b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
+    b.run('carpvipdhcp_vmac_carp_guard 7@old0 BACKUP')
     assert _marker(b) and _marker(b, "vmac_old0")
 
 
@@ -360,7 +360,7 @@ def test_a_lying_shutdown_is_never_reported_as_removed(tmp_path):
 @pytest.mark.parametrize("show", ["fails", "garbled"])
 def test_a_wired_node_whose_name_cannot_be_read_goes_by_its_hooks(tmp_path, show):
     b = _Bench(tmp_path, _fake(show=show))
-    res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+    res = b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
 
     # Found through the ether node's hooks, shut down by that ID; then the name reads
     # "no such node", so the removal is confirmed.
@@ -374,7 +374,7 @@ def test_an_unreadable_name_is_never_reported_clean(tmp_path, show):
     fake.nodes["vtnet0"].hooks.clear()
     fake.nodes[NODE].hooks.clear()
     b = _Bench(tmp_path, fake)
-    res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+    res = b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
     assert NODE in b.after().nodes and "removed" not in res.stdout
     assert f"could not remove {NODE}" in res.stdout and _marker(b)
 
@@ -382,28 +382,28 @@ def test_an_unreadable_name_is_never_reported_clean(tmp_path, show):
 @pytest.mark.parametrize("knobs", [{"ether_reads": 0}, {"show": "garbled-ether"}])
 def test_hooks_that_cannot_be_read_are_never_clean(tmp_path, knobs):
     b = _Bench(tmp_path, _unnamed(_fake(built=False, **knobs)))
-    res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+    res = b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
     assert "<unnamed>" in b.after().nodes and f"could not remove {NODE}" in res.stdout
 
 
 def test_nothing_there_is_silent(tmp_path):
     b = _Bench(tmp_path, _fake(built=False))
-    res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+    res = b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP')
     assert res.stdout == "" and not _shutdowns(b) and not _marker(b)
 
 
 def test_the_shell_functions_leave_no_scratch_variables(tmp_path):
     b = _Bench(tmp_path, _fake(shutdown_lies=True))
-    res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP\n'
+    res = b.run('carpvipdhcp_vmac_carp_guard 149@vtnet0 BACKUP\n'
                 'carpvipdhcp_vmac_stop_guard\nset | grep "^_vm_" || echo CLEAN')
     assert res.stdout.strip().endswith("CLEAN")
 
 
 @pytest.mark.parametrize("stale, ether_reads, want", [
     # An earlier read said both sides read fine; now the hooks cannot be read.
-    ("_vm_name_ok=1 _vm_hooks_ok=1 _vm_ids=''", 0, "rc=2"),
+    ("_vm_name_read=1 _vm_hooks_read=1 _vm_ids=''", 0, "rc=2"),
     # An earlier read saw a node ID; now nothing is there.
-    ("_vm_name_ok=1 _vm_hooks_ok=1 _vm_ids=0000abcd", None, "rc=1"),
+    ("_vm_name_read=1 _vm_hooks_read=1 _vm_ids=0000abcd", None, "rc=1"),
 ])
 def test_a_removal_never_acts_on_an_earlier_scan(tmp_path, stale, ether_reads, want):
     knobs = {} if ether_reads is None else {"ether_reads": ether_reads}
@@ -421,19 +421,19 @@ def test_a_removal_never_acts_on_an_earlier_scan(tmp_path, stale, ether_reads, w
 def test_rcd_runs_the_stop_guard_on_the_all_keepers_path_only():
     rcd = _read("etc", "rc.d", "carpvipdhcp")
     stop = rcd[rcd.index("carpvipdhcp_stop()"):rcd.index("carpvipdhcp_restart()")]
-    stop_id = rcd[rcd.index("carpvipdhcp_stop_id()"):rcd.index("carpvipdhcp_status()")]
+    stop_keeper = rcd[rcd.index("carpvipdhcp_stop_keeper()"):rcd.index("carpvipdhcp_status()")]
     start = rcd[rcd.index("carpvipdhcp_start()"):rcd.index("carpvipdhcp_stop()")]
 
     assert stop.index("carpvipdhcp_vmac_stop_guard") > stop.index("_signal_keepers -TERM")
-    assert "vmac" not in stop_id and "vmac" not in start
+    assert "vmac" not in stop_keeper and "vmac" not in start
     assert ". /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/vmac.sh" in rcd
     assert "carpvipdhcp_vmac_stop_guard() { :; }" in rcd     # an upgrade where vmac.sh lands later
 
 
 def test_syshook_tears_down_before_it_wakes_the_keepers():
     hook = _read("etc", "rc.syshook.d", "carp", "50-carpvipdhcp")
-    assert 'carpvipdhcp_vmac_carp_event "$1" "$2"' in hook
-    assert hook.index("carpvipdhcp_vmac_carp_event") < hook.index("kill -USR2")
+    assert 'carpvipdhcp_vmac_carp_guard "$1" "$2"' in hook
+    assert hook.index("carpvipdhcp_vmac_carp_guard") < hook.index("kill -USR2")
 
 
 def test_the_system_status_reads_the_markers_vmac_sh_writes():
@@ -443,9 +443,10 @@ def test_the_system_status_reads_the_markers_vmac_sh_writes():
 
     assert '"${CARPVIPDHCP_RUN_DIR}/carpvipdhcp-vmac.left.$1"' in vmac
     assert ': "${CARPVIPDHCP_RUN_DIR:=/var/run}"' in vmac
-    assert "UNREMOVED_PREFIX = 'carpvipdhcp-vmac.left.'" in rules
+    assert "UNREMOVED_MARKER_PREFIX = 'carpvipdhcp-vmac.left.'" in rules
     files = _read("opnsense", "mvc", "app", "models", "OPNsense", "CarpVipDhcp", "KeeperFiles.php")
-    assert "RUN_DIR = '/var/run'" in files and "KeeperFiles::RUN_DIR . '/' . VmacEgressRules::UNREMOVED_PREFIX" in php
+    assert "RUN_DIR = '/var/run'" in files
+    assert "KeeperFiles::RUN_DIR . '/' . VmacEgressRules::UNREMOVED_MARKER_PREFIX" in php
 
 
 # ---- +POST_DEINSTALL: the backstop after the plugin's scripts are gone ----

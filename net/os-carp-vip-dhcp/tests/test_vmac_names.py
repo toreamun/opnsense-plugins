@@ -49,7 +49,7 @@ def test_the_marker_file_has_one_name_in_every_language():
 
     # The status page globs it and reads the node name back out of it.
     php = _read(os.path.join(_MODELS, "VmacEgressRules.php"))
-    assert _one(r"UNREMOVED_PREFIX = '([^']+)'", php) == prefix
+    assert _one(r"UNREMOVED_MARKER_PREFIX = '([^']+)'", php) == prefix
 
     # Deinstall removes what is left of it.
     swept = _one(r"(/var/run/carpvipdhcp-vmac\.[^ \\\n]*)", _read(_DEINSTALL))

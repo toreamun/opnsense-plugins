@@ -21,7 +21,7 @@ SEAMS = {
         re.compile(r"\[\^(?:A-Za-z0-9|a-zA-Z0-9|A-Za-z\\d|a-zA-Z\\d)\]|tr -c ['\"]?(?:A-Za-z0-9|a-zA-Z0-9)"),
         {f"{_SCRIPTS}/leasekeeper/util.py": 1, f"{_SCRIPTS}/keeperconf.sh": 1,
          "src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/KeeperFiles.php": 1},
-        "keeperconf.keeper_id, carpvipdhcp_keeper_id, KeeperFiles::id"),
+        "keeperconf.keeper_id, carpvipdhcp_keeper_id, KeeperFiles::keeperId"),
     "keeper run file names": (
         re.compile(r"carpvipdhcp-\S*\.(?:child\.pid|pid|hb)\b"          # a name with its kind
                    r"|carpvipdhcp-(?:%s|\{\$?\w+\}|\$\{\w+\})\.(?:%s|\{\$?\w+\}|\$\{\w+\})"  # id.kind
@@ -44,7 +44,7 @@ SEAMS = {
          f"{_SCRIPTS}/keeperconf.py": 1, f"{_SCRIPTS}/follow_update.php": 1,
          "src/opnsense/mvc/app/library/OPNsense/System/Status/CarpVipDhcpStatus.php": 1,
          "src/etc/rc.d/carpvipdhcp": 1, "src/etc/rc.carp_service_status.d/carpvipdhcp": 1},
-        "+TARGETS, keeperconf.KEEPER_CONF, follow_update.php, CarpVipDhcpStatus::CONF, rc.d, CARP status hook"),
+        "+TARGETS, keeperconf.KEEPER_CONF, follow_update.php, CarpVipDhcpStatus::KEEPER_CONF, rc.d, CARP status hook"),
     "process liveness probe": (
         # kill(pid, 0) in Python; in the shell, the digit check of a pid read from a
         # pidfile, or kill -0 straight on a command substitution (rc.d's check of a

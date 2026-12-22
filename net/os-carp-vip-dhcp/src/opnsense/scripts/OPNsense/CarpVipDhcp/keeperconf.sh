@@ -62,10 +62,10 @@ carpvipdhcp_parse_line()
     request='' iface='' chaddr='' demote=''
     # Namespaced scratch temporaries (POSIX sh has no `local`), unset at the end so
     # sourcing this parser does not leak them into the caller's environment.
-    _kc_rec="$1"
-    while [ -n "${_kc_rec}" ]; do
-        _kc_field="${_kc_rec%%|*}"
-        case "${_kc_rec}" in *"|"*) _kc_rec="${_kc_rec#*|}" ;; *) _kc_rec='' ;; esac
+    _kc_rest="$1"
+    while [ -n "${_kc_rest}" ]; do
+        _kc_field="${_kc_rest%%|*}"
+        case "${_kc_rest}" in *"|"*) _kc_rest="${_kc_rest#*|}" ;; *) _kc_rest='' ;; esac
         case "${_kc_field}" in
             request=*) request="${_kc_field#*=}" ;;
             iface=*) iface="${_kc_field#*=}" ;;
@@ -73,5 +73,5 @@ carpvipdhcp_parse_line()
             demote=*) demote="${_kc_field#*=}" ;;
         esac
     done
-    unset _kc_rec _kc_field
+    unset _kc_rest _kc_field
 }

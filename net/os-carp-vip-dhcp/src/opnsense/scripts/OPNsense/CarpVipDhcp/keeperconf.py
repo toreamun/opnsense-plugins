@@ -17,7 +17,7 @@ CLIENT_ID_MODES = ("default", "none", "options")
 
 def keeper_id(request_ip):
     """Filesystem-safe keeper id: the daemon's own fs_safe. keeperconf.sh
-    (carpvipdhcp_keeper_id) and KeeperFiles.php (id) are the shell and PHP counterparts;
+    (carpvipdhcp_keeper_id) and KeeperFiles.php (keeperId) are the shell and PHP counterparts;
     tests/test_keeper_files.py holds them to the same ids."""
     return fs_safe(request_ip)
 

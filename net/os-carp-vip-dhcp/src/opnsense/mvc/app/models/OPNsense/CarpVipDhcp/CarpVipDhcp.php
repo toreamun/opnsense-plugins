@@ -159,7 +159,7 @@ class CarpVipDhcp extends BaseModel
 
         // Send from the lease MAC while master (experimental): its requirements.
         list($vips, $ifaces) = self::vipsAndInterfaces();
-        foreach (VmacEgressRules::errors(self::vmacKeepers($this), $vips, $ifaces) as $error) {
+        foreach (VmacEgressRules::errors(self::keepersForVmacRules($this), $vips, $ifaces) as $error) {
             $messages->appendMessage(new Message($error[1], $error[0]));
         }
 
@@ -171,7 +171,7 @@ class CarpVipDhcp extends BaseModel
      * on that this save changes (a new keeper's fields count as changed), so only what
      * is being saved is judged.
      */
-    private static function vmacKeepers($model)
+    private static function keepersForVmacRules($model)
     {
         $keepers = [];
         foreach ($model->keepers->keeper->iterateItems() as $keeper) {

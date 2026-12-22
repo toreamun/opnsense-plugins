@@ -39,8 +39,8 @@ use OPNsense\System\SystemStatusCode;
  */
 class CarpVipDhcpStatus extends AbstractStatus
 {
-    private const CONF = '/usr/local/etc/carpvipdhcp/keeper.conf';
-    private const STATE_FILE = '/var/run/carpvipdhcp-notice.state';
+    private const KEEPER_CONF = '/usr/local/etc/carpvipdhcp/keeper.conf';
+    private const PROBLEM_SINCE_FILE = '/var/run/carpvipdhcp-notice.state';
     // A healthy keeper rewrites its heartbeat every ~30s; the largest legitimate
     // gap is a failed acquire and its backoff, a few minutes at worst. 600s
     // reliably means a stalled daemon (the CARP hook uses the same limit).
@@ -70,13 +70,13 @@ class CarpVipDhcpStatus extends AbstractStatus
         // removal that is confirmed, or a confirmed build or absence seen by its keeper,
         // clears it; an Apply on the Settings page tries every node of ours again.
         $unremoved = VmacEgressRules::unremovedNodes(
-            glob(KeeperFiles::RUN_DIR . '/' . VmacEgressRules::UNREMOVED_PREFIX . '*') ?: []
+            glob(KeeperFiles::RUN_DIR . '/' . VmacEgressRules::UNREMOVED_MARKER_PREFIX . '*') ?: []
         );
         $problems = [];
-        foreach ($this->keeperRequestAddresses() as $request) {
-            $reason = $this->unhealthyReason($request, $unremoved !== []);
+        foreach ($this->keeperRequestIps() as $requestIp) {
+            $reason = $this->unhealthyReason($requestIp, $unremoved !== []);
             if ($reason !== null) {
-                $problems[] = sprintf('%s (%s)', $request, $reason);
+                $problems[] = sprintf('%s (%s)', $requestIp, $reason);
             }
         }
         if ($unremoved !== []) {
@@ -88,7 +88,7 @@ class CarpVipDhcpStatus extends AbstractStatus
         }
 
         if (empty($problems)) {
-            @unlink(self::STATE_FILE);
+            @unlink(self::PROBLEM_SINCE_FILE);
             return;
         }
 
@@ -97,9 +97,9 @@ class CarpVipDhcpStatus extends AbstractStatus
         // This also rides out the normal acquire/re-acquire window, where the
         // keeper legitimately publishes bound=- (which reads as "not holding").
         $now = time();
-        $since = (int)@file_get_contents(self::STATE_FILE);   // missing file -> 0
+        $since = (int)@file_get_contents(self::PROBLEM_SINCE_FILE);   // missing file -> 0
         if ($since <= 0) {
-            @file_put_contents(self::STATE_FILE, (string)$now);
+            @file_put_contents(self::PROBLEM_SINCE_FILE, (string)$now);
             return;
         }
         if ($now - $since < self::ALERT_GRACE_SECS) {
@@ -117,10 +117,10 @@ class CarpVipDhcpStatus extends AbstractStatus
      * The request address (keeper id) of every enabled keeper. keeper.conf only
      * lists enabled, resolvable keepers, so each line is one that should be up.
      */
-    private function keeperRequestAddresses(): array
+    private function keeperRequestIps(): array
     {
         $out = [];
-        $lines = @file(self::CONF, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        $lines = @file(self::KEEPER_CONF, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         if ($lines === false) {
             return $out;
         }
@@ -135,9 +135,9 @@ class CarpVipDhcpStatus extends AbstractStatus
             // skipped, matching read_keeper_records and the rc.d reader.
             foreach (explode('|', $line) as $field) {
                 if (strncmp($field, 'request=', 8) === 0) {
-                    $request = substr($field, 8);
-                    if ($request !== '') {
-                        $out[] = $request;
+                    $requestIp = substr($field, 8);
+                    if ($requestIp !== '') {
+                        $out[] = $requestIp;
                     }
                     break;
                 }
@@ -151,27 +151,27 @@ class CarpVipDhcpStatus extends AbstractStatus
      * service-status hook's heartbeat semantics (MISMATCH / bound==)
      * and adds staleness detection for a dead or stuck daemon.
      */
-    private function unhealthyReason(string $request, bool $unremovedReported = false): ?string
+    private function unhealthyReason(string $requestIp, bool $unremovedReported = false): ?string
     {
-        $hb = KeeperFiles::runFile(KeeperFiles::id($request), 'hb');
-        $content = trim((string)@file_get_contents($hb));   // missing file -> ''
-        if ($content === '') {
+        $hbFile = KeeperFiles::runFile(KeeperFiles::keeperId($requestIp), 'hb');
+        $heartbeat = trim((string)@file_get_contents($hbFile));   // missing file -> ''
+        if ($heartbeat === '') {
             return gettext('no heartbeat');
         }
-        $epoch = (int)explode(' ', $content)[0];
+        $epoch = (int)explode(' ', $heartbeat)[0];
         if ($epoch <= 0 || (time() - $epoch) > self::HEARTBEAT_STALE_SECS) {
             return gettext('daemon stalled (no fresh heartbeat)');
         }
-        if (strpos($content, 'MISMATCH') !== false) {
+        if (strpos($heartbeat, 'MISMATCH') !== false) {
             return gettext('ISP handed a different address than the VIP');
         }
         // Causes before their symptom, both shown on both nodes: a configuration
         // error stops all DHCP, and without the VLAN priority the ISP may not
         // answer, so both come before the lease checks.
-        if (strpos($content, ' cfgerr=1') !== false) {
+        if (strpos($heartbeat, ' cfgerr=1') !== false) {
             return gettext('configuration error, the keeper sends no DHCP (its log says why)');
         }
-        if (preg_match('/\bpcperr=(\S+)/', $content, $m)) {
+        if (preg_match('/\bpcperr=(\S+)/', $heartbeat, $m)) {
             return sprintf(
                 gettext('VLAN priority not applied (%s), DHCP is sent without it'),
                 $m[1]
@@ -184,24 +184,24 @@ class CarpVipDhcpStatus extends AbstractStatus
         // unknown on a confirmed master: the role was read but the CARP groups on the
         // interface were not, so the keeper builds nothing and removes the rewrite after a
         // few probes. (With an unreadable role the heartbeat has no master=1.)
-        if (preg_match('/\bvmac=unknown\b/', $content) && $this->heartbeatIsMaster($content)) {
+        if (preg_match('/\bvmac=unknown\b/', $heartbeat) && $this->heartbeatIsMaster($heartbeat)) {
             return sprintf(gettext('source MAC rewrite on the master cannot be verified (%s)'), 'unknown');
         }
-        if (preg_match('/\bvmac=(refused|failed|unavailable):(\S+)/', $content, $m)) {
+        if (preg_match('/\bvmac=(refused|failed|unavailable):(\S+)/', $heartbeat, $m)) {
             if ($m[2] === 'teardown') {
                 // The keeper leaves a marker too, and the marker's line names the node:
                 // say it once. This line is for a marker that could not be written.
                 if (!$unremovedReported) {
                     return gettext('source MAC rewrite could not be removed and may still be active');
                 }
-            } elseif ($m[1] === 'unavailable' && $this->heartbeatIsMaster($content)) {
+            } elseif ($m[1] === 'unavailable' && $this->heartbeatIsMaster($heartbeat)) {
                 // unavailable: the keeper could not read the graph, and it keeps one that
                 // worked, so the rewrite may well be active; it cannot be confirmed.
                 return sprintf(
                     gettext('source MAC rewrite on the master cannot be verified (%s)'),
                     $m[1] . ':' . $m[2]
                 );
-            } elseif ($this->heartbeatIsMaster($content)) {
+            } elseif ($this->heartbeatIsMaster($heartbeat)) {
                 return sprintf(
                     gettext('source MAC rewrite not active on the master (%s); '
                         . 'an ISP that checks the MAC drops its traffic'),
@@ -209,12 +209,12 @@ class CarpVipDhcpStatus extends AbstractStatus
                 );
             }
         }
-        if (strpos($content, 'bound=' . $request . ' ') !== false) {
-            return $this->arpReachabilityReason($content);
+        if (strpos($heartbeat, 'bound=' . $requestIp . ' ') !== false) {
+            return $this->arpReachabilityReason($heartbeat);
         }
         // Not holding the requested lease is a fault only on the master (see
         // heartbeatIsMaster): a passive CARP backup holds no lease of its own.
-        if ($this->heartbeatIsMaster($content)) {
+        if ($this->heartbeatIsMaster($heartbeat)) {
             return gettext('not holding the lease');
         }
         return null;
@@ -228,9 +228,9 @@ class CarpVipDhcpStatus extends AbstractStatus
      * condition. An absent marker (an older keeper, or before the first CARP probe)
      * reads as "not confirmed master" and is likewise not faulted.
      */
-    private function heartbeatIsMaster(string $content): bool
+    private function heartbeatIsMaster(string $heartbeat): bool
     {
-        return strpos($content, ' master=1') !== false;
+        return strpos($heartbeat, ' master=1') !== false;
     }
 
     /**
@@ -249,15 +249,15 @@ class CarpVipDhcpStatus extends AbstractStatus
      * master token (an older keeper, or before the first CARP probe) is likewise
      * treated as "not confirmed master" and not judged.
      */
-    private function arpReachabilityReason(string $content): ?string
+    private function arpReachabilityReason(string $heartbeat): ?string
     {
-        if (!$this->heartbeatIsMaster($content)) {
+        if (!$this->heartbeatIsMaster($heartbeat)) {
             return null;   // not the CARP master -> arpok is not a return-path signal here
         }
-        if (strpos($content, ' nudge=') === false) {
+        if (strpos($heartbeat, ' nudge=') === false) {
             return null;   // ARP nudge not enabled for this keeper -> no signal to judge
         }
-        if (!preg_match('/\barpok=(\d+)/', $content, $m)) {
+        if (!preg_match('/\barpok=(\d+)/', $heartbeat, $m)) {
             return null;
         }
         $arpok = (int)$m[1];

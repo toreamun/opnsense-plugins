@@ -197,7 +197,7 @@ def _rc_d_log_file(keeper):
     text = _read(_RC_D)
     log_dir = _captured(r'^log_dir="([^"]+)"', text, re.MULTILINE)
     name = _captured(r'--logfile "\$\{log_dir\}/([^"]+)"', text)
-    return os.path.join(log_dir, name.replace("${id}", keeper))
+    return os.path.join(log_dir, name.replace("${keeper_id}", keeper))
 
 
 def _log_backups():

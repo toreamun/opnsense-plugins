@@ -36,7 +36,7 @@ def _run_page_function(name, record):
 
     # The page's translation calls render to the text itself.
     source = re.sub(r"\{\{ lang\._\('((?:[^'\\]|\\.)*)'\) \}\}", lambda m: m.group(1).replace('"', '\\"'),
-                    _function(volt, "dash") + "\n" + _function(volt, name))
+                    _function(volt, "orDash") + "\n" + _function(volt, name))
     script = f"{source}\nprocess.stdout.write({name}({json.dumps(record)}));"
     assert _NODE, "node is required in CI"
     res = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, check=True, timeout=30)

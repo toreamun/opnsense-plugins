@@ -46,8 +46,8 @@ def _php_tokens():
     # The literals the banner searches a heartbeat for: strpos($content, '...') and
     # preg_match('/.../', $content).
     text = _read(_PHP)
-    literals = re.findall(r"strpos\(\$content, (?:'([^']*)'|\"([^\"]*)\")", text) + \
-        re.findall(r"preg_match\((?:'|\")/([^/]*)/(?:'|\"), \$content", text)
+    literals = re.findall(r"strpos\(\$heartbeat, (?:'([^']*)'|\"([^\"]*)\")", text) + \
+        re.findall(r"preg_match\((?:'|\")/([^/]*)/(?:'|\"), \$heartbeat", text)
     literals = [part for found in literals for part in (found if isinstance(found, tuple) else (found,)) if part]
     return _literal_tokens(literals)
 
@@ -141,7 +141,7 @@ def test_the_readers_agree_on_when_a_heartbeat_is_stale():
     # on the page, or the reverse.
     limits = {
         "banner": _stale_limit(_PHP, r"const HEARTBEAT_STALE_SECS = (\d+);"),
-        "hook": _stale_limit(_HOOK, r"^MAX_AGE=(\d+)$"),
+        "hook": _stale_limit(_HOOK, r"^HEARTBEAT_STALE_SECS=(\d+)$"),
         "status page": _stale_limit(_VOLT, r"const HEARTBEAT_STALE_SECS = (\d+);"),
     }
     assert len(set(limits.values())) == 1, limits

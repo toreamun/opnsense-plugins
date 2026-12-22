@@ -19,7 +19,7 @@ CONF="/usr/local/etc/carpvipdhcp/keeper.conf"
 # grace and publishes demote_now=1 anyway. 600s, the age the status banner also
 # calls stalled, therefore means a stopped or hung keeper: demote, so a node whose
 # keeper is dead does not stay eligible. Demotion is drastic, hence the margin.
-MAX_AGE=600
+HEARTBEAT_STALE_SECS=600
 [ -f "${CONF}" ] || exit 0
 
 # Shared keeper.conf line parser and keeper file names, also sourced by the rc.d
@@ -36,30 +36,30 @@ while IFS= read -r line || [ -n "${line}" ]; do
     carpvipdhcp_parse_line "${line}"
     [ -n "${request}" ] || continue
     [ "${demote}" = "1" ] || continue
-    hb=$(carpvipdhcp_run_file "$(carpvipdhcp_keeper_id "${request}")" hb)
-    [ -f "${hb}" ] || exit 1
-    mtime=$(stat -f %m "${hb}" 2>/dev/null || echo 0)
+    hb_file=$(carpvipdhcp_run_file "$(carpvipdhcp_keeper_id "${request}")" hb)
+    [ -f "${hb_file}" ] || exit 1
+    mtime=$(stat -f %m "${hb_file}" 2>/dev/null || echo 0)
     age=$(( now - mtime ))
-    [ "${age}" -le "${MAX_AGE}" ] || exit 1
-    content=$(cat "${hb}" 2>/dev/null)
+    [ "${age}" -le "${HEARTBEAT_STALE_SECS}" ] || exit 1
+    hb_line=$(cat "${hb_file}" 2>/dev/null)
     # An empty or unreadable heartbeat says nothing about the lease. The keeper writes it
     # atomically, so this is damage from outside (a full disk, a truncation): fail closed,
     # as for a missing file.
-    case "${content}" in *[![:space:]]*) : ;; *) exit 1 ;; esac
+    case "${hb_line}" in *[![:space:]]*) : ;; *) exit 1 ;; esac
     # A lease MISMATCH (ISP handed a different IP than the reserved VIP) is a fault
     # on either role, so judge it before the demote logic (as the status page does).
     # Its heartbeat carries no master= token, and the fail-stop is wanted on both.
-    case "${content}" in *MISMATCH*) exit 1 ;; esac
+    case "${hb_line}" in *MISMATCH*) exit 1 ;; esac
     # A configuration error stops all DHCP: a master cannot hold the lease, and a backup
     # could not take it if promoted, so neither is eligible.
-    case "${content}" in *" cfgerr=1"*) exit 1 ;; esac
+    case "${hb_line}" in *" cfgerr=1"*) exit 1 ;; esac
     # The daemon owns the demote timing (the acquire grace) and publishes demote_now:
     # the hook just obeys it. demote_now=1 means this node is the CARP master AND has
     # been unable to hold the requested lease past the grace, so a passive backup and a
     # just-promoted master (still inside the grace) never set it. A daemon from before
     # the rename writes the same token as demote_ok; it may still run during an upgrade
     # until the keeper restarts, so that name is obeyed too.
-    case "${content}" in
+    case "${hb_line}" in
         *" demote_now=1"*|*" demote_ok=1"*) exit 1 ;;     # keeper says demote (fail-stop)
         *" demote_now=0"*|*" demote_ok=0"*) continue ;;   # keeper says eligible
     esac
@@ -69,11 +69,11 @@ while IFS= read -r line || [ -n "${line}" ]; do
     # old master until the daemon restarts (a current daemon always writes the token,
     # so this fallback never runs for it). It keeps the old daemon's own behaviour,
     # including its known just-promoted-master window, for that transient window only.
-    case "${content}" in
+    case "${hb_line}" in
         *" master=1"*) : ;;              # old daemon, master: judge the lease
         *) continue ;;                   # old daemon, backup/unknown: not our concern
     esac
-    case "${content}" in
+    case "${hb_line}" in
         *"bound=${request} "*) : ;;
         *) exit 1 ;;                     # lease-less old master -> demote
     esac

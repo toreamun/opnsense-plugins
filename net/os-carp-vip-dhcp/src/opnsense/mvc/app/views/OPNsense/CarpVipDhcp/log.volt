@@ -36,11 +36,11 @@
                 },
                 formatters: {
                     keeper: function (column, row) {
-                        let ip = row.keeper || '';
+                        let keeperLabel = row.keeper || '';
                         let badge = row.vhid
                             ? ' <span class="badge badge-pill">vhid ' + row.vhid + '</span>'
                             : '';
-                        return ip + badge;
+                        return keeperLabel + badge;
                     },
                     level: function (column, row) {
                         if (!row.level) {

@@ -38,8 +38,8 @@ carpvipdhcp_vmac_node()
     printf 'vmac_%s' "$(printf '%s' "$1" | tr '.' '_')"
 }
 
-# carpvipdhcp_vmac_loaded: true when ng_patch is in the kernel (kldstat changes nothing).
-carpvipdhcp_vmac_loaded()
+# carpvipdhcp_vmac_patch_loaded: true when ng_patch is in the kernel (kldstat changes nothing).
+carpvipdhcp_vmac_patch_loaded()
 {
     "${CARPVIPDHCP_KLDSTAT}" -q -m ng_patch 2>/dev/null
 }
@@ -54,43 +54,43 @@ _carpvipdhcp_vmac_log()
 # result from an earlier read never authorizes a shutdown). Sets _vm_ids to the netgraph
 # IDs of what is ours (see the header): the node under our name when it is a patch
 # node, and on the ether node's upper or lower hook a patch node under our name, or an
-# unnamed one with our signature. _vm_name_ok and _vm_hooks_ok say which reads
+# unnamed one with our signature. _vm_name_read and _vm_hooks_read say which reads
 # succeeded: "no such node" (exit 71 with ngctl's ENOENT text) is a successful read of
 # nothing; any other failure, or exit 0 without a header, is unreadable and never taken
 # for clean. A shutdown then addresses those IDs ([id]:), never a hook path, which
 # could reach a node that took the hook since the read.
 _carpvipdhcp_vmac_scan()
 {
-    _vm_name_ok='' _vm_hooks_ok='' _vm_ids=''
+    _vm_name_read='' _vm_hooks_read='' _vm_ids=''
     if _vm_out=$("${CARPVIPDHCP_NGCTL}" show "$1:" 2>&1); then
-        _vm_t=$(printf '%s\n' "${_vm_out}" | awk '$1 == "Name:" { print $4, $6; exit }')
-        if [ -n "${_vm_t}" ]; then
-            _vm_name_ok=1
-            [ "${_vm_t%% *}" = patch ] && _vm_ids="${_vm_t#* }"
+        _vm_type_id=$(printf '%s\n' "${_vm_out}" | awk '$1 == "Name:" { print $4, $6; exit }')
+        if [ -n "${_vm_type_id}" ]; then
+            _vm_name_read=1
+            [ "${_vm_type_id%% *}" = patch ] && _vm_ids="${_vm_type_id#* }"
         fi
     else
-        case "${_vm_out}" in *"No such file or directory"*) _vm_name_ok=1 ;; esac
+        case "${_vm_out}" in *"No such file or directory"*) _vm_name_read=1 ;; esac
     fi
     if _vm_out=$("${CARPVIPDHCP_NGCTL}" show "${1#vmac_}:" 2>&1); then
         if printf '%s\n' "${_vm_out}" | grep -q 'Name:'; then
-            _vm_ids="${_vm_ids} $(printf '%s\n' "${_vm_out}" | awk -v n="$1" '
-                ($1 == "upper" || $1 == "lower") && $3 == "patch" && ($2 == n ||
+            _vm_ids="${_vm_ids} $(printf '%s\n' "${_vm_out}" | awk -v node="$1" '
+                ($1 == "upper" || $1 == "lower") && $3 == "patch" && ($2 == node ||
                     ($2 == "<unnamed>" && (($1 == "upper" && $5 == "in") || ($1 == "lower" && $5 == "out")))) {
                     print $4
                 }')"
-            _vm_hooks_ok=1
+            _vm_hooks_read=1
         fi
     else
-        case "${_vm_out}" in *"No such file or directory"*) _vm_hooks_ok=1 ;; esac
+        case "${_vm_out}" in *"No such file or directory"*) _vm_hooks_read=1 ;; esac
     fi
     _vm_ids=$(printf '%s\n' "${_vm_ids}" | tr ' ' '\n' | grep . | sort -u)
-    unset _vm_out _vm_t
+    unset _vm_out _vm_type_id
 }
 
-# _carpvipdhcp_vmac_clean: true when the last scan read both sides and found nothing of ours.
-_carpvipdhcp_vmac_clean()
+# _carpvipdhcp_vmac_is_clean: true when the last scan read both sides and found nothing of ours.
+_carpvipdhcp_vmac_is_clean()
 {
-    [ -n "${_vm_name_ok}" ] && [ -n "${_vm_hooks_ok}" ] && [ -z "${_vm_ids}" ]
+    [ -n "${_vm_name_read}" ] && [ -n "${_vm_hooks_read}" ] && [ -z "${_vm_ids}" ]
 }
 
 # carpvipdhcp_vmac_remove <node>: remove what of ours is there (see the scan), by node
@@ -100,72 +100,72 @@ _carpvipdhcp_vmac_clean()
 carpvipdhcp_vmac_remove()
 {
     _carpvipdhcp_vmac_scan "$1"
-    _carpvipdhcp_vmac_clean && return 1
+    _carpvipdhcp_vmac_is_clean && return 1
     for _vm_try in 1 2 3; do
         for _vm_id in ${_vm_ids}; do
             "${CARPVIPDHCP_NGCTL}" shutdown "[${_vm_id}]:" >/dev/null 2>&1
         done
         _carpvipdhcp_vmac_scan "$1"
-        _carpvipdhcp_vmac_clean && return 0
+        _carpvipdhcp_vmac_is_clean && return 0
         [ "${_vm_try}" = 3 ] || sleep 1
     done
     return 2
 }
 
-# _carpvipdhcp_vmac_unmark <node>: clear <node>'s marker only if a fresh read still finds
+# _carpvipdhcp_vmac_clear_marker <node>: clear <node>'s marker only if a fresh read still finds
 # nothing of ours, right before the unlink. A removal confirmed earlier must not clear the
 # marker of a later one that failed: the keeper may have rebuilt in between (master
 # again), and another guard then failed to remove it. What is left to race is this read
 # and the unlink right after it, not a whole removal and its log; and the other guard
 # reads for 2 s before it marks.
-_carpvipdhcp_vmac_unmark()
+_carpvipdhcp_vmac_clear_marker()
 {
     [ -e "${CARPVIPDHCP_RUN_DIR}/carpvipdhcp-vmac.left.$1" ] || return 0
     _carpvipdhcp_vmac_scan "$1"
-    _carpvipdhcp_vmac_clean && rm -f "${CARPVIPDHCP_RUN_DIR}/carpvipdhcp-vmac.left.$1"
+    _carpvipdhcp_vmac_is_clean && rm -f "${CARPVIPDHCP_RUN_DIR}/carpvipdhcp-vmac.left.$1"
     return 0
 }
 
-# _carpvipdhcp_vmac_mark <node>: leave <node>'s marker. In a subshell: ':' is a special
+# _carpvipdhcp_vmac_set_marker <node>: leave <node>'s marker. In a subshell: ':' is a special
 # builtin, and a redirection that fails on one (a full or read-only run directory) ends a
 # POSIX sh, which here is the rc.d script or the syshook that sourced this file.
-_carpvipdhcp_vmac_mark()
+_carpvipdhcp_vmac_set_marker()
 {
     ( : > "${CARPVIPDHCP_RUN_DIR}/carpvipdhcp-vmac.left.$1" ) 2>/dev/null || :
 }
 
-# _carpvipdhcp_vmac_settle <node> <why>: remove <node>, log the outcome, and set or clear
+# _carpvipdhcp_vmac_remove_and_record <node> <why>: remove <node>, log the outcome, and set or clear
 # its marker (see the header).
-_carpvipdhcp_vmac_settle()
+_carpvipdhcp_vmac_remove_and_record()
 {
     carpvipdhcp_vmac_remove "$1"
     case "$?" in
         0)
             _carpvipdhcp_vmac_log "removed $1: $2"
-            _carpvipdhcp_vmac_unmark "$1"
+            _carpvipdhcp_vmac_clear_marker "$1"
             ;;
         1)
-            _carpvipdhcp_vmac_unmark "$1"
+            _carpvipdhcp_vmac_clear_marker "$1"
             ;;
         *)
             _carpvipdhcp_vmac_log "could not remove $1 ($2): still present or unreadable after 3 tries; it may still rewrite the source MAC"
-            _carpvipdhcp_vmac_mark "$1"
+            _carpvipdhcp_vmac_set_marker "$1"
             ;;
     esac
-    unset _vm_ids _vm_name_ok _vm_hooks_ok _vm_try _vm_id
+    unset _vm_ids _vm_name_read _vm_hooks_read _vm_try _vm_id
 }
 
-# carpvipdhcp_vmac_carp_event <vhid>@<ifnet> <state>: the syshook guard. On any state but
+# carpvipdhcp_vmac_carp_guard <vhid>@<ifnet> <state>: the syshook guard. On any state but
 # MASTER, remove what of ours is on <ifnet>, whatever keeper.conf says now (a keeper
 # disabled, deleted or moved since it built is no longer in it). Teardown only, never a
 # build. Another CARP group on the same interface going to backup also removes it; the
 # keeper of the group still master rebuilds it at once (the syshook wakes it next), and
 # the save refuses that setup anyway.
-carpvipdhcp_vmac_carp_event()
+carpvipdhcp_vmac_carp_guard()
 {
     [ "$2" = MASTER ] && return 0
-    carpvipdhcp_vmac_loaded || return 0
-    _carpvipdhcp_vmac_settle "$(carpvipdhcp_vmac_node "${1#*@}")" "CARP vhid ${1%%@*} on ${1#*@} is $2"
+    carpvipdhcp_vmac_patch_loaded || return 0
+    _carpvipdhcp_vmac_remove_and_record "$(carpvipdhcp_vmac_node "${1#*@}")" "CARP vhid ${1%%@*} on ${1#*@} is $2"
     return 0
 }
 
@@ -181,18 +181,18 @@ carpvipdhcp_vmac_carp_event()
 # tried in any case.
 carpvipdhcp_vmac_stop_guard()
 {
-    if ! carpvipdhcp_vmac_loaded; then
+    if ! carpvipdhcp_vmac_patch_loaded; then
         rm -f "${CARPVIPDHCP_RUN_DIR}"/carpvipdhcp-vmac.left.*    # no patch node can exist
         return 0
     fi
-    _vm_cands='' _vm_fallback='' _vm_unread=''
+    _vm_candidates='' _vm_fallback_nodes='' _vm_unreadable=''
     for _vm_n in "${CARPVIPDHCP_RUN_DIR}"/carpvipdhcp-vmac.left.*; do
-        [ -e "${_vm_n}" ] && _vm_cands="${_vm_cands} ${_vm_n##*/carpvipdhcp-vmac.left.}"
+        [ -e "${_vm_n}" ] && _vm_candidates="${_vm_candidates} ${_vm_n##*/carpvipdhcp-vmac.left.}"
     done
     _vm_try=0
     while :; do
         if _vm_out=$("${CARPVIPDHCP_NGCTL}" list 2>&1) && printf '%s\n' "${_vm_out}" | grep -q 'Name:'; then
-            _vm_cands="${_vm_cands} $(printf '%s\n' "${_vm_out}" | awk '
+            _vm_candidates="${_vm_candidates} $(printf '%s\n' "${_vm_out}" | awk '
                 $1 == "Name:" && $4 == "patch" && $2 ~ /^vmac_/ { print $2 }
                 $1 == "Name:" && $4 == "ether" && $NF + 0 > 0 { print "vmac_" $2 }')"
             break
@@ -201,26 +201,26 @@ carpvipdhcp_vmac_stop_guard()
         if [ "${_vm_try}" -ge 3 ]; then
             _carpvipdhcp_vmac_log "could not list the netgraph nodes at keeper stop (3 tries): reading every Ethernet interface ifconfig lists instead; a rewrite whose interface is gone may remain, check with ngctl list"
             for _vm_n in $("${CARPVIPDHCP_IFCONFIG}" -l ether 2>/dev/null || "${CARPVIPDHCP_IFCONFIG}" -l 2>/dev/null); do
-                _vm_fallback="${_vm_fallback} $(carpvipdhcp_vmac_node "${_vm_n}")"
+                _vm_fallback_nodes="${_vm_fallback_nodes} $(carpvipdhcp_vmac_node "${_vm_n}")"
             done
             break
         fi
         sleep 1
     done
-    for _vm_n in $(printf '%s\n' "${_vm_cands}" | tr ' ' '\n' | grep '^vmac_[A-Za-z0-9_-]*$' | sort -u); do
-        _carpvipdhcp_vmac_settle "${_vm_n}" "keeper stop"
+    for _vm_n in $(printf '%s\n' "${_vm_candidates}" | tr ' ' '\n' | grep '^vmac_[A-Za-z0-9_-]*$' | sort -u); do
+        _carpvipdhcp_vmac_remove_and_record "${_vm_n}" "keeper stop"
     done
-    for _vm_n in $(printf '%s\n' "${_vm_fallback}" | tr ' ' '\n' | grep '^vmac_[A-Za-z0-9_-]*$' | sort -u); do
+    for _vm_n in $(printf '%s\n' "${_vm_fallback_nodes}" | tr ' ' '\n' | grep '^vmac_[A-Za-z0-9_-]*$' | sort -u); do
         _carpvipdhcp_vmac_scan "${_vm_n}"
-        _carpvipdhcp_vmac_clean && continue
+        _carpvipdhcp_vmac_is_clean && continue
         if [ -n "${_vm_ids}" ]; then
-            _carpvipdhcp_vmac_settle "${_vm_n}" "keeper stop"
+            _carpvipdhcp_vmac_remove_and_record "${_vm_n}" "keeper stop"
         else
-            _carpvipdhcp_vmac_mark "${_vm_n}"
-            _vm_unread="${_vm_unread} ${_vm_n}"
+            _carpvipdhcp_vmac_set_marker "${_vm_n}"
+            _vm_unreadable="${_vm_unreadable} ${_vm_n}"
         fi
     done
-    [ -z "${_vm_unread}" ] || _carpvipdhcp_vmac_log "could not read${_vm_unread} at keeper stop: a rewrite there may still be active"
-    unset _vm_cands _vm_fallback _vm_unread _vm_n _vm_try _vm_out _vm_ids _vm_name_ok _vm_hooks_ok
+    [ -z "${_vm_unreadable}" ] || _carpvipdhcp_vmac_log "could not read${_vm_unreadable} at keeper stop: a rewrite there may still be active"
+    unset _vm_candidates _vm_fallback_nodes _vm_unreadable _vm_n _vm_try _vm_out _vm_ids _vm_name_read _vm_hooks_read
     return 0
 }

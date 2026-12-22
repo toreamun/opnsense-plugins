@@ -1,7 +1,7 @@
 """The heartbeat file: one status line the keeper rewrites about every
 HEARTBEAT_REFRESH_INTERVAL seconds (plus the tick's own work) while it holds a lease or
 holds as a passive backup, and at each attempt while it acquires (a gap of up to
-an acquire plus its backoff, well inside the CARP hook's MAX_AGE of 600 s).
+an acquire plus its backoff, well inside the CARP hook's HEARTBEAT_STALE_SECS of 600 s).
 
 This module owns its format; the readers are status.py (_HEARTBEAT_TOKEN_PARSERS), the system
 status banner (CarpVipDhcpStatus.php) and the CARP eligibility hook

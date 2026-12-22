@@ -99,10 +99,10 @@ class DiagnosticsController extends ApiControllerBase
      * Ask a keeper to send an immediate ARP nudge (POST-only, state-changing).
      * Useful when troubleshooting a suspected stale gateway ARP entry: the
      * daemon fires within a second and the result shows up in the log page.
-     * @param string $requestAddress the keeper's request address (IPv4)
+     * @param string $requestIp the keeper's request address (IPv4)
      * @return array
      */
-    public function nudgeAction($requestAddress = '')
+    public function nudgeAction($requestIp = '')
     {
         if (!$this->request->isPost()) {
             return ['status' => 'failed'];
@@ -110,10 +110,10 @@ class DiagnosticsController extends ApiControllerBase
         // A keeper is named by its IPv4 request address (same validation as the model
         // and follow_update.php); the shell script re-sanitizes to [A-Za-z0-9_]
         // as a second line of defence.
-        if (filter_var((string)$requestAddress, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+        if (filter_var((string)$requestIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
             return ['status' => 'invalid'];
         }
-        $raw = trim((string)(new Backend())->configdpRun('carpvipdhcp nudge', [$requestAddress]));
+        $raw = trim((string)(new Backend())->configdpRun('carpvipdhcp nudge', [$requestIp]));
         $data = json_decode($raw, true);
         return is_array($data) ? $data : ['status' => 'failed'];
     }

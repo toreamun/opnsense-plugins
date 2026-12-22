@@ -18,13 +18,13 @@
 # that is dead, stopped, disabled or deleted cannot leave its rewrite on a backup.
 # Teardown only, never a build; inert when ng_patch is not loaded.
 
-scripts=/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp
-if [ -f "${scripts}/vmac.sh" ]; then
-    . "${scripts}/vmac.sh"
-    carpvipdhcp_vmac_carp_event "$1" "$2"
+scripts_dir=/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp
+if [ -f "${scripts_dir}/vmac.sh" ]; then
+    . "${scripts_dir}/vmac.sh"
+    carpvipdhcp_vmac_carp_guard "$1" "$2"
 fi
 
-. "${scripts}/keeperconf.sh"     # the keeper file names
+. "${scripts_dir}/keeperconf.sh"     # the keeper file names
 # shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
 for pf in $(carpvipdhcp_run_file '*' child.pid); do
     pid=$(carpvipdhcp_read_pid "${pf}") || continue

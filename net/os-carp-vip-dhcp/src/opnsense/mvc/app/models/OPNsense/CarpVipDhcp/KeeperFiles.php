@@ -39,9 +39,9 @@ final class KeeperFiles
      * The keeper's filesystem-safe id: every character of its request address but
      * [A-Za-z0-9] made '_'.
      */
-    public static function id(string $request): string
+    public static function keeperId(string $requestIp): string
     {
-        return preg_replace('/[^A-Za-z0-9]/', '_', $request);
+        return preg_replace('/[^A-Za-z0-9]/', '_', $requestIp);
     }
 
     /**

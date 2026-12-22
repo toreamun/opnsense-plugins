@@ -104,10 +104,10 @@ if (!$created && !$changed) {
     exit(0);
 }
 
-$val = $mdl->performValidation();
-if ($val->count() > 0) {
-    foreach ($val as $msg) {
-        fwrite(STDERR, sprintf("alias validation: %s %s\n", $msg->getField(), $msg->getMessage()));
+$messages = $mdl->performValidation();
+if ($messages->count() > 0) {
+    foreach ($messages as $message) {
+        fwrite(STDERR, sprintf("alias validation: %s %s\n", $message->getField(), $message->getMessage()));
     }
     exit(1);
 }

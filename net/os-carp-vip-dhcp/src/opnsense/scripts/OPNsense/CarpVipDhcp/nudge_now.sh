@@ -8,14 +8,14 @@
 # a pidfile name from [A-Za-z0-9_].
 
 . "$(dirname "$0")/keeperconf.sh"
-pidfile=$(carpvipdhcp_run_file "$(carpvipdhcp_keeper_id "$1")" child.pid)
+child_pidfile=$(carpvipdhcp_run_file "$(carpvipdhcp_keeper_id "$1")" child.pid)
 
-if [ ! -f "${pidfile}" ]; then
+if [ ! -f "${child_pidfile}" ]; then
     echo '{"status": "not_running"}'
     exit 0
 fi
 
-if ! pid=$(carpvipdhcp_read_pid "${pidfile}"); then
+if ! pid=$(carpvipdhcp_read_pid "${child_pidfile}"); then
     echo '{"status": "bad_pidfile"}'
     exit 0
 fi

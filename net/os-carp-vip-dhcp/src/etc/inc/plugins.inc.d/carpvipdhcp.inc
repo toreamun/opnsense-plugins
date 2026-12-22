@@ -18,7 +18,7 @@ function carpvipdhcp_services()
             continue;
         }
         $ip = (string)$keeper->carpVip;
-        $id = \OPNsense\CarpVipDhcp\KeeperFiles::id($ip);
+        $id = \OPNsense\CarpVipDhcp\KeeperFiles::keeperId($ip);
         $services[] = [
             'name' => 'carpvipdhcp',
             'description' => gettext('CARP-VIP DHCP keeper') . ' (' . $ip . ')',

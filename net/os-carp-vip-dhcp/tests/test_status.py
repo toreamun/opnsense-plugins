@@ -218,15 +218,31 @@ def test_read_keepers_arp_confirmed_fresh_and_stale(tmp_path):
     assert by_ip["100.64.4.9"]["arp_confirmed"] is False
 
 
+def test_the_same_vhid_on_two_interfaces_keeps_each_interfaces_role(tmp_path, monkeypatch):
+    # OPNsense asks for a unique vhid per interface only. With one lookup by vhid, both
+    # keepers showed the role of whichever interface ifconfig listed last.
+    text = ("em0: flags=8843\n\tcarp: MASTER vhid 1 advbase 1 advskew 0\n"
+            "em1: flags=8843\n\tcarp: BACKUP vhid 1 advbase 1 advskew 100\n")
+    monkeypatch.setattr(syscmd.subprocess, "run",
+                        lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=text))
+    conf = tmp_path / "keeper.conf"
+    conf.write_text("request=192.0.2.10|iface=em0|chaddr=00:00:5e:00:01:01|vhid=1\n"
+                    "request=198.51.100.10|iface=em1|chaddr=00:00:5e:00:01:01|vhid=1\n"
+                    "request=203.0.113.10|iface=em2|chaddr=00:00:5e:00:01:01|vhid=1\n")   # not there
+
+    keepers = status.read_keeper_statuses(status.live_carp_roles(), {}, keeper_conf=str(conf), run_dir=str(tmp_path))
+    assert [k["carp_state"] for k in keepers] == ["MASTER", "BACKUP", None]
+
+
 # ---- live_carp_roles / carp_demotion: the two functions that shell out via syscmd.
 # Stub subprocess.run (what syscmd calls) so the real syscmd layer is exercised.
 
-def test_carp_states_maps_vhid_to_role(monkeypatch):
+def test_carp_states_maps_iface_and_vhid_to_role(monkeypatch):
     text = ("em0: flags=8843\n\tcarp: MASTER vhid 149 advbase 1 advskew 0\n"
             "em1: flags=8843\n\tcarp: BACKUP vhid 20 advbase 1 advskew 100\n")
     monkeypatch.setattr(syscmd.subprocess, "run",
                         lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=text))
-    assert status.live_carp_roles() == {"149": "MASTER", "20": "BACKUP"}
+    assert status.live_carp_roles() == {("em0", "149"): "MASTER", ("em1", "20"): "BACKUP"}
 
 
 def test_carp_states_empty_when_ifconfig_unavailable(monkeypatch):
@@ -270,7 +286,7 @@ def test_carp_states_includes_init_and_ignores_non_carp(monkeypatch):
             "em1: flags\n\tstatus: active\n")
     monkeypatch.setattr(syscmd.subprocess, "run",
                         lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=text))
-    assert status.live_carp_roles() == {"30": "INIT"}
+    assert status.live_carp_roles() == {("em0", "30"): "INIT"}
 
 
 def test_carp_states_empty_when_no_carp_interfaces(monkeypatch):
@@ -348,12 +364,12 @@ def test_live_pid_none_on_garbled_pidfile(tmp_path):
 
 def test_main_maps_carp_state_and_iface_name_onto_keeper(monkeypatch, capsys):
     # main() must pass live_carp_roles() and iface_descriptions() to read_keeper_statuses in THAT
-    # order, and read_keeper_statuses must key them onto the keeper by vhid / iface. A
+    # order, and read_keeper_statuses must key them onto the keeper by iface (and vhid). A
     # swapped arg order or a broken .get would misassign the GUI feed.
     rec = {"request": "100.64.4.7", "iface": "igb0", "chaddr": "aa",
            "vhid": "149", "follow": "1", "arpnudge": "240", "vlanpcp": "6"}
     monkeypatch.setattr(status, "read_keeper_records", lambda conffile: [rec])
-    monkeypatch.setattr(status, "live_carp_roles", lambda: {"149": "MASTER"})
+    monkeypatch.setattr(status, "live_carp_roles", lambda: {("igb0", "149"): "MASTER"})
     monkeypatch.setattr(status, "iface_descriptions", lambda: {"igb0": "WAN"})
     monkeypatch.setattr(status, "carp_demotion", lambda: 0)
     monkeypatch.setattr(status, "vlan_mtag_pcp", lambda: 0)
@@ -365,7 +381,7 @@ def test_main_maps_carp_state_and_iface_name_onto_keeper(monkeypatch, capsys):
 
     keeper = doc["keepers"][0]
     assert keeper["request"] == "100.64.4.7" and keeper["vhid"] == "149"
-    assert keeper["carp_state"] == "MASTER"    # from live_carp_roles(), keyed by vhid
+    assert keeper["carp_state"] == "MASTER"    # from live_carp_roles(), keyed by iface and vhid
     assert keeper["iface_name"] == "WAN"       # from iface_descriptions(), keyed by iface
     assert keeper["vlan_pcp"] == 6
 

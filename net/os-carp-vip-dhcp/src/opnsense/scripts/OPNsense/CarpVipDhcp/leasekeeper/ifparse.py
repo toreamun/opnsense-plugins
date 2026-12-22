@@ -18,6 +18,9 @@ from enum import StrEnum
 # whitespace or end of text -- so vhid 149 matches neither 14, 1490, nor a malformed
 # "149x" / "149-foo" (a bare \b would still accept a trailing non-word char like '-').
 _CARP_LINE = re.compile(r"carp:\s+(\S+)\s+vhid\s+(\d+)(?!\S)")
+
+# One interface's part of a whole `ifconfig`: its header line and the indented lines under it.
+_IFACE_BLOCK = re.compile(r"^(\S+): flags(.*?)(?=^\S|\Z)", re.MULTILINE | re.DOTALL)
 _STATUS_ACTIVE = "status: active"    # carrier up
 _STATUS_PREFIX = "status: "          # a status line is present at all (up or down)
 
@@ -38,6 +41,14 @@ def carp_roles(ifconfig_text):
     if not ifconfig_text:
         return {}
     return {vhid: role for role, vhid in _CARP_LINE.findall(ifconfig_text)}
+
+
+def carp_roles_by_iface(ifconfig_text):
+    """Map (interface, vhid) -> role token over a whole `ifconfig`: a vhid is unique per
+    interface only, so two interfaces may use the same one in different roles."""
+    return {(iface, vhid): role
+            for iface, block in _IFACE_BLOCK.findall(ifconfig_text or "")
+            for vhid, role in carp_roles(block).items()}
 
 
 def is_carp_master(ifconfig_text, vhid):

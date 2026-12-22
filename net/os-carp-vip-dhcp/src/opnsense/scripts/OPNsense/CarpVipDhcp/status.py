@@ -28,7 +28,7 @@ from keeperconf import (
 from leasekeeper.codec import outbound_option_problem
 from leasekeeper.constants import DhcpOptCode, DhcpOptName
 from leasekeeper.dhcpclient import fmt_client_id, fmt_send_option, identity_options
-from leasekeeper.ifparse import carp_roles
+from leasekeeper.ifparse import carp_roles_by_iface
 from leasekeeper.syscmd import ifconfig, sysctl
 from leasekeeper.util import process_exists, read_pid
 
@@ -138,10 +138,10 @@ def parse_heartbeat_file(path):
 
 
 def live_carp_roles():
-    """Map vhid -> live CARP role token (MASTER/BACKUP/INIT) from ifconfig, for
-    the status JSON. Shares the CARP-line parser with the keeper (ifparse); the
+    """Map (interface, vhid) -> live CARP role token (MASTER/BACKUP/INIT) from ifconfig,
+    for the status JSON. Shares the CARP-line parser with the keeper (ifparse); the
     token is passed through verbatim (any unrecognised state stays visible)."""
-    return carp_roles(ifconfig())
+    return carp_roles_by_iface(ifconfig())
 
 
 def iface_descriptions():
@@ -231,7 +231,7 @@ def vlan_pcp_value(setting):
     return pcp if pcp in range(8) else None
 
 
-def read_keeper_statuses(roles_by_vhid, descriptions_by_device, keeper_conf=KEEPER_CONF, run_dir=RUN_DIR):
+def read_keeper_statuses(carp_roles, descriptions_by_device, keeper_conf=KEEPER_CONF, run_dir=RUN_DIR):
     """One status entry per keeper.conf line: config, process, CARP role and
     heartbeat fields, plus the derived arp_confirmed freshness flag. keeper_conf /
     run_dir default to the production paths and are parameters so a caller (a
@@ -254,7 +254,7 @@ def read_keeper_statuses(roles_by_vhid, descriptions_by_device, keeper_conf=KEEP
             "chaddr": chaddr,
             "client_id_label": client_id_label(rec),
             "vhid": vhid,
-            "carp_state": roles_by_vhid.get(vhid) if vhid else None,
+            "carp_state": carp_roles.get((iface, vhid)),
             "lease_policy": lease_policy(rec),
             "arp_nudge_interval": arp_nudge_interval,
             "vlan_pcp": vlan_pcp_value(rec.get("vlanpcp", "")),

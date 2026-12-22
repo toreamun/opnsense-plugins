@@ -603,7 +603,10 @@
  "test_status.py::test_carp_states_includes_init_and_ignores_non_carp": [
   "run /sbin/ifconfig | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
  ],
- "test_status.py::test_carp_states_maps_vhid_to_role": [
+ "test_status.py::test_carp_states_maps_iface_and_vhid_to_role": [
+  "run /sbin/ifconfig | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
+ ],
+ "test_status.py::test_the_same_vhid_on_two_interfaces_keeps_each_interfaces_role": [
   "run /sbin/ifconfig | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
  ],
  "test_status.py::test_vlan_mtag_pcp_reads_the_sysctl": [

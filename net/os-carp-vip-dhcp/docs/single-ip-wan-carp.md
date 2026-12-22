@@ -365,9 +365,10 @@ are examples, substitute your own.*
 > so outbound keeps working (the same as a plain DHCP interface). It also does this when
 > only the mask or the gateway changes and the address stays, after an immediate second
 > renew has confirmed the difference. The gateway it moves is the
-> one IPv4 gateway on the VIP's interface; with several (or another keeper's VIP on the
-> interface) the gateway moves only with a change of address, and only the previous
-> lease's router. A new gateway must lie inside the lease's subnet (when the lease has a mask). A VIP set to `/32`
+> one IPv4 gateway on the VIP's interface; with several, the
+> gateway moves only with a change of address, and only the previous lease's router. With
+> another keeper's VIP on the interface it never moves: a warning in the log asks you to
+> check it by hand. A new gateway must lie inside the lease's subnet (when the lease has a mask). A VIP set to `/32`
 > keeps its prefix (in this single-IP design the VIP needs the ISP's mask, so do not use
 > `/32` here). If the ACK carries no subnet mask it leaves the prefix and gateway
 > alone, and logs a warning to fix them by hand. Changing the VIP prefix re-adds the CARP
@@ -926,8 +927,8 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
   the VIP's prefix and the WAN gateway, also when the address stays the same, and updates
   them and reapplies routing when they differ, so outbound keeps working - parity with a
   plain DHCP interface. The gateway it moves is the one IPv4 gateway on the VIP's
-  interface (with several, or another keeper's VIP on the interface, only the previous
-  lease's router, and only with a change of address); a new gateway must lie inside the
+  interface (with several, only the previous lease's router, and only with a change of
+  address; with another keeper's VIP on the interface, none, and the log says so); a new gateway must lie inside the
   lease's subnet. A VIP set to `/32` keeps its prefix. A change of prefix costs a short CARP failover, because the CARP address is
   re-added. The one gap:
   if the ACK carries **no subnet mask**, it leaves the prefix and gateway alone and logs a

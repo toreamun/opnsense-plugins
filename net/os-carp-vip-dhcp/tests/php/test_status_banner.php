@@ -10,14 +10,19 @@
 namespace OPNsense\System {
     abstract class AbstractStatus
     {
-        protected $internalPriority;
-        protected $internalPersistent;
-        protected $internalIsBanner;
-        protected $internalScope;
-        protected $internalTitle;
-        protected $internalLocation;
-        protected $internalMessage;
-        protected $internalStatus;
+        protected $internalPriority = 100;
+        protected $internalPersistent = false;
+        protected $internalIsBanner = false;
+        protected $internalScope = [];
+        protected $internalTitle = null;
+        protected $internalLocation = null;
+        protected $internalMessage = null;
+        protected $internalStatus = SystemStatusCode::OK;
+
+        public function isBanner(): bool
+        {
+            return $this->internalIsBanner;
+        }
 
         public function result(): array
         {
@@ -27,6 +32,7 @@ namespace OPNsense\System {
 
     enum SystemStatusCode
     {
+        case OK;
         case WARNING;
     }
 }
@@ -123,7 +129,9 @@ namespace {
 
     file_put_contents("$dir/keeper.conf", "# comment\n\nrequest=" . VIP . "|iface=vtnet0|arpnudge=120\niface=none\n");
 
-    $healthy = 'bound=' . VIP . ' master=1 nudge=192.0.2.1 arpok=' . time();
+    check((new CarpVipDhcpStatus())->isBanner(), 'the status is shown as a banner');
+
+    $healthy = 'bound=' . VIP . ' master=1 nudge=' . time() . ' arpok=' . time() . ' gw=192.0.2.1';
     check(lasting($healthy) === '', 'a healthy master raises no banner');
     check(!file_exists($since), 'a healthy node forgets when the last problem began');
     check(lasting('bound=- master=0') === '', 'a backup without a lease is healthy');
@@ -131,11 +139,12 @@ namespace {
     $cases = [
         'no heartbeat' => null,
         'not holding the lease' => 'bound=- master=1',
-        'ISP handed a different address' => 'MISMATCH bound=192.0.2.77 master=1',
+        'ISP handed a different address' => 'MISMATCH got=192.0.2.77 want=' . VIP,
         'configuration error' => 'bound=- master=0 cfgerr=1',
         'VLAN priority not applied (EINVAL)' => 'bound=' . VIP . ' master=1 pcperr=EINVAL',
-        'gateway stopped answering ARP' => 'bound=' . VIP . ' master=1 nudge=192.0.2.1 arpok=' . (time() - 700),
+        'gateway stopped answering ARP' => 'bound=' . VIP . ' master=1 nudge=' . time() . ' arpok=' . (time() - 700),
         'cannot be verified (unknown)' => 'bound=' . VIP . ' master=1 vmac=unknown',
+        'cannot be verified (unavailable:ngctl)' => 'bound=' . VIP . ' master=1 vmac=unavailable:ngctl',
         'not active on the master (refused:other)' => 'bound=' . VIP . ' master=1 vmac=refused:other',
         'could not be removed' => 'bound=' . VIP . ' master=0 vmac=failed:teardown',
     ];
@@ -146,15 +155,15 @@ namespace {
     }
     check(lasting($healthy, 590) === '', 'a heartbeat of 590 s is fresh');
     check(str_contains(lasting($healthy, 610), 'daemon stalled'), 'a heartbeat of 610 s is stale');
-    check(lasting('bound=' . VIP . ' master=1 nudge=192.0.2.1 arpok=0') === '', 'a gateway never seen is no fault');
+    check(lasting('bound=' . VIP . ' master=1 nudge=' . time() . ' arpok=0') === '', 'a gateway never seen is no fault');
 
     // The grace period: silent and noted at first, silent within it, raised after it.
     @unlink($since);
     file_put_contents($hb, time() . " bound=- master=1\n");
-    check(banner() === [null, ''], 'a new problem raises no banner yet');
+    check(banner() === [SystemStatusCode::OK, ''], 'a new problem raises no banner yet');
     check(abs((int)@file_get_contents($since) - time()) < 5, 'a new problem is noted with its time');
     file_put_contents($since, (string)(time() - 290));
-    check(banner() === [null, ''], 'a problem of 290 s raises no banner yet');
+    check(banner() === [SystemStatusCode::OK, ''], 'a problem of 290 s raises no banner yet');
     file_put_contents($since, (string)(time() - 310));
     check(banner()[0] === SystemStatusCode::WARNING, 'a problem of 310 s raises the banner');
 

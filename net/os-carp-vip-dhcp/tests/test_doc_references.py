@@ -18,6 +18,21 @@ _REFERENCE = re.compile(r"`([A-Za-z_]+\.(?:py|php|xml)|keeper\.conf):([\w-]+)`")
 _QUOTE = re.compile(r'`([a-z_]+\.py):\w+`: "([^"]*)"')
 
 
+_METHOD = re.compile(r"`([A-Z][A-Za-z]+)\.(\w+)(?:\([^`]*\))?`")
+
+
+def _class_members():
+    """{class: the names it defines or assigns on self} for every class in the source."""
+    members = {}
+    for path in SRC.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ClassDef):
+                members[node.name] = {n.name for n in ast.walk(node) if isinstance(n, ast.FunctionDef)} | {
+                    n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)} | {
+                    n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    return members
+
+
 def _source(name):
     paths = [p for p in SRC.rglob(name) if p.is_file() and "widgets" not in p.parts]
     assert len(paths) == 1, f"{name}: {paths}"
@@ -53,8 +68,16 @@ def test_the_rfc_matrix_quotes_comments_that_exist():
 
 def test_the_duty_matrix_names_code_that_exists():
     rows = "\n".join(line for line in DUTY_MATRIX.splitlines() if line.startswith("|"))
-    names = {m.split(".")[-1] for m in re.findall(r"`([A-Za-z_][\w.]*)(?:\([^`]*\))?`", rows)
-             if not m.endswith((".py", ".md", ".conf"))}
+    names = {part for m in re.findall(r"`([A-Za-z_][\w.]*)(?:\([^`]*\))?`", rows)
+             if not m.endswith((".py", ".md", ".conf")) for part in m.split(".")}
     code = "\n".join(p.read_text(encoding="utf-8") for p in (*SRC.rglob("*.py"), *SRC.rglob("*carpvipdhcp")))
     assert "_wait_and_serve" in names
     assert not {name for name in names if not re.search(rf"\b{name}\b", code)}
+
+
+@pytest.mark.parametrize("matrix", [RFC_MATRIX, DUTY_MATRIX], ids=["rfc", "duty"])
+def test_a_matrix_names_methods_of_the_right_class(matrix):
+    members = _class_members()
+    named = {(owner, name) for owner, name in _METHOD.findall(matrix) if owner in members}
+    assert named
+    assert not {(owner, name) for owner, name in named if name not in members[owner]}

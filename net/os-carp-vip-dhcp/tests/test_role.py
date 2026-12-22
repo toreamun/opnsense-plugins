@@ -154,10 +154,8 @@ def test_promotion_wakes_passive_sleep(lk, monkeypatch):
     k._signals.request_role_recheck()              # SIGUSR2 pending (CARP transition)
 
     def role_tick(*_a, **_kw):
-        # Model the became-master branch of _poll_carp_role faithfully: it both arms
-        # the early-renew latch AND commits last_known_master=True. Committing the role is
-        # what makes renew_pending() live via the role gate (rather than leaning on
-        # the unknown-role fail-safe), so this exercises a real promotion.
+        # What RoleWatcher.poll does on a promotion: arm the early-renew latch and record
+        # the new role.
         k._role._early_renew_armed = True
         k._role.last_known_master = True
         return True

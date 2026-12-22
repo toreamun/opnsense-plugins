@@ -188,7 +188,8 @@ def test_a_start_fails_beside_a_keeper_whose_pidfile_is_lost(tmp_path, survivor,
 @pytest.mark.parametrize("args", [("stop", "192_0_2_10"), ("restart", "192_0_2_10")])
 @pytest.mark.parametrize("dies_on, stopped", [("-TERM", True), ("-KILL", True), ("never", False)])
 def test_a_stop_of_one_finds_a_keeper_whose_pidfile_is_lost(tmp_path, args, dies_on, stopped):
-    res = _rcd_without_pidfiles(tmp_path, args, dies_on, _SUPERVISOR, _KEEPER, "4300 1 daemon: carpvipdhcp-192_0_2_101[9]")
+    other = _OTHER_KEEPER.replace("4242", "4300")
+    res = _rcd_without_pidfiles(tmp_path, args, dies_on, _SUPERVISOR, _KEEPER, other)
     assert (res.returncode == 0) is stopped
     assert ("4242 " in (tmp_path / "processes").read_text()) is not stopped
     assert "4300 " in (tmp_path / "processes").read_text()

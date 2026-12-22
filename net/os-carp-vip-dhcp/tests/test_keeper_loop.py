@@ -848,12 +848,13 @@ def test_an_error_that_stays_is_retried_after_a_pause(lk, monkeypatch):
 
 def test_waiting_for_the_carrier_leaves_the_backoff_as_it_was(lk):
     k = _gate_keeper(lk, carrier=False)
+    k._redora_backoff = 40
     waits = []
     k._wait_and_serve = lambda secs: (waits.append(secs), True)[1]
     for _ in range(3):
         k._maintain_step()
     assert waits == [lk.REDORA_BACKOFF_MIN] * 3
-    assert k._redora_backoff == lk.REDORA_BACKOFF_MIN
+    assert k._redora_backoff == 40
 
 
 def test_a_capture_that_does_not_start_is_tried_again(lk, monkeypatch):
@@ -880,6 +881,7 @@ def test_a_stop_releases_the_lease_only_when_asked_to(lk, monkeypatch, release_o
     # The other node takes the lease over: a RELEASE at an ordinary stop gives it away.
     monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
     k = _keeper(lk, release_on_exit=release_on_exit)
+    k._dhcp.binding.yiaddr = "100.64.4.7"
     k._probe_carp_master = lambda: True
     k._capture.stop = lambda: None
     released = []

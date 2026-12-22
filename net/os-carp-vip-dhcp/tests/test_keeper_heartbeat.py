@@ -417,7 +417,10 @@ def _hour_long_keeper(lk, monkeypatch, tmp_path, *, master=True, bound=True):
 
     def recorded():
         publish()
-        k.beats.append((clock["now"], hb.read_text()))
+        text = hb.read_text()
+
+        if text.startswith(f"{int(clock['now'])} "):    # else the file was not rewritten
+            k.beats.append((clock["now"], text))
     k._publish_heartbeat = recorded
 
     def wait(secs, **_kw):
@@ -432,18 +435,18 @@ def _hour_long_keeper(lk, monkeypatch, tmp_path, *, master=True, bound=True):
         clock["now"] += 60
         return False
     k._dhcp.acquire = unanswered_acquire
-    k.clock, k.end = clock, end
+    k.clock, k.start, k.end = clock, clock["now"], end
     return k
 
 
 def _longest_gap(k):
-    times = [t for t, _text in k.beats] + [k.end]
+    times = [k.start] + [t for t, _text in k.beats] + [k.end]
     return max(later - earlier for earlier, later in itertools.pairwise(times))
 
 
 @pytest.mark.parametrize("state, limit", [("bound", 60), ("backup", 60), ("config error", 60), ("unbound", 120)])
 def test_the_heartbeat_stays_fresh_for_as_long_as_a_state_lasts(lk, monkeypatch, tmp_path, state, limit):
-    k = _hour_long_keeper(lk, monkeypatch, tmp_path, master=state != "backup", bound=state != "unbound")
+    k = _hour_long_keeper(lk, monkeypatch, tmp_path, master=state != "backup", bound=state in ("bound", "backup"))
     if state == "config error":
         k._config_error = "bad option"
     while not k._signals.stopping:
@@ -453,10 +456,9 @@ def test_the_heartbeat_stays_fresh_for_as_long_as_a_state_lasts(lk, monkeypatch,
 
 def test_a_master_that_cannot_get_a_lease_asks_for_demotion_at_the_end_of_its_grace(lk, monkeypatch, tmp_path):
     k = _hour_long_keeper(lk, monkeypatch, tmp_path, bound=False)
-    start = k.clock["now"]
     while not k._signals.stopping:
         k._maintain_step()
-    asked = [t - start for t, text in k.beats if " demote_now=1" in text]
+    asked = [t - k.start for t, text in k.beats if " demote_now=1" in text]
     assert asked and asked[0] <= lk.DEMOTE_GRACE + 120
 
 

@@ -921,7 +921,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return True
         return False
 
-    def _acquire_step(self):
+    def _acquire_step(self) -> "_UnboundWait | None":
         """The unbound arm of the maintain loop: hold while there is no carrier,
         otherwise try one acquire. Returns the wait that should follow before the next
         attempt (an _UnboundWait or None); the caller runs it with
@@ -974,7 +974,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self.redora_backoff)
         return _UnboundWait.BACKOFF
 
-    def _apply_unbound_wait(self, wait):
+    def _apply_unbound_wait(self, wait: "_UnboundWait | None") -> None:
         """The wait _acquire_step asked for: the carrier hold (REDORA_MIN), or the jittered
         re-DORA backoff, doubled up to REDORA_MAX unless the link-return fast path cut it
         short. Both end early when the carrier comes back."""

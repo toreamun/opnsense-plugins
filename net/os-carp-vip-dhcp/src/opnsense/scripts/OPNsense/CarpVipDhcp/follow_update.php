@@ -342,7 +342,7 @@ if ($vip_interface !== '' && $old_ip !== $new_ip) {
     openlog('carpvipdhcp', LOG_ODELAY, LOG_USER);
     syslog(LOG_NOTICE, "running newwanip hooks for {$vip_interface} after follow {$old_ip} -> {$new_ip}");
     require_once("plugins.inc");
-    plugins_configure('newwanip', false, array($vip_interface));
+    plugins_configure('newwanip', false, [[$vip_interface], 'inet']);
     syslog(LOG_NOTICE, "newwanip hooks for {$vip_interface} completed");
 }
 

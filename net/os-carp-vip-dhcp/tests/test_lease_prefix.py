@@ -403,7 +403,10 @@ def test_follow_update_fires_newwanip_hooks():
         "OPNsense", "CarpVipDhcp", "follow_update.php")
     with open(php, encoding="utf-8") as fh:
         src = fh.read()
-    assert "plugins_configure('newwanip'" in src
+
+    # The arguments core's rc.newwanip gives: a list of interfaces and the address family.
+    # Without the family the hooks that require it (Kea) fail.
+    assert "plugins_configure('newwanip', false, [[$vip_interface], 'inet'])" in src
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.DOTALL)   # comments may discuss it
     assert "rc.newwanip" not in code
 

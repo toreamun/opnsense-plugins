@@ -104,6 +104,8 @@ _KEEPER = ("4243 4242 python3 /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/l
            "--keeper-id 192_0_2_10 --pidfile /var/run/carpvipdhcp-192_0_2_10.child.pid")
 _OTHER_DAEMON = "4242 1 daemon: /usr/local/sbin/unbound[77]"
 _OTHER_KEEPER = "4242 1 daemon: carpvipdhcp-192_0_2_101[77]"
+_LOG_READER = "4242 1 tail -F /var/log/carpvipdhcp-192_0_2_10.log"
+_WORKER_DAEMON = "4242 1 /usr/sbin/daemon -f -r /usr/local/bin/worker -t carpvipdhcp-audit"
 
 
 def _rcd_with_processes(tmp_path, args, dies_on, *processes):
@@ -154,7 +156,9 @@ def test_stopping_all_stops_a_supervisor_without_a_child(tmp_path, supervisor, p
 
 
 @pytest.mark.parametrize("args, process", [(("stop",), _OTHER_DAEMON), (("stop", "192_0_2_10"), _OTHER_DAEMON),
-                                           (("stop", "192_0_2_10"), _OTHER_KEEPER)])
+                                           (("stop", "192_0_2_10"), _OTHER_KEEPER),
+                                           (("stop", "192_0_2_10"), _LOG_READER), (("stop",), _LOG_READER),
+                                           (("stop",), _WORKER_DAEMON)])
 def test_a_stop_leaves_a_process_that_got_an_old_pid(tmp_path, args, process):
     res = _rcd_with_processes(tmp_path, args, "-TERM", process)
     assert res.returncode == 0
@@ -172,7 +176,7 @@ def test_starting_a_keeper_that_already_runs_succeeds(tmp_path):
     assert not _launches(tmp_path)
 
 
-@pytest.mark.parametrize("process, running", [(_SUPERVISOR, True), (_OTHER_DAEMON, False)])
+@pytest.mark.parametrize("process, running", [(_SUPERVISOR, True), (_OTHER_DAEMON, False), (_LOG_READER, False)])
 def test_status_counts_only_keepers(tmp_path, process, running):
     assert (_rcd_with_processes(tmp_path, ("status",), "never", process).returncode == 0) is running
 

@@ -120,7 +120,7 @@ _keeper_child_pids()
 # has no child to find it by, and a pidfile can be lost or be old.
 _supervisor_pids()
 {
-    pgrep -f "^(daemon: |[^ ]*daemon .* -t )${name}-" 2>/dev/null
+    pgrep -f "^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-" 2>/dev/null
 }
 
 # _keeper_pid <pidfile>: print the pid it holds when that process lives and is the keeper
@@ -131,9 +131,10 @@ _keeper_pid()
     owner=${1##*/}
     owner=${owner%.pid}
     owner=${owner%.child}
-    # Both name it: the supervisor in its title or -t, the keeper in its --pidfile.
+    # The supervisor has it in its title, or in -t before its first launch; the keeper in
+    # its --pidfile.
     case "$(ps -ww -o args= -p "${pid}" 2>/dev/null)" in
-        *"${owner}"[!A-Za-z0-9_]*) printf '%s' "${pid}" ;;
+        "daemon: ${owner}["*|*/daemon\ -f\ *" -t ${owner} "*|*keeper.py\ *"/${owner}.child.pid"*) printf '%s' "${pid}" ;;
         *) return 1 ;;
     esac
 )

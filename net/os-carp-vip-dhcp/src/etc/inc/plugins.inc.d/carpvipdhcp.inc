@@ -7,12 +7,22 @@
  */
 function carpvipdhcp_services()
 {
-    $services = [];
+    // Core calls this without a try, so anything thrown here would take down the list of
+    // every service. \Throwable: a class that cannot be loaded (its file is missing in the
+    // middle of an upgrade) is an \Error, not an \Exception.
     try {
-        $model = new \OPNsense\CarpVipDhcp\CarpVipDhcp();
-    } catch (\Exception $e) {
-        return $services;
+        return carpvipdhcp_keeper_services();
+    } catch (\Throwable $e) {
+        error_log($e);
+        return [];
     }
+}
+
+/** The rows of carpvipdhcp_services(), one per enabled keeper. */
+function carpvipdhcp_keeper_services()
+{
+    $services = [];
+    $model = new \OPNsense\CarpVipDhcp\CarpVipDhcp();
     foreach ($model->keepers->keeper->iterateItems() as $keeper) {
         if ((string)$keeper->enabled !== '1') {
             continue;

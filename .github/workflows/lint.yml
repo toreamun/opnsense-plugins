@@ -86,7 +86,7 @@ jobs:
         run: for t in net/os-carp-vip-dhcp/tests/php/test_*.php; do php "$t" || exit 1; done
 
   php-core:
-    name: PHP on OPNsense ${{ matrix.core }}
+    name: On OPNsense ${{ matrix.core }}
     runs-on: ubuntu-latest
     # The model and the settings API on OPNsense's own code: the oldest supported release and
     # the newest of each series, with the PHP it ships (tests/test_php_target.py).
@@ -106,6 +106,7 @@ jobs:
           path: opnsense-core
           sparse-checkout: |
             src/opnsense/mvc
+            src/opnsense/service/modules
             src/etc/inc
       - uses: shivammathur/setup-php@v2
         with:
@@ -117,6 +118,14 @@ jobs:
         env:
           OPNSENSE_CORE: ${{ github.workspace }}/opnsense-core
         run: for t in net/os-carp-vip-dhcp/tests/php/core/test_*.php; do php "$t" || exit 1; done
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: '.python-version'
+      - run: pip install pytest jinja2
+      - name: keeper.conf template on OPNsense core
+        env:
+          OPNSENSE_CORE: ${{ github.workspace }}/opnsense-core
+        run: pytest -q net/os-carp-vip-dhcp/tests/test_keeper_conf_template.py
 
   shell:
     name: Shell (shellcheck)

@@ -38,6 +38,7 @@ from .constants import (
     Phase,
     SendMsgType,
     TimingSource,
+    mtype_name,
 )
 from .util import RateLimit, is_bug, jittered, mac_to_bytes, mask_to_bits, new_xid, plausible_host_ipv4
 from .wire import (
@@ -258,6 +259,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         # other; capture thread only.
         self._late_log = RateLimit(REPLY_LOG_INTERVAL)
         self._retry_log = RateLimit(REPLY_LOG_INTERVAL)
+        self._no_address_log = RateLimit(REPLY_LOG_INTERVAL)
 
         # BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): monotonic start of the exchange,
         # the value the last DISCOVER carried, and a value pinned for REQUESTING.
@@ -411,7 +413,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             self._reply_ready.wait(min(1.0, max(0.05, end - time.monotonic())))
 
             rx = self._rx
-            if rx and rx.mtype == want_mtype:
+            if rx and rx.mtype == want_mtype and not self._lacks_address(rx, phase):
                 return rx
             if rx and rx.mtype == NAK:
                 # Surface the server's option-56 text (why it refused) if present;
@@ -430,6 +432,17 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                             f" via relay {rx.giaddr}" if rx.giaddr else "", reason, hint)
                 return rx
         return None
+
+    def _lacks_address(self, rx, phase):
+        """True for an OFFER or ACK that gives no address (yiaddr 0) in an exchange that
+        asks for one: RFC 2131 table 3 has the address there, so it is no lease, and the
+        wait goes on. In RENEW and REBIND ciaddr names the lease, and the answer is about
+        that address whatever yiaddr says."""
+        if rx.yiaddr or phase in (Phase.RENEW, Phase.REBIND):
+            return False
+        self._no_address_log.emit(LOG.info, "ignoring a DHCP %s without an address from %s",
+                                  mtype_name(rx.mtype), rx.server_id or "unknown")
+        return True
 
     def is_temporary(self, rx):
         """True when rx offers a lease shorter than the minimum lease time: a stop-gap
@@ -678,11 +691,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 return False   # server refused our known address -> full DISCOVER
             if rx:
                 got = rx.yiaddr
-                if got and got != request_ip:
+                if got != request_ip:
                     return self._on_changed_address(got, rx, Phase.INIT_REBOOT, True)
                 self.adopt(rx, sent_at=sent_at)
-                if not self.binding.yiaddr:
-                    self.binding.yiaddr = request_ip   # ACK without yiaddr: we asked for it
                 return True
             LOG.debug("no DHCP ACK to INIT-REBOOT for %s (attempt %d, xid 0x%08x)",
                       request_ip, attempt, self.xid)

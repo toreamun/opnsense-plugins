@@ -73,10 +73,36 @@ def test_reboot_nak_falls_through(lk):
     assert c.binding.yiaddr is None
 
 
-def test_an_init_reboot_ack_without_an_address_binds_the_one_asked_for(lk):
-    c = _client(lk)
-    c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, None)
-    assert c.init_reboot("100.64.4.7") is True
+@pytest.mark.parametrize("exchange", ["init-reboot", "offer", "request"])
+def test_an_answer_without_an_address_is_no_lease(lk, monkeypatch, exchange):
+    # RFC 2131 table 3: yiaddr is the address offered or assigned. Without one there is
+    # no lease in the answer; the wait goes on, and the next attempt gets a real one.
+    empty_offer, empty_ack = _reply(lk, lk.OFFER, None), _reply(lk, lk.ACK, None)
+    offer, ack = _reply(lk, lk.OFFER, "100.64.4.7"), _reply(lk, lk.ACK, "100.64.4.7")
+    answers = {"init-reboot": [empty_ack, ack], "offer": [empty_offer, offer, ack],
+               "request": [offer, empty_ack, ack]}[exchange]
+    c = _answering_client(lk, monkeypatch, answers)
+    assert (c.init_reboot if exchange == "init-reboot" else c.dora)("100.64.4.7") is True
+    assert c.binding.yiaddr == "100.64.4.7"
+    assert [mtype for mtype, *_ in c.sent] == {
+        "init-reboot": ["request", "request"], "offer": ["discover", "discover", "request"],
+        "request": ["discover", "request", "request"]}[exchange]
+
+
+def test_only_answers_without_an_address_leave_nothing_bound(lk, monkeypatch, caplog):
+    c = _answering_client(lk, monkeypatch, [_reply(lk, lk.ACK, None)] * lk.INIT_REBOOT_ATTEMPTS)
+    with caplog.at_level(logging.INFO, logger="lease-keeper"):
+        assert c.init_reboot("100.64.4.7") is False
+    assert c.binding.yiaddr is None
+    assert len(_messages(caplog, "without an address")) == 1
+
+
+@pytest.mark.parametrize("rebind", [False, True])
+def test_a_renewal_ack_without_an_address_extends_the_held_lease(lk, monkeypatch, rebind):
+    # ciaddr named the lease, so the answer is about it.
+    c = _answering_client(lk, monkeypatch, [_reply(lk, lk.ACK, None)])
+    c.binding.yiaddr = "100.64.4.7"
+    assert c.renew(rebind=rebind) is True
     assert c.binding.yiaddr == "100.64.4.7"
 
 

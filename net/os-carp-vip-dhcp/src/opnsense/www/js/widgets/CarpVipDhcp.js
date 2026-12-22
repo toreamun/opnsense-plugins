@@ -166,6 +166,9 @@ export default class CarpVipDhcp extends BaseTableWidget {
         if (!k.arp_nudge_interval || k.nudge_age === null || k.nudge_age === undefined) {
             return '';
         }
+        if (k.hb_age > HEARTBEAT_STALE_SECS) {
+            return '';   // a stalled keeper hears no replies
+        }
         if (k.arp_confirmed === true) {
             return ' <i class="fa fa-check text-success" title="'
                 + this.translations.arpok + '"></i>';

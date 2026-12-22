@@ -58,7 +58,7 @@ def _run_page_function(name, record, *, constants=(), each=False):
     call = f"JSON.stringify({json.dumps(record)}.map((r) => {name}(r)))" if each else f"{name}({json.dumps(record)})"
     parts = [page[(start := page.index(f"const {c} = {{")):page.index("};", start) + 2] for c in constants]
     parts += re.findall(r"const HEARTBEAT_STALE_SECS = \d+;", page)
-    parts += [_function(page, "orDash"), _function(page, name)]
+    parts += [_function(page, f) for f in ("orDash", "fmtAge", name)]
     return _run_node("\n".join(parts) + f"\nprocess.stdout.write({call});")
 
 
@@ -139,12 +139,12 @@ function $(html) {
 """
 
 
-def _widget_lease_cell(record):
+def _widget_cell(function, record):
     metadata = ET.parse(os.path.join(_WIDGETS, "Metadata", "CarpVipDhcp.xml"))
     translations = {t.tag: t.text for t in metadata.iterfind("carpvipdhcp/translations/*")}
     widget = _read(os.path.join(_WIDGETS, "CarpVipDhcp.js")).replace("export default class", "class")
     return _run_node(f"{_JQUERY}\n{widget}\nconst w = new CarpVipDhcp();\nw.translations = {json.dumps(translations)};"
-                     f"\nprocess.stdout.write(w._leaseSpan({json.dumps(record)}));")
+                     f"\nprocess.stdout.write(w.{function}({json.dumps(record)}));")
 
 
 @pytest.mark.parametrize("state, page_text, widget_text", [
@@ -161,9 +161,24 @@ def _widget_lease_cell(record):
 ])
 def test_the_widget_and_the_page_judge_a_keeper_alike(state, page_text, widget_text):
     record = {"running": True, "request": "192.0.2.10", **state}
-    for cell, text in ((_run_page_function("leaseCell", record), page_text), (_widget_lease_cell(record), widget_text)):
+    page_cell, widget_cell = _run_page_function("leaseCell", record), _widget_cell("_leaseSpan", record)
+    for cell, text in ((page_cell, page_text), (widget_cell, widget_text)):
         shown = re.sub(r"<[^>]*>", "", cell)
         assert shown.split(":")[0] == text
+
+
+@pytest.mark.parametrize("hb_age, answered, mark", [
+    (30, True, "fa-check"),
+    (30, False, "fa-exclamation"),
+    (36000, True, None),       # its silence is the keeper's, not the gateway's
+    (36000, False, None),
+])
+def test_a_stalled_keeper_says_nothing_of_the_gateway(hb_age, answered, mark):
+    record = {"running": True, "request": "192.0.2.10", "bound_ip": "192.0.2.10", "carp_state": "MASTER",
+              "arp_nudge_interval": 900, "nudge_age": hb_age + 700, "arp_reply_age": hb_age + 700,
+              "arp_confirmed": answered, "hb_age": hb_age}
+    for cell in (_run_page_function("nudgeCell", record), _widget_cell("_arpReplyGlyph", record)):
+        assert re.findall(r"fa-(?:check|exclamation)", cell) == ([mark] if mark else [])
 
 
 @pytest.mark.parametrize("path", [_VOLT, os.path.join(_WIDGETS, "CarpVipDhcp.js")])

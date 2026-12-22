@@ -227,7 +227,6 @@ namespace {
         'different address' => firstLook('MISMATCH got=192.0.2.77 want=' . VIP),
         'configuration error' => firstLook('bound=- master=0 cfgerr=1'),
         'VLAN priority' => firstLook('bound=' . VIP . ' master=1 pcperr=EINVAL'),
-        'stopped answering ARP' => firstLook('bound=' . VIP . ' master=1 nudge=1 arpok=' . (time() - 2800)),
     ];
     foreach ($certain as $want => $message) {
         check(str_contains($message, $want), "the first look should say '$want', said '$message'");
@@ -238,6 +237,10 @@ namespace {
     check(firstLook($healthy, 36000, 5) === '', 'a heartbeat from before the start is not a stalled daemon');
     check(firstLook('bound=- master=0 cfgerr=1', 60, 5) === '', 'an error from before the start is not said');
     check(firstLook('bound=' . VIP . ' master=1 vmac=unknown') === '', 'a rewrite that is being built');
+    check(
+        firstLook('bound=' . VIP . ' master=1 nudge=1 arpok=' . (time() - 9000)) === '',
+        'a new master has the reply from its last time as master until the gateway answers'
+    );
     check(firstLook('bound=' . VIP . ' master=1', 0, -7200) === '', 'started before the clock was set back');
     check(!file_exists($since), 'and that keeper is healthy');
     check(firstLook($healthy, 36000, -7200) !== '', 'a clock set back does not hide a stalled daemon');
@@ -246,6 +249,13 @@ namespace {
     // A master that is still acquiring is healthy, also with a note left from an older problem.
     check(lasting('bound=- master=1 demote_now=0') === '', 'an acquiring master raises no banner');
     check(!file_exists($since), 'an acquiring master clears an old note');
+
+    // A follow that did not reach the configuration: the keeper holds an address the VIP does not have.
+    check(
+        str_contains(lasting('bound=192.0.2.100 master=1 demote_now=0'), 'not holding the lease'),
+        'a lease on another address than the VIP is said when it lasts'
+    );
+    check(firstLook('bound=192.0.2.100 master=1 demote_now=0') === '', 'a follow under way is not said');
 
     // A clock that was set back: a heartbeat from the future is no proof of life.
     check(str_contains(lasting($healthy, -86400), 'daemon stalled'), 'a heartbeat from tomorrow');

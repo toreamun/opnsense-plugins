@@ -167,8 +167,8 @@
         }
         // Reachability (only once nudged): a check when the gateway replied (age in
         // the tooltip); on a bound master whose replies have gone stale, a warning
-        // that the gateway may be dropping the nudge.
-        if (k.nudge_age != null) {
+        // that the gateway may be dropping the nudge. A stalled keeper hears no replies.
+        if (k.nudge_age != null && !(k.hb_age > HEARTBEAT_STALE_SECS)) {
             if (k.arp_confirmed === true) {
                 cell += ' <span class="text-success" title="'
                     + "{{ lang._('Gateway confirmed reachable — last ARP reply') }}"

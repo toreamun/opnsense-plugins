@@ -307,13 +307,16 @@ class CarpVipDhcpStatus extends AbstractStatus
         }
         if (strpos($heartbeat, 'bound=' . $requestIp . ' ') !== false) {
             $reason = $this->arpReachabilityReason($heartbeat, $nudgeInterval);
-            return $reason === null ? null : self::certain($reason);
+            // A new master still has the reply from its last time as master, until the gateway answers.
+            return $reason === null ? null : self::maybePassing($reason);
         }
         // Not holding the requested lease is a fault only on the master (see
         // heartbeatIsMaster): a passive CARP backup holds no lease of its own.
         // demote_now is the keeper's own verdict: master, and without a lease for longer than
-        // an acquire takes. Until then a master with no address is still acquiring.
-        if (!$this->heartbeatIsMaster($heartbeat) || strpos($heartbeat, ' demote_now=0') !== false) {
+        // an acquire takes. Until then a master with no address is still acquiring. One with
+        // another address has followed the ISP, and the VIP must soon have that address too.
+        $acquiring = strpos($heartbeat, 'bound=- ') !== false && strpos($heartbeat, ' demote_now=0') !== false;
+        if (!$this->heartbeatIsMaster($heartbeat) || $acquiring) {
             return null;
         }
         $reason = gettext('not holding the lease');

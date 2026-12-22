@@ -377,6 +377,17 @@ def test_a_shared_interface_overrules_a_configured_gateway(lk, monkeypatch, tmp_
     assert keeper._follow_policy._attempt.net_args == []
 
 
+def test_a_shared_interface_still_checks_the_prefix_against_the_gateway_it_keeps(lk, monkeypatch, tmp_path, caplog):
+    # 100.64.4.130/25 does not reach 100.64.4.1.
+    keeper = _follow_keeper(lk, tmp_path)
+    monkeypatch.setattr(keeper._follow_policy, "_net", lk.NetConfig(24, "100.64.4.1", shared_iface=True))
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        keeper._follow_policy.on_changed_address(
+            "100.64.4.130", _ack_gw(lk, "100.64.4.130", None, mask="255.255.255.128"), "DORA", True)
+    assert keeper._follow_policy._attempt.net_args == []
+    assert any("outside the lease's subnet" in r.getMessage() for r in caplog.records)
+
+
 def test_a_shared_interface_with_the_same_gateway_says_nothing(lk, monkeypatch, tmp_path, caplog):
     keeper = _follow_keeper(lk, tmp_path)
     monkeypatch.setattr(keeper._follow_policy, "_net", lk.NetConfig(shared_iface=True))
@@ -430,6 +441,7 @@ def test_follow_update_finishes_the_follow_when_the_new_keeper_did_not_start():
     start = code.index("carpvipdhcp start ")
     alias, hooks = code.index("manage_alias.php 2>&1", start), code.index("plugins_configure('newwanip'", start)
     assert "exit(" not in code[start:hooks] and start < alias < hooks
+    assert code[start:hooks].count("$start_rc") == 3   # set, tested and reported; guards nothing else
     assert re.search(r"if \(\$start_rc !== 0\) \{\s*exit\(1\);", code[hooks:])
 
 

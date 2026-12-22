@@ -379,14 +379,15 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         a mask."""
         host_vip = self._net.bits == 32
 
-        if self._net.shared_iface:
-            ref_gw = None
-        else:
-            ref_gw = self._net.gateway if plausible_host_ipv4(self._net.gateway) else old_router
-        move_gw = bool(router and ref_gw and router != ref_gw)
+        shared = self._net.shared_iface
+        fallback_gw = None if shared else old_router
+        ref_gw = self._net.gateway if plausible_host_ipv4(self._net.gateway) else fallback_gw
+        move_gw = bool(not shared and router and ref_gw and router != ref_gw)
         lease_bits = None if host_vip else bits
         move_bits = bool(lease_bits) and self._net.bits is not None and lease_bits != self._net.bits
-        gateway = router or ref_gw       # the gateway the VIP's network will have
+
+        # The gateway the VIP's network will have.
+        gateway = ref_gw if shared and ref_gw else router or ref_gw
 
         problem = None
         if move_gw and not bits and not host_vip:
@@ -548,7 +549,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             tail = " ".join(att.net_args)
             if att.redrives > NET_REDRIVE_LIMIT:
                 LOG.error("network update for %s (%s) not applied after %d tries -- giving up "
-                          "until the next lease; see the configd log for why", att.new_ip,
+                          "until the next lease; the system log says why (carpvipdhcp)", att.new_ip,
                           tail, NET_REDRIVE_LIMIT + 1)
                 self._attempt = _FollowAttempt()
                 return

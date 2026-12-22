@@ -7,6 +7,8 @@ per-test docstrings."""
 # pylint: disable=protected-access, missing-function-docstring
 import struct
 
+import pytest
+
 from conftest import CHADDR, CHADDR_STR
 
 
@@ -223,6 +225,15 @@ def test_decode_ipv4_bootp_rejects_malformed(lk):
     assert lk.decode_ipv4_bootp(bad_cookie) is None
     short_bootp = lk.encode_ipv4_udp("100.64.4.1", "255.255.255.255", 67, 68, b"\x02" * 100)
     assert lk.decode_ipv4_bootp(short_bootp) is None
+
+
+@pytest.mark.parametrize("cookie_bytes", [0, 1, 2, 3])
+def test_decode_ipv4_bootp_drops_a_reply_that_ends_inside_the_magic_cookie(lk, cookie_bytes):
+    # The BOOTP header is whole, but only the first bytes of the cookie made it:
+    # not a DHCP message, so it is dropped (None), never read past its end.
+    payload = _bootp_reply(lk, options=bytes([53, 1, 5, 255]))[:lk.BOOTP_HDR_LEN + cookie_bytes]
+    dgram = lk.encode_ipv4_udp("100.64.4.1", "255.255.255.255", 67, 68, payload)
+    assert lk.decode_ipv4_bootp(dgram) is None
 
 
 # ---- the BPF capture-buffer walk ----

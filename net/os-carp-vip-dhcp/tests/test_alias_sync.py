@@ -30,15 +30,24 @@ def test_apply_logs_a_sync_that_did_not_answer_ok():
                      r"if \(\$\1 !== 'OK'\) \{\s*syslog\(LOG_ERR,", code)
 
 
+def test_apply_syncs_also_when_a_keeper_did_not_start():
+    # One keeper that fails to start makes the reconfigure answer "failed"; the others run.
+    code = _code("mvc", "app", "controllers", "OPNsense", "CarpVipDhcp", "Api", "ServiceController.php")
+    sync = code[code.index("function reconfigureAction"):code.index("sync_aliases")]
+    assert "isPost()" in sync and "'ok'" not in sync
+
+
 def test_the_script_checks_that_the_filter_was_reloaded():
     code = _code("scripts", "OPNsense", "CarpVipDhcp", "manage_alias.php")
     reload = code[code.index("configdRun('filter reload')"):]
-    assert re.search(r"!== 'OK'\) \{.*?exit\(1\);", reload[:400], re.DOTALL)
+    assert re.search(r"!== 'OK'\) \{\s*ScriptLog::report\(LOG_ERR,.*?exit\(1\);", reload[:500], re.DOTALL)
     assert reload.index("exit(1)") < reload.index("reloaded\\n")
 
 
 def test_every_message_of_the_script_goes_to_the_system_log():
     # configd keeps neither output of a plain script action.
-    code = _code("scripts", "OPNsense", "CarpVipDhcp", "manage_alias.php")
-    assert "syslog(" in code
-    assert code.count("fwrite(STDERR") == 1      # in the one function that also logs
+    assert "STDERR" not in _code("scripts", "OPNsense", "CarpVipDhcp", "manage_alias.php")
+    log = _code("mvc", "app", "models", "OPNsense", "CarpVipDhcp", "ScriptLog.php")
+
+    # Saving the configuration changes the process's syslog identity: set it every time.
+    assert re.search(r"openlog\('carpvipdhcp',.*?syslog\(\$level, \$message\)", log, re.DOTALL)

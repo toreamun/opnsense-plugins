@@ -181,8 +181,8 @@ class FollowHooks:
     """FollowPolicy's injected side-effect seams, grouped so the system coupling
     stays out of this decision module: on_refused_address(got, want) records an address the
     server granted that is not the target (the heartbeat's MISMATCH line),
-    dispatch(old, new, net_args) drives the configd CARP-VIP rewrite, and renew()
-    asks for an early renew (to confirm a changed network). Their return values
+    dispatch_follow_update(old, new, net_args) drives the configd CARP-VIP rewrite, and
+    request_renew() asks for an early renew (to confirm a changed network). Their return values
     are ignored (fire-and-forget)."""
     on_refused_address: Callable[[str, str], None]
     dispatch_follow_update: Callable[[str, str, list[str]], None]
@@ -240,7 +240,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
         # A changed ISP address first seen in the PEER's ACK (both HA nodes run
         # an identical keeper on the same shared chaddr). The capture thread
-        # records it via observe() -- a lone atomic ref-assign -- and the main
+        # records it via observe_peer_ack() -- a lone atomic ref-assign -- and the main
         # thread consumes it in process_peer_ack().
         self._observed_peer_ack = None
 
@@ -378,8 +378,10 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         addresses), so its prefix is never changed and its gateway may move without
         a mask."""
         host_vip = self._net.bits == 32
-        fallback_gw = None if self._net.shared_iface else old_router
-        ref_gw = self._net.gateway if plausible_host_ipv4(self._net.gateway) else fallback_gw
+        if self._net.shared_iface:
+            ref_gw = None
+        else:
+            ref_gw = self._net.gateway if plausible_host_ipv4(self._net.gateway) else old_router
         move_gw = bool(router and ref_gw and router != ref_gw)
         lease_bits = None if host_vip else bits
         move_bits = bool(lease_bits) and self._net.bits is not None and lease_bits != self._net.bits

@@ -48,14 +48,12 @@ class ServiceController extends ApiMutableServiceControllerBase
     public function reconfigureAction()
     {
         $response = parent::reconfigureAction();
-        // Only sync aliases when the reconfigure actually ran. The base guards
-        // itself behind POST and returns status 'ok' on success; on a GET (or a
-        // failed apply) it does not touch the daemons, so we must not fire the
-        // alias sync either -- it is a state-changing action.
-        if (is_array($response) && ($response['status'] ?? '') === 'ok') {
+        // Also when the answer is "failed": one keeper that did not start fails the whole
+        // reconfigure, and the others run. Not on a GET, which changes nothing.
+        if ($this->request->isPost()) {
             $answer = trim((string)(new Backend())->configdRun('carpvipdhcp sync_aliases'));
             if ($answer !== 'OK') {
-                // The keepers run, so Apply still succeeds; the script logs the reason.
+                // No reason to fail the Apply: the keepers run without it. The script logs why.
                 syslog(LOG_ERR, "carpvipdhcp: Apply could not sync the firewall aliases ({$answer})");
             }
         }

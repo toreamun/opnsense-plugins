@@ -79,6 +79,7 @@ _KEEPERCONF_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", 
     ("", None), ("abc\n", None), ("12 34\n", None), ("+4242\n", None), ("4_242\n", None),
     (" 4242\n", None), ("4242\r\n", None), (None, None),
     ("9" * 20, None), ("9" * 5000, None),   # past what the shell's test and Python's int() take
+    ("4242".zfill(18), 4242), ("4242".zfill(19), None),
 ], ids=lambda value: repr(value)[:24])
 def test_the_shell_reads_a_pidfile_as_python_does(tmp_path, content, pid):
     if not shutil.which("sh"):

@@ -45,25 +45,26 @@ carpvipdhcp_read_pid()
     [ -f "$1" ] || return 1          # absent, or no regular file (a FIFO would block cat)
     pid=$(cat "$1" 2>/dev/null) || return 1
     case "${pid}" in ''|*[!0-9]*) return 1 ;; esac
-    [ "${pid}" -gt 0 ] 2>/dev/null || return 1
+    [ "${#pid}" -le 18 ] && [ "${pid}" -gt 0 ] || return 1    # longer is no pid, as in util.py
     printf '%s' "${pid}"
 )
 
 # carpvipdhcp_keeper_pid <pidfile>: print the pid it holds when that process lives and
-# is the keeper or supervisor the file is named after. An old file may hold the pid of
-# another process.
+# is what the file is named after: the keeper for a child.pid, else its supervisor. An old
+# file may hold the pid of another process, also the keeper's own supervisor.
 carpvipdhcp_keeper_pid()
 (
     pid=$(carpvipdhcp_read_pid "$1") || return 1
     owner=${1##*/}
     owner=${owner%.pid}
-    owner=${owner%.child}
-    # The supervisor has it in its title, or in -t before its first launch; the keeper in
-    # its --pidfile.
-    case "$(ps -ww -o args= -p "${pid}" 2>/dev/null)" in
-        "daemon: ${owner}["*|*/daemon\ -f\ *" -t ${owner} "*|*keeper.py\ *"/${owner}.child.pid"*) printf '%s' "${pid}" ;;
-        *) return 1 ;;
+    args=$(ps -ww -o args= -p "${pid}" 2>/dev/null)
+    case "${owner}" in
+        # The keeper has it in its --pidfile.
+        *.child) case "${args}" in *python3*keeper.py\ *"/${owner}.pid"*) ;; *) return 1 ;; esac ;;
+        # The supervisor has it in its title, or in -t before its first launch.
+        *) case "${args}" in "daemon: ${owner}["*|*/daemon\ -f\ *" -t ${owner} "*) ;; *) return 1 ;; esac ;;
     esac
+    printf '%s' "${pid}"
 )
 
 # carpvipdhcp_parse_line <line>: parse one record into the shell field variables

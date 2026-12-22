@@ -78,8 +78,11 @@ carpvipdhcp_start()
         if carpvipdhcp_keeper_pid "${sup_pidfile}" >/dev/null; then
             continue
         fi
-        if [ -n "${carpvipdhcp_beside_survivors}" ] && _keeper_has_process "${keeper_id}"; then
-            continue    # never a second keeper beside one that survived the stop
+        if [ -n "$(_keeper_pids "${keeper_id}")" ]; then
+            # Never a second keeper on one lease: this one survived a stop, or lost its pidfile.
+            echo "carpvipdhcp: a process of keeper ${keeper_id} still runs; stop it first" >&2
+            failed=1
+            continue
         fi
         # The daemon reads its settings from its own keeper.conf record (by id), so no
         # setting -- the DHCP client-id, vendor class or hostname among them -- is on
@@ -126,10 +129,11 @@ _supervisor_pids()
     pgrep -f "^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-" 2>/dev/null
 }
 
-# True when any process of the keeper with this id lives, also one whose pidfile is lost.
-_keeper_has_process()
+# List the supervisor and the keeper with the id $1, also when a pidfile is lost: the
+# supervisor by its title or its -t, the keeper by its --pidfile.
+_keeper_pids()
 {
-    pgrep -f "(^daemon: |-t |/)${name}-$1([[]| |[.]child[.]pid)" >/dev/null 2>&1
+    pgrep -f "^(daemon: |[^ ]*/daemon -f .* -t )${name}-$1([[]| |$)|^[^ ]*python3[^ ]* [^ ]*/lease[-_]keeper[.]py .*/${name}-$1[.]child[.]pid( |$)" 2>/dev/null
 }
 
 _any_keeper_alive()
@@ -209,15 +213,15 @@ carpvipdhcp_restart()
         carpvipdhcp_start
         return
     fi
-    # A process survived: the other keepers were stopped and must run again.
-    carpvipdhcp_beside_survivors=1
+    # A process survived: the other keepers were stopped and must run again. The start
+    # passes over the keeper that still has a process.
     carpvipdhcp_start
     return 1
 }
 
-# Stop only the keeper with the given filesystem-safe id (the daemon(8)
-# supervisor first, so it does not respawn the child, then the child). Used by a
-# follow to retire the old-id keeper; follow_update.php then issues a separate
+# Stop only the keeper with the given filesystem-safe id: its supervisor and the keeper
+# itself (a supervisor waits 5 s before it respawns one, so the order does not matter). Used
+# by a follow to retire the old-id keeper; follow_update.php then issues a separate
 # `start <new_id>` for the renamed line (a single `restart <old_id>` would skip
 # the new line, since start honours only_keeper_id and old_id != new_id). Fails when a
 # process survives the kill.
@@ -227,22 +231,20 @@ carpvipdhcp_stop_keeper()
     [ -n "${keeper_id}" ] || return 0
     sup_pidfile=$(carpvipdhcp_run_file "${keeper_id}" pid)
     child_pidfile=$(carpvipdhcp_run_file "${keeper_id}" child.pid)
-    for pf in "${sup_pidfile}" "${child_pidfile}"; do
-        pid=$(carpvipdhcp_keeper_pid "${pf}") || continue
+    for pid in $(_keeper_pids "${keeper_id}"); do
         kill -TERM "${pid}" 2>/dev/null
     done
     n=0
-    while [ "${n}" -lt 10 ] && _any_keeper_pid_alive "${sup_pidfile}" "${child_pidfile}"; do
+    while [ "${n}" -lt 10 ] && [ -n "$(_keeper_pids "${keeper_id}")" ]; do
         sleep 1
         n=$((n + 1))
     done
-    if _any_keeper_pid_alive "${sup_pidfile}" "${child_pidfile}"; then
-        for pf in "${sup_pidfile}" "${child_pidfile}"; do
-            pid=$(carpvipdhcp_keeper_pid "${pf}") || continue
+    if [ -n "$(_keeper_pids "${keeper_id}")" ]; then
+        for pid in $(_keeper_pids "${keeper_id}"); do
             kill -KILL "${pid}" 2>/dev/null
         done
         sleep 1
-        if _any_keeper_pid_alive "${sup_pidfile}" "${child_pidfile}"; then
+        if [ -n "$(_keeper_pids "${keeper_id}")" ]; then
             _remove_dead_pidfiles "${sup_pidfile}" "${child_pidfile}"
             return 1
         fi
@@ -256,17 +258,8 @@ carpvipdhcp_stop_keeper()
 _remove_dead_pidfiles()
 {
     for dead_pf in "$@"; do
-        _any_keeper_pid_alive "${dead_pf}" || rm -f "${dead_pf}"
+        carpvipdhcp_keeper_pid "${dead_pf}" >/dev/null || rm -f "${dead_pf}"
     done
-}
-
-# True when a keeper or supervisor recorded in any of the given pidfiles is alive.
-_any_keeper_pid_alive()
-{
-    for pf in "$@"; do
-        carpvipdhcp_keeper_pid "${pf}" >/dev/null && return 0
-    done
-    return 1
 }
 
 carpvipdhcp_status()

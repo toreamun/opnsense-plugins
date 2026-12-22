@@ -1,7 +1,7 @@
 # os-carp-vip-dhcp: clean (re)start after install/upgrade.
-# The keeper daemons are supervised by daemon(8) and are NOT stopped by pkg, so
-# restart here to sweep any stray daemons left by a previous version and run the
-# current code. On a fresh install there is no keeper config yet, so this is a
+# pkg upgrade has run the old version's stop (+PRE_DEINSTALL) by now; pkg add -f has not,
+# and its keepers still run the old code. The restart here covers both, and sweeps any
+# stray daemons. On a fresh install there is no keeper config yet, so this is a
 # no-op ("no config").
 #
 # Re-render keeper.conf BEFORE the restart, and ONLY restart if the render
@@ -11,8 +11,8 @@
 # matches nothing -- restarting against it would stop every keeper and start none.
 # If the template cannot be rendered (e.g. configd is down on firstboot), leave
 # any keepers that still run on the old in-memory code rather than stop them into a
-# broken parse (pkg upgrade has stopped them already, pkg add -f has not); the next reconfigure (or the boot-time config
-# apply) renders keeper.conf and restarts them cleanly.
+# broken parse; the next reconfigure (or the boot-time config apply) renders
+# keeper.conf and restarts them cleanly.
 #
 # keeper.conf can hold DHCP identity values a provider treats as a credential, so
 # its directory is root:wheel 0750. configd gives each rendered file its

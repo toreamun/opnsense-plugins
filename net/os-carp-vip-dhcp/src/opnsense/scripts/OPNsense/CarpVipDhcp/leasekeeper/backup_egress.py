@@ -435,7 +435,7 @@ class BackupEgressReconciler:
 
     def _fib_routes(self):
         """{network: gateway} for the IPv4 FIB from one `netstat -rn` pass (see
-        routeparse.inet_routes), or None when the table cannot be read -- callers must
+        routeparse.inet_routes_from_text), or None when the table cannot be read -- callers must
         not mistake an unreadable table for 'no routes' and skip the master-side removal."""
         routes = inet_routes()
         if routes is None:

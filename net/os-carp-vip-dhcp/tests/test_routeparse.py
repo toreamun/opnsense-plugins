@@ -68,28 +68,28 @@ default            192.0.2.1          UGS          vtnet0
 """
 
 
-def test_inet_routes_reads_networks_and_their_gateways():
-    routes = routeparse.inet_routes(NETSTAT_INET)
+def test_inet_routes_from_text_reads_networks_and_their_gateways():
+    routes = routeparse.inet_routes_from_text(NETSTAT_INET)
     assert routes[ipaddress.ip_network("0.0.0.0/1")] == "198.51.100.1"
     assert routes[ipaddress.ip_network("192.0.2.0/24")] == "link#1"
 
 
-def test_inet_routes_reads_a_bare_host_as_32():
-    routes = routeparse.inet_routes(NETSTAT_INET)
+def test_inet_routes_from_text_reads_a_bare_host_as_32():
+    routes = routeparse.inet_routes_from_text(NETSTAT_INET)
     assert routes[ipaddress.ip_network("192.0.2.88/32")] == "link#4"
 
 
-def test_inet_routes_skips_headers_and_the_default_row():
+def test_inet_routes_from_text_skips_headers_and_the_default_row():
     # "default" is not a network: the 0/0 default is read by route get, not here.
-    routes = routeparse.inet_routes(NETSTAT_INET)
+    routes = routeparse.inet_routes_from_text(NETSTAT_INET)
     assert len(routes) == 6
     assert ipaddress.ip_network("0.0.0.0/0") not in routes
 
 
-def test_inet_routes_keeps_the_first_row_of_a_network():
+def test_inet_routes_from_text_keeps_the_first_row_of_a_network():
     text = "0.0.0.0/1  198.51.100.1  UGS  a\n0.0.0.0/1  198.51.100.9  UGS  b\n"
-    assert routeparse.inet_routes(text) == {ipaddress.ip_network("0.0.0.0/1"): "198.51.100.1"}
+    assert routeparse.inet_routes_from_text(text) == {ipaddress.ip_network("0.0.0.0/1"): "198.51.100.1"}
 
 
-def test_inet_routes_of_empty_text():
-    assert not routeparse.inet_routes("")
+def test_inet_routes_from_text_of_empty_text():
+    assert not routeparse.inet_routes_from_text("")

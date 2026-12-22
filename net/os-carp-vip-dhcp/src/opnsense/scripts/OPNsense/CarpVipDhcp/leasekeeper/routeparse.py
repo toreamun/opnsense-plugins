@@ -20,7 +20,7 @@ def route_fields(text):
     return fields
 
 
-def inet_routes(text):
+def inet_routes_from_text(text):
     """{network: gateway} from the IPv4 table of `netstat -rn -f inet`, the first row of
     each network kept. A bare host address reads as /32; header rows and the `default`
     row, which are not a network, are skipped.

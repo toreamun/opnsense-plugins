@@ -101,10 +101,10 @@ def iface_inet(iface):
 
 def inet_routes():
     """The IPv4 routing table as {network: gateway} (`netstat -rn -f inet`, read by
-    routeparse.inet_routes), or None if netstat could not run or exited non-zero. Not
+    routeparse.inet_routes_from_text), or None if netstat could not run or exited non-zero. Not
     quiet: a launch failure is logged here."""
     res = run([NETSTAT, "-rn", "-f", "inet"])
-    return routeparse.inet_routes(res.stdout) if res is not None and res.returncode == 0 else None
+    return routeparse.inet_routes_from_text(res.stdout) if res is not None and res.returncode == 0 else None
 
 
 def ngctl(*args, stdin=None):

@@ -127,7 +127,9 @@ def test_a_restart_reports_the_start_that_failed(tmp_path):
 # A process table of two files: one line per live pid with its command. A kill of the
 # signal in DIES_ON removes the line.
 _FAKE_PROCESSES = """
-pgrep() { awk '$2 == "keeper" { print $1 }' "$TABLE"; }
+pgrep() { case "$2" in
+    *daemon*) awk '$2 == "supervisor" { print $1 }' "$TABLE" ;;
+    *) awk '$2 == "keeper" { print $1 }' "$TABLE" ;; esac; }
 ps() { for pid; do :; done; awk -v pid="$pid" -v what="$2" \
     '$1 == pid { print (what == "ppid=" ? $3 : $2) }' "$TABLE"; }
 kill() {
@@ -141,6 +143,14 @@ sleep() { :; }
 """
 
 
+def test_the_supervisor_pattern_matches_the_title_that_start_gives():
+    # daemon(8) -t sets the title to "<title>[<child pid>]", shown as "daemon: <title>[...]".
+    with open(os.path.join(_SRC, "etc", "rc.d", "carpvipdhcp"), encoding="utf-8") as f:
+        script = f.read()
+    assert '-t "${name}-${keeper_id}"' in script
+    assert 'pgrep -f "^daemon: ${name}-"' in script
+
+
 def _rcd_with_processes(tmp_path, command, dies_on, *processes):
     table = tmp_path / "processes"
     table.write_text("".join(f"{line}\n" for line in processes))
@@ -151,14 +161,36 @@ def test_stopping_all_stops_a_supervisor_that_waits_to_respawn_its_keeper(tmp_pa
     # daemon -R 5: for five seconds after a crash there is no child to find it by, and it
     # started the keeper again after the stop.
     (tmp_path / "carpvipdhcp-192_0_2_10.pid").write_text("4242\n")
-    res = _rcd_with_processes(tmp_path, "stop", "-TERM", "4242 daemon 1")
+    res = _rcd_with_processes(tmp_path, "stop", "-TERM", "4242 supervisor 1")
     assert res.returncode == 0
     assert (tmp_path / "processes").read_text() == ""
 
 
+def test_stopping_all_finds_a_supervisor_without_its_pidfile(tmp_path):
+    res = _rcd_with_processes(tmp_path, "stop", "-TERM", "4242 supervisor 1")
+    assert res.returncode == 0
+    assert (tmp_path / "processes").read_text() == ""
+
+
+def test_stopping_all_kills_what_a_term_does_not_stop(tmp_path):
+    res = _rcd_with_processes(tmp_path, "stop", "-KILL", "4242 supervisor 1", "4243 keeper 4242")
+    assert res.returncode == 0
+    assert (tmp_path / "processes").read_text() == ""
+
+
+def test_stopping_one_keeps_only_the_pidfile_of_the_process_that_survived(tmp_path):
+    survivor, gone = tmp_path / "carpvipdhcp-192_0_2_10.child.pid", tmp_path / "carpvipdhcp-192_0_2_10.pid"
+    survivor.write_text("4243\n")
+    gone.write_text("4242\n")
+    prelude = f"TABLE={tmp_path}/processes\nDIES_ON=never\n{_FAKE_PROCESSES}"
+    (tmp_path / "processes").write_text("4243 keeper 1\n")
+    assert _rcd(tmp_path, "stop", "192_0_2_10", prelude=prelude).returncode != 0
+    assert survivor.exists() and not gone.exists()
+
+
 def test_stopping_all_leaves_a_process_that_took_over_an_old_pid(tmp_path):
     (tmp_path / "carpvipdhcp-192_0_2_10.pid").write_text("4242\n")
-    res = _rcd_with_processes(tmp_path, "stop", "-TERM", "4242 sshd 1")
+    res = _rcd_with_processes(tmp_path, "stop", "-TERM", "4242 daemon 1")
     assert res.returncode == 0
     assert not (tmp_path / "processes.log").exists()
 

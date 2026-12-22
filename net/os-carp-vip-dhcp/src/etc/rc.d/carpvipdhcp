@@ -115,17 +115,11 @@ _keeper_child_pids()
     pgrep -f "python3.*OPNsense/CarpVipDhcp/lease[-_]keeper.py" 2>/dev/null
 }
 
-# List the daemon(8) supervisors by their pidfiles: one that waits to respawn its keeper
-# has no child to find it by. Only a process that is a daemon(8), in case another one got
-# the pid of a supervisor that was killed.
+# List the daemon(8) supervisors by the title that start gives them. One that waits to
+# respawn its keeper has no child to find it by, and a pidfile can be lost or be old.
 _supervisor_pids()
 {
-    # shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
-    for pf in $(carpvipdhcp_run_file '*' pid); do
-        case "${pf}" in *.child.pid) continue ;; esac
-        pid=$(carpvipdhcp_read_pid "${pf}") || continue
-        [ "$(ps -o comm= -p "${pid}" 2>/dev/null)" = daemon ] && echo "${pid}"
-    done
+    pgrep -f "^daemon: ${name}-" 2>/dev/null
 }
 
 _any_keeper_alive()
@@ -134,7 +128,7 @@ _any_keeper_alive()
 }
 
 # Signal every daemon(8) supervisor and keeper child: the supervisors first, so they do
-# not respawn a child, and also the parent of a child whose supervisor pidfile was lost.
+# not respawn a child, and also the parent of a child, for a supervisor from before it had the title.
 # $1 = signal (e.g. -TERM, -KILL).
 _signal_keepers()
 {

@@ -1,0 +1,23 @@
+# PHPStan on the plugin's PHP, with the classes of an OPNsense core checkout beside it
+# (CI: opnsense-core). The configuration is for the framework, not for faults of ours.
+parameters:
+    level: 5
+    paths:
+        - net/os-carp-vip-dhcp/src
+    fileExtensions: [php, inc]
+    scanDirectories:
+        - opnsense-core/src/opnsense/mvc/app
+        - opnsense-core/src/etc/inc
+    ignoreErrors:
+        # Model fields are magic properties, built from the model's XML.
+        - '#^Access to an undefined property OPNsense\\(CarpVipDhcp\\CarpVipDhcp|Base\\BaseModel|Firewall\\Alias)::\$(keepers|aliases)\.$#'
+        # Core's docblock of performValidation names a class that does not exist.
+        - '#(unknown class|invalid return type) OPNsense\\Base\\Group\.$#'
+        # Phalcon is a PHP extension.
+        - '#unknown class Phalcon\\Mvc\\View\.$#'
+        # Found on the firewall's include path.
+        - '#^Path in require_once\(\) "(config|util|interfaces|system|plugins)\.inc" is not a file#'
+        # Set for a script run from the command line; reported on PHP 8.5 only.
+        -
+            message: '#^Variable \$arg[cv] might not be defined\.$#'
+            reportUnmatched: false

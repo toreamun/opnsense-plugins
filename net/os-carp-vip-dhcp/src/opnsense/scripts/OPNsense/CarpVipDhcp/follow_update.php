@@ -162,7 +162,10 @@ $gw_already_moved = false;
 if ($new_gw !== null && $vip_interface !== '') {
     list($gw_entry_changed, $gw_already_moved) = WanGateway::repoint($config, $vip_interface, $old_gw, $new_gw);
     if (!$gw_entry_changed && !$gw_already_moved) {
-        ScriptLog::report(LOG_WARNING, "warning: no enabled IPv4 gateway on {$vip_interface} with address {$old_gw} to repoint");
+        ScriptLog::report(
+            LOG_WARNING,
+            "warning: no enabled IPv4 gateway on {$vip_interface} with address {$old_gw} to repoint"
+        );
         // A network-only update (same address, no new prefix) has nothing else to do,
         // and restarting the keepers would only bring one that sees the same mismatch
         // and asks again: stop here.
@@ -270,8 +273,7 @@ for ($i = 0; $i < 10; $i++) {
             // keeper.conf is pipe-separated key=value fields in no fixed order;
             // match each field by name (exact, so 1.2.3.4 does not match 1.2.3.40).
             $fields = explode('|', $line);
-            if (count(array_diff($fresh_fields, $fields)) === 0
-                    && count(array_intersect($stale_fields, $fields)) === 0) {
+            if (!array_diff($fresh_fields, $fields) && !array_intersect($stale_fields, $fields)) {
                 $rendered_ok = true;
                 break 2;
             }
@@ -280,7 +282,10 @@ for ($i = 0; $i < 10; $i++) {
     sleep(1);
 }
 if (!$rendered_ok) {
-    ScriptLog::report(LOG_ERR, "keeper.conf never reflected " . implode(' ', $fresh_fields) . " after reload; not restarting");
+    ScriptLog::report(
+        LOG_ERR,
+        "keeper.conf never reflected " . implode(' ', $fresh_fields) . " after reload; not restarting"
+    );
     exit(1);
 }
 

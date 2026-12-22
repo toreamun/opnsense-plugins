@@ -107,7 +107,10 @@ if (!$created && !$changed) {
 $messages = $mdl->performValidation();
 if ($messages->count() > 0) {
     foreach ($messages as $message) {
-        ScriptLog::report(LOG_ERR, sprintf('alias sync: validation: %s %s', $message->getField(), $message->getMessage()));
+        ScriptLog::report(
+            LOG_ERR,
+            sprintf('alias sync: validation: %s %s', $message->getField(), $message->getMessage())
+        );
     }
     exit(1);
 }

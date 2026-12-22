@@ -77,7 +77,7 @@ jobs:
           tools: composer
       - run: composer global require squizlabs/php_codesniffer
       - name: PSR-12
-        run: $(composer global config bin-dir --absolute)/phpcs --standard=PSR12 net/*/src/opnsense/mvc
+        run: $(composer global config bin-dir --absolute)/phpcs --standard=PSR12 --extensions=php,inc net/*/src
       - name: php -l (syntax)
         run: find net \( -name '*.php' -o -name '*.inc' \) -print0 | xargs -0 -n1 php -l
       # Plain PHP classes (DHCP option syntax and bytes, the field migration); no
@@ -104,10 +104,15 @@ jobs:
           repository: opnsense/core
           ref: ${{ matrix.core }}
           path: opnsense-core
-          sparse-checkout: src/opnsense/mvc
+          sparse-checkout: |
+            src/opnsense/mvc
+            src/etc/inc
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
+          tools: phpstan:2.4.1
+      - name: PHPStan
+        run: phpstan analyse --no-progress --memory-limit=1G
       - name: php tests on OPNsense core
         env:
           OPNSENSE_CORE: ${{ github.workspace }}/opnsense-core

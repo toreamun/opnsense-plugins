@@ -25,21 +25,21 @@ from keeper_helpers import (
 
 def test_follow_accepts_same_class(lk, tmp_path):
     keeper = _follow_keeper(lk, tmp_path)
-    assert keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True
+    assert keeper._follow_policy.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True
     assert keeper.fired == ["100.64.4.60"]
-    assert keeper._follow.target == "100.64.4.60"
+    assert keeper._follow_policy.target == "100.64.4.60"
 
 
 def test_follow_rejects_wrong_server(lk, tmp_path):
     keeper = _follow_keeper(lk, tmp_path)
     reply = _ack(lk, "100.64.4.60", server="100.64.4.9")
-    assert keeper._follow.on_changed_address("100.64.4.60", reply, "DORA", True) is False
+    assert keeper._follow_policy.on_changed_address("100.64.4.60", reply, "DORA", True) is False
     assert keeper.fired == []
 
 
 def test_follow_rejects_cross_class(lk, tmp_path):
     keeper = _follow_keeper(lk, tmp_path)
-    assert keeper._follow.on_changed_address("8.8.8.8", _ack(lk, "8.8.8.8"), "DORA", True) is False
+    assert keeper._follow_policy.on_changed_address("8.8.8.8", _ack(lk, "8.8.8.8"), "DORA", True) is False
     assert keeper.fired == []
 
 
@@ -47,9 +47,9 @@ def test_follow_rejects_an_implausible_address_of_the_same_class(lk, tmp_path):
     # Link-local is "private" to the routability check, so a CGNAT VIP and a
     # link-local ACK pass the class test; only the plausibility check stops it.
     keeper = _follow_keeper(lk, tmp_path)
-    assert keeper._follow.on_changed_address("169.254.1.1", _ack(lk, "169.254.1.1"), "DORA", True) is False
+    assert keeper._follow_policy.on_changed_address("169.254.1.1", _ack(lk, "169.254.1.1"), "DORA", True) is False
     assert keeper.fired == []
-    assert keeper._follow.target == "100.64.4.7"
+    assert keeper._follow_policy.target == "100.64.4.7"
 
 
 def test_follow_at_rebind_accepts_another_server(lk, tmp_path):
@@ -58,34 +58,34 @@ def test_follow_at_rebind_accepts_another_server(lk, tmp_path):
     # does not apply.
     keeper = _follow_keeper(lk, tmp_path)
     reply = _ack(lk, "100.64.4.60", server="100.64.4.9")
-    assert keeper._follow.on_changed_address("100.64.4.60", reply, "REBIND", True) is True
+    assert keeper._follow_policy.on_changed_address("100.64.4.60", reply, "REBIND", True) is True
     assert keeper.fired == ["100.64.4.60"]
 
 
 def test_a_dispatched_follow_is_redriven_from_the_old_address(lk, tmp_path, monkeypatch):
     # The follow records where it came from, so the watchdog can re-drive
     # old -> new through the real seam when the restart never replaced us.
-    keeper = _keeper(lk, follow=True)
-    keeper._follow._state_file = str(tmp_path / "follow_state")
+    keeper = _keeper(lk, follow_enabled=True)
+    keeper._follow_policy._state_file = str(tmp_path / "follow_state")
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     calls = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
 
-    assert keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True
+    assert keeper._follow_policy.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True
     assert len(calls) == 1
-    keeper._follow._attempt.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1
-    keeper._follow.watchdog()
+    keeper._follow_policy._attempt.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1
+    keeper._follow_policy.watchdog()
 
     assert [cmd[4:6] for cmd in calls] == [["100.64.4.7", "100.64.4.60"]] * 2
 
 
 def test_follow_throttled_within_interval(lk, tmp_path):
     keeper = _follow_keeper(lk, tmp_path)
-    assert keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True
+    assert keeper._follow_policy.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True
 
     # A second follow inside MIN_FOLLOW_INTERVAL is deferred.
-    assert keeper._follow.on_changed_address("100.64.4.61", _ack(lk, "100.64.4.61"), "DORA", True) is False
+    assert keeper._follow_policy.on_changed_address("100.64.4.61", _ack(lk, "100.64.4.61"), "DORA", True) is False
 
 
 def _observe_keeper(lk, tmp_path):
@@ -104,8 +104,8 @@ def test_observed_peer_ack_records_change_and_wakes(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
     assert not _woken(keeper)
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
-    assert keeper._follow._observed is not None
-    assert keeper._follow._observed.yiaddr == "100.64.4.60"
+    assert keeper._follow_policy._observed is not None
+    assert keeper._follow_policy._observed.yiaddr == "100.64.4.60"
     assert keeper._dhcp._rx is None          # the first-party slot is untouched
     assert _woken(keeper)       # ...and the maintain-loop sleep is woken at once
 
@@ -122,16 +122,16 @@ def test_observed_peer_ack_ignored(lk, tmp_path, frame_factory):
     # ACK) is dropped: no observation recorded and the maintain loop is not woken.
     keeper = _observe_keeper(lk, tmp_path)
     keeper._on_dhcp_reply(frame_factory(lk))
-    assert keeper._follow._observed is None and not _woken(keeper)
+    assert keeper._follow_policy._observed is None and not _woken(keeper)
 
 
 def test_observed_ignored_when_not_follow(lk):
-    keeper = _keeper(lk, follow=False)
+    keeper = _keeper(lk, follow_enabled=False)
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     keeper._dhcp.xid = 0x11111111
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
-    assert keeper._follow._observed is None
+    assert keeper._follow_policy._observed is None
 
 
 def test_own_xid_reply_uses_first_party_path(lk, tmp_path):
@@ -139,7 +139,7 @@ def test_own_xid_reply_uses_first_party_path(lk, tmp_path):
     keeper._on_dhcp_reply(_dhcp_frame(lk, keeper._dhcp.xid,
                                       [("message-type", lk.ACK), ("server_id", "100.64.4.1"), "end"],
                                       yiaddr="100.64.4.60"))
-    assert keeper._follow._observed is None   # not the observed path
+    assert keeper._follow_policy._observed is None   # not the observed path
     assert keeper._dhcp._rx is not None and keeper._dhcp._rx.yiaddr == "100.64.4.60"
 
 
@@ -150,11 +150,11 @@ def test_observed_latest_wins(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.61"))
-    assert keeper._follow._observed.yiaddr == "100.64.4.61"
+    assert keeper._follow_policy._observed.yiaddr == "100.64.4.61"
 
-    keeper._follow.process_observed()
+    keeper._follow_policy.process_observed()
     assert keeper.fired == ["100.64.4.61"]
-    assert keeper._follow._observed is None
+    assert keeper._follow_policy._observed is None
 
 
 def test_observed_same_address_after_follow_is_dropped(lk, tmp_path):
@@ -162,32 +162,32 @@ def test_observed_same_address_after_follow_is_dropped(lk, tmp_path):
     # same address is a no-op (the == binding.yiaddr guard), never a double-follow.
     keeper = _observe_keeper(lk, tmp_path)
     keeper._dhcp.binding.yiaddr = "100.64.4.61"   # we already hold the new address
-    keeper._follow._observed = _ack(lk, "100.64.4.61")
-    keeper._follow.process_observed()
+    keeper._follow_policy._observed = _ack(lk, "100.64.4.61")
+    keeper._follow_policy.process_observed()
     assert keeper.fired == []   # no redundant follow
-    assert keeper._follow._observed is None
+    assert keeper._follow_policy._observed is None
 
 
 def test_process_observed_drives_hardened_follow(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
-    keeper._follow._observed = _ack(lk, "100.64.4.60")
-    keeper._follow.process_observed()
+    keeper._follow_policy._observed = _ack(lk, "100.64.4.60")
+    keeper._follow_policy.process_observed()
     assert keeper.fired == ["100.64.4.60"]
-    assert keeper._follow.target == "100.64.4.60"
-    assert keeper._follow._observed is None
+    assert keeper._follow_policy.target == "100.64.4.60"
+    assert keeper._follow_policy._observed is None
 
 
 def test_process_observed_rejects_wrong_server(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
-    keeper._follow._observed = _ack(lk, "100.64.4.60", server="100.64.4.9")  # not our server
-    keeper._follow.process_observed()
+    keeper._follow_policy._observed = _ack(lk, "100.64.4.60", server="100.64.4.9")  # not our server
+    keeper._follow_policy.process_observed()
     assert keeper.fired == []          # same hardening as a first-party ACK
 
 
 @pytest.mark.real_time   # waits for a real wake-up, within a second
 def test_observed_serviced_by_maintain_loop(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
-    keeper._follow._observed = _ack(lk, "100.64.4.60")
+    keeper._follow_policy._observed = _ack(lk, "100.64.4.60")
     keeper._wake_loop()   # as the capture thread would -> loop returns at once
     keeper._wait_and_serve(1)
     assert keeper.fired == ["100.64.4.60"]
@@ -211,8 +211,8 @@ def test_peer_ack_wakes_and_is_serviced_end_to_end(lk, tmp_path):
 
 def test_keeper_hands_the_vip_network_to_the_follow_policy(lk):
     # An empty wangw reaches the policy as "no configured gateway".
-    assert _keeper(lk, follow=True, vip_bits=24, wan_gateway="")._follow._net == lk.NetConfig(24, None)
-    assert _keeper(lk, follow=True)._follow._net == lk.NetConfig()
+    assert _keeper(lk, follow_enabled=True, vip_bits=24, wan_gateway="")._follow_policy._net == lk.NetConfig(24, None)
+    assert _keeper(lk, follow_enabled=True)._follow_policy._net == lk.NetConfig()
 
 
 def test_dispatch_follow_update_builds_configctl_command(lk, monkeypatch):
@@ -237,8 +237,8 @@ def test_follow_deferred_when_dispatch_launch_fails(lk, tmp_path, monkeypatch):
     # a working launch) then completes the follow. This is the outcome the whole
     # spawn-raises contract exists for -- not just that _dispatch_follow_update
     # propagates the OSError, but that FollowPolicy turns it into a retry.
-    keeper = _keeper(lk, follow=True)
-    keeper._follow._state_file = str(tmp_path / "follow_state")   # REAL throttle, tmp-backed
+    keeper = _keeper(lk, follow_enabled=True)
+    keeper._follow_policy._state_file = str(tmp_path / "follow_state")   # REAL throttle, tmp-backed
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
 
@@ -249,43 +249,43 @@ def test_follow_deferred_when_dispatch_launch_fails(lk, tmp_path, monkeypatch):
         raise OSError("fork/exec failed")
     monkeypatch.setattr(lk.subprocess, "Popen", boom)
 
-    assert keeper._follow.on_changed_address(
+    assert keeper._follow_policy.on_changed_address(
         "100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is False   # deferred
     assert launched                                        # the real Popen seam was reached
-    assert keeper._follow.target == "100.64.4.7"           # target NOT advanced
+    assert keeper._follow_policy.target == "100.64.4.7"           # target NOT advanced
     assert keeper._dhcp.binding.yiaddr == "100.64.4.7"     # binding NOT adopted
-    assert keeper._follow._attempt.follow_to is None     # not latched -> watchdog stays inert
+    assert keeper._follow_policy._attempt.follow_to is None     # not latched -> watchdog stays inert
 
     # The failed dispatch must NOT arm the follow throttle, or it would delay its
     # own retry by MIN_FOLLOW_INTERVAL. With the real throttle in place, the
     # immediate retry below only completes if the throttle was left disarmed.
-    assert keeper._follow._last_follow_time() == 0.0
+    assert keeper._follow_policy._last_follow_time() == 0.0
 
     ok = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: ok.append(cmd))
-    assert keeper._follow.on_changed_address(
+    assert keeper._follow_policy.on_changed_address(
         "100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is True    # prompt retry completes it
     assert ok and ok[0][4:6] == ["100.64.4.7", "100.64.4.60"]   # dispatched old -> new
-    assert keeper._follow.target == "100.64.4.60"          # now advanced
+    assert keeper._follow_policy.target == "100.64.4.60"          # now advanced
     assert keeper._dhcp.binding.yiaddr == "100.64.4.60"
-    assert keeper._follow._last_follow_time() > 0.0        # a real follow DID arm the throttle
+    assert keeper._follow_policy._last_follow_time() > 0.0        # a real follow DID arm the throttle
 
 
 def test_watchdog_redrives_stalled_follow(lk, tmp_path, monkeypatch):
     # The second re-drive mechanism: a follow that WAS dispatched but whose service
     # restart never replaced us (still alive past FOLLOW_RETRY_DEADLINE) is
     # re-dispatched through the real seam. Guarded by follow_to + follow_from.
-    keeper = _keeper(lk, follow=True)
-    keeper._follow._state_file = str(tmp_path / "follow_state")
+    keeper = _keeper(lk, follow_enabled=True)
+    keeper._follow_policy._state_file = str(tmp_path / "follow_state")
     calls = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
 
-    att = keeper._follow._attempt
+    att = keeper._follow_policy._attempt
     att.follow_from = "100.64.4.7"
     att.follow_to = "100.64.4.60"
     att.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1   # past the retry deadline
 
-    keeper._follow.watchdog()
+    keeper._follow_policy.watchdog()
     assert calls and calls[0][:4] == ["/usr/local/sbin/configctl", "-d", "carpvipdhcp", "follow_update"]
     assert calls[0][4:6] == ["100.64.4.7", "100.64.4.60"]   # re-driven old -> new
 
@@ -294,28 +294,28 @@ def test_watchdog_waits_within_deadline(lk, tmp_path, monkeypatch):
     # A dispatched follow that is still WITHIN FOLLOW_RETRY_DEADLINE must be left
     # alone: re-driving early would restart the daemon every maintain tick. This is
     # the negative of test_watchdog_redrives_stalled_follow.
-    keeper = _keeper(lk, follow=True)
-    keeper._follow._state_file = str(tmp_path / "follow_state")
+    keeper = _keeper(lk, follow_enabled=True)
+    keeper._follow_policy._state_file = str(tmp_path / "follow_state")
     calls = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
 
-    att = keeper._follow._attempt
+    att = keeper._follow_policy._attempt
     att.follow_from = "100.64.4.7"
     att.follow_to = "100.64.4.60"
     att.fired_at = time.monotonic()                        # just fired -> inside the deadline
 
-    keeper._follow.watchdog()
+    keeper._follow_policy.watchdog()
     assert not calls                                       # no premature re-drive
 
 
 def test_watchdog_inert_without_dispatched_follow(lk, tmp_path, monkeypatch):
     # The guard: with no dispatched follow in flight (fresh _attempt, follow_to
     # None -- e.g. after a launch failure), the watchdog must not fire anything.
-    keeper = _keeper(lk, follow=True)
-    keeper._follow._state_file = str(tmp_path / "follow_state")
+    keeper = _keeper(lk, follow_enabled=True)
+    keeper._follow_policy._state_file = str(tmp_path / "follow_state")
     calls = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
-    keeper._follow.watchdog()                              # fresh _attempt
+    keeper._follow_policy.watchdog()                              # fresh _attempt
     assert not calls
 
 
@@ -323,15 +323,15 @@ def test_follow_update_idempotent_for_same_address(lk, tmp_path, monkeypatch):
     # _request_follow's guard: once we have asked configd for an address, asking
     # again returns True WITHOUT a second dispatch/restart (the watchdog owns retry
     # via _dispatch_and_arm_retry, which bypasses this guard).
-    keeper = _keeper(lk, follow=True)
-    keeper._follow._state_file = str(tmp_path / "follow_state")
-    keeper._follow.target = "100.64.4.7"
+    keeper = _keeper(lk, follow_enabled=True)
+    keeper._follow_policy._state_file = str(tmp_path / "follow_state")
+    keeper._follow_policy.target = "100.64.4.7"
     calls = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
 
-    assert keeper._follow._request_follow("100.64.4.60") is True   # dispatched once
+    assert keeper._follow_policy._request_follow("100.64.4.60") is True   # dispatched once
     assert len(calls) == 1
-    assert keeper._follow._request_follow("100.64.4.60") is True   # already asked -> no 2nd dispatch
+    assert keeper._follow_policy._request_follow("100.64.4.60") is True   # already asked -> no 2nd dispatch
     assert len(calls) == 1
 
 
@@ -342,12 +342,12 @@ def test_follow_across_subnet_with_mask(lk, tmp_path, caplog):
     keeper = _follow_keeper(lk, tmp_path)
     keeper._dhcp.binding.last_router = "100.64.4.1"
     with caplog.at_level("WARNING", logger="lease-keeper"):
-        assert keeper._follow.on_changed_address(
+        assert keeper._follow_policy.on_changed_address(
             "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1", mask="255.255.255.0"),
             "DORA", True) is True
 
     # gateway + prefix are handed to follow_update so outbound follows the new subnet
-    assert keeper._follow._attempt.gw_args == ["100.64.4.1", "100.64.5.1", "24"]
+    assert keeper._follow_policy._attempt.gw_args == ["100.64.4.1", "100.64.5.1", "24"]
     assert any("following across the subnet" in r.getMessage() for r in caplog.records)
 
 
@@ -355,20 +355,20 @@ def test_follow_gateway_change_without_mask_warns(lk, tmp_path, caplog):
     keeper = _follow_keeper(lk, tmp_path)
     keeper._dhcp.binding.last_router = "100.64.4.1"
     with caplog.at_level("ERROR", logger="lease-keeper"):   # no mask in the ACK
-        keeper._follow.on_changed_address(
+        keeper._follow_policy.on_changed_address(
             "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1"), "DORA", True)
 
     # without a mask we can't set the prefix: address-only follow + a fix-by-hand warning
-    assert keeper._follow._attempt.gw_args == []
+    assert keeper._follow_policy._attempt.gw_args == []
     assert any("carried no subnet mask" in r.getMessage() for r in caplog.records)
 
 
 def test_follow_no_gateway_change_no_extra_args(lk, tmp_path):
     keeper = _follow_keeper(lk, tmp_path)
     keeper._dhcp.binding.last_router = "100.64.4.1"
-    keeper._follow.on_changed_address(          # same gateway -> no cross-subnet extras
+    keeper._follow_policy.on_changed_address(          # same gateway -> no cross-subnet extras
         "100.64.4.60", _ack_gw(lk, "100.64.4.60", "100.64.4.1"), "DORA", True)
-    assert keeper._follow._attempt.gw_args == []
+    assert keeper._follow_policy._attempt.gw_args == []
 
 
 def test_follow_update_repoints_the_gateway_in_the_gateways_model():
@@ -407,8 +407,8 @@ def test_acquire_with_a_changed_network_keeps_the_confirm_renew(lk, monkeypatch,
     # The DORA path clears a pending renew first and only then checks the network, so a
     # lease whose network differs leaves the confirming early renew armed (swapping the
     # two lines would silently drop the confirmation).
-    k = _keeper(lk, vhid=254, follow=True, vip_bits=24, wan_gateway="100.64.4.1")
-    k._follow._state_file = str(tmp_path / "follow_state")
+    k = _keeper(lk, vhid=254, follow_enabled=True, vip_bits=24, wan_gateway="100.64.4.1")
+    k._follow_policy._state_file = str(tmp_path / "follow_state")
     k._role._renew_asap = True
     monkeypatch.setattr(k, "_ensure_capture", lambda: None)
     monkeypatch.setattr(k, "_iface_link_up", lambda: True)
@@ -422,21 +422,21 @@ def test_acquire_with_a_changed_network_keeps_the_confirm_renew(lk, monkeypatch,
     monkeypatch.setattr(k._dhcp, "acquire", _acquire)
     k._acquire_step()
     assert k._role._renew_asap is True
-    assert k._follow._net_candidate == ("100.64.4.7", 21, "100.64.4.1")
+    assert k._follow_policy._net_candidate == ("100.64.4.7", 21, "100.64.4.1")
 
 
 def test_confirm_renew_makes_the_hold_loop_renew_at_once(lk, monkeypatch, tmp_path):
     # End to end through the keeper: a renew that shows a new mask arms the early renew,
     # the hold loop returns at once (no wait for T1), and the next lease confirms.
-    k = _keeper(lk, vhid=254, follow=True, vip_bits=24, wan_gateway="100.64.4.1")
-    k._follow._state_file = str(tmp_path / "follow_state")
+    k = _keeper(lk, vhid=254, follow_enabled=True, vip_bits=24, wan_gateway="100.64.4.1")
+    k._follow_policy._state_file = str(tmp_path / "follow_state")
     k._role.was_master = True
     k._dhcp.binding.yiaddr, k._dhcp.binding.mask_bits = "100.64.4.7", 21
     k._dhcp.binding.lease_router = "100.64.4.1"
     k._dhcp.binding.ack_bits, k._dhcp.binding.ack_router = 21, "100.64.4.1"
 
     calls = []
-    k._follow._dispatch = lambda old, new, args: calls.append((old, new, list(args)))
+    k._follow_policy._dispatch = lambda old, new, args: calls.append((old, new, list(args)))
     monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
     slept = []
     monkeypatch.setattr(k, "_wait_and_serve", lambda secs: slept.append(secs) or True)
@@ -480,7 +480,7 @@ def test_a_temporary_peer_ack_is_no_observation(lk, tmp_path, minimum, observed)
     keeper._on_dhcp_reply(_dhcp_frame(lk, 0x22222222, [
         ("message-type", lk.ACK), ("server_id", "192.168.100.1"), ("lease_time", 30), "end"],
         yiaddr="192.168.100.10"))
-    assert (keeper._follow._observed is not None) is observed
+    assert (keeper._follow_policy._observed is not None) is observed
     assert _woken(keeper) is observed
 
 
@@ -498,19 +498,19 @@ def test_a_wall_clock_step_forward_does_not_redrive_a_follow_early(lk, tmp_path,
     # The watchdog re-drives a follow whose restart has not come FOLLOW_RETRY_DEADLINE after
     # it was fired; a clock step is no time passing.
     wall = _wall_clock(monkeypatch)
-    keeper = _keeper(lk, follow=True)
-    keeper._follow._state_file = str(tmp_path / "follow_state")
+    keeper = _keeper(lk, follow_enabled=True)
+    keeper._follow_policy._state_file = str(tmp_path / "follow_state")
     calls = []
     monkeypatch.setattr(lk.subprocess, "Popen", lambda cmd, *a, **k: calls.append(cmd))
-    keeper._follow._attempt.gw_args = []
-    keeper._follow._attempt.follow_from = "100.64.4.7"
-    keeper._follow._attempt.follow_to = "100.64.4.60"
+    keeper._follow_policy._attempt.gw_args = []
+    keeper._follow_policy._attempt.follow_from = "100.64.4.7"
+    keeper._follow_policy._attempt.follow_to = "100.64.4.60"
 
-    keeper._follow._dispatch_and_arm_retry("100.64.4.7", "100.64.4.60")
+    keeper._follow_policy._dispatch_and_arm_retry("100.64.4.7", "100.64.4.60")
     fired = len(calls)
 
     wall.now += 3600
-    keeper._follow.watchdog()
+    keeper._follow_policy.watchdog()
     assert len(calls) == fired                            # not re-driven
 
 
@@ -521,15 +521,15 @@ def test_a_wall_clock_set_back_does_not_hold_the_follow_throttle(lk, tmp_path, m
     # stamps the file again).
     wall = _wall_clock(monkeypatch)
     keeper = _follow_keeper(lk, tmp_path)
-    keeper._follow._record_follow()
+    keeper._follow_policy._record_follow()
     wall.now -= 86400
-    assert keeper._follow._throttled("RENEW", "follow") is False
+    assert keeper._follow_policy._throttled("RENEW", "follow") is False
 
 
 def _failing_follow_keeper(lk, tmp_path, monkeypatch, error):
     """A follow keeper whose configctl launch raises `error`."""
-    keeper = _keeper(lk, follow=True)
-    keeper._follow._state_file = str(tmp_path / "follow_state")
+    keeper = _keeper(lk, follow_enabled=True)
+    keeper._follow_policy._state_file = str(tmp_path / "follow_state")
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
 
@@ -545,7 +545,7 @@ def test_a_failed_follow_request_shows_a_traceback_only_for_a_bug(lk, tmp_path, 
     keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, error)
 
     with caplog.at_level("ERROR", logger="lease-keeper"):
-        assert keeper._follow.on_changed_address(
+        assert keeper._follow_policy.on_changed_address(
             "100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is False   # still deferred
 
     (line,) = [r for r in caplog.records if "follow_update request failed" in r.getMessage()]
@@ -556,12 +556,12 @@ def test_a_failed_follow_request_shows_a_traceback_only_for_a_bug(lk, tmp_path, 
 def test_a_failed_follow_retry_shows_a_traceback_only_for_a_bug(lk, tmp_path, monkeypatch, caplog, failure):
     error, traceback = failure
     keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, error)
-    att = keeper._follow._attempt
+    att = keeper._follow_policy._attempt
     att.follow_from, att.follow_to = "100.64.4.7", "100.64.4.60"
     att.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1
 
     with caplog.at_level("ERROR", logger="lease-keeper"):
-        keeper._follow.watchdog()
+        keeper._follow_policy.watchdog()
 
     (line,) = [r for r in caplog.records if "follow_update retry failed" in r.getMessage()]
     assert bool(line.exc_info) is traceback
@@ -572,7 +572,7 @@ def _failing_retry_clock(lk, keeper, monkeypatch, follow_to="100.64.4.60"):
     Returns the clock and the list each launch attempt appends to."""
     clock = {"now": 5000.0}
     monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
-    att = keeper._follow._attempt
+    att = keeper._follow_policy._attempt
     att.follow_from, att.follow_to = "100.64.4.7", follow_to
     att.fired_at = clock["now"] - lk.FOLLOW_RETRY_DEADLINE - 1
 
@@ -591,13 +591,13 @@ def test_a_retry_whose_launch_fails_waits_out_the_retry_deadline(lk, tmp_path, m
     keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, OSError("fork/exec failed"))
     clock, launches = _failing_retry_clock(lk, keeper, monkeypatch)
 
-    keeper._follow.watchdog()
+    keeper._follow_policy.watchdog()
     clock["now"] += lk.FOLLOW_RETRY_DEADLINE - 1
-    keeper._follow.watchdog()
+    keeper._follow_policy.watchdog()
     assert len(launches) == 1
 
     clock["now"] += 2
-    keeper._follow.watchdog()
+    keeper._follow_policy.watchdog()
     assert len(launches) == 2
 
 
@@ -609,19 +609,19 @@ def test_a_network_update_whose_launch_fails_gives_up_after_its_redrives(lk, tmp
 
     with caplog.at_level("ERROR", logger="lease-keeper"):
         for _ in range(lk.NET_REDRIVE_LIMIT + 1):
-            keeper._follow.watchdog()
+            keeper._follow_policy.watchdog()
             clock["now"] += 30                       # one maintenance tick
         assert len(launches) == 1
         assert not [r for r in caplog.records if "giving up" in r.getMessage()]
 
         for redrive in range(2, lk.NET_REDRIVE_LIMIT + 1):
             clock["now"] += lk.FOLLOW_RETRY_DEADLINE
-            keeper._follow.watchdog()
+            keeper._follow_policy.watchdog()
             assert len(launches) == redrive
         assert not [r for r in caplog.records if "giving up" in r.getMessage()]
 
         clock["now"] += lk.FOLLOW_RETRY_DEADLINE
-        keeper._follow.watchdog()                    # the re-drives are spent: give up
+        keeper._follow_policy.watchdog()                    # the re-drives are spent: give up
 
     assert len(launches) == lk.NET_REDRIVE_LIMIT
     assert [r for r in caplog.records if "giving up" in r.getMessage()]
@@ -635,9 +635,9 @@ def test_a_follow_that_keeps_failing_is_logged_once_per_window(lk, tmp_path, mon
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
         for _ in range(3):
-            keeper._follow.watchdog()                 # three retries, a deadline apart
+            keeper._follow_policy.watchdog()                 # three retries, a deadline apart
             clock["now"] += lk.FOLLOW_RETRY_DEADLINE + 1
-        keeper._follow.watchdog()                     # just past the failure line's window
+        keeper._follow_policy.watchdog()                     # just past the failure line's window
 
     assert len(launches) == 4
     failed = [r.getMessage() for r in caplog.records if "follow_update retry failed" in r.getMessage()]
@@ -651,11 +651,11 @@ def test_a_failed_request_does_not_hide_a_failed_retry(lk, tmp_path, monkeypatch
     keeper = _failing_follow_keeper(lk, tmp_path, monkeypatch, OSError("fork/exec failed"))
 
     with caplog.at_level("ERROR", logger="lease-keeper"):
-        keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True)
-        att = keeper._follow._attempt
+        keeper._follow_policy.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True)
+        att = keeper._follow_policy._attempt
         att.follow_from, att.follow_to = "100.64.4.7", "100.64.4.60"
         att.fired_at = time.monotonic() - lk.FOLLOW_RETRY_DEADLINE - 1
-        keeper._follow.watchdog()
+        keeper._follow_policy.watchdog()
 
     messages = [r.getMessage() for r in caplog.records]
     assert any("request failed" in m for m in messages) and any("retry failed" in m for m in messages)

@@ -85,7 +85,7 @@ def test_promotion_requests_default_route_resync(lk):
     # backup->master edge, not on every steady master tick.
     keeper = _nudge_keeper(lk, vhid=149)
     rec = _RecordingReconciler()
-    keeper._defroute = rec
+    keeper._default_reconciler = rec
     states = iter([False, True, True])
     keeper._probe_carp_master = lambda: next(states)
     keeper._role.poll()   # backup -> seeds role, no promotion
@@ -172,7 +172,7 @@ def test_promotion_wakes_passive_sleep(lk, monkeypatch):
 def test_default_route_probes_role_when_not_supplied(lk):
     k = _keeper(lk, vhid=254, default_route_mode="observe")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     k._probe_carp_master = lambda: False
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
@@ -286,7 +286,7 @@ def test_initial_unknown_carp_role_is_resolved_on_first_poll(lk, caplog):
 def test_role_tick_reconciles_the_rewrite_on_its_own_probe_only(lk):
     keeper = _keeper(lk, vhid=254)
     order = []
-    keeper._vmac = _RecordingVmac(order)
+    keeper._vmac_egress = _RecordingVmac(order)
     probes = iter([True, None])
     keeper._probe_carp_master = lambda: next(probes)
     keeper._role.poll = lambda m=None: order.append(("poll", m))
@@ -311,7 +311,7 @@ def test_a_substituted_role_never_reaches_the_rewrite(lk, monkeypatch, step):
     if step == "config_error":
         keeper._config_error = "bad option"
     order = []
-    keeper._vmac = _RecordingVmac(order)
+    keeper._vmac_egress = _RecordingVmac(order)
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: None)
     monkeypatch.setattr(keeper, "_wait_and_serve", lambda *a, **k: None)
     monkeypatch.setattr(keeper, "_reconcile_default_route", lambda *a, **kw: None)

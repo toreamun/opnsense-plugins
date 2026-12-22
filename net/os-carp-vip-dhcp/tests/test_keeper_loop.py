@@ -118,7 +118,7 @@ def _failing_acquire_keeper(lk, monkeypatch, carrier=True):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     k.events = []
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     rec.reconcile = lambda is_master, bound, gateway: k.events.append(("route", is_master, bound))
     k._probe_carp_master = lambda: None
     k._ensure_capture = lambda: None
@@ -401,20 +401,20 @@ def test_default_route_mode_off_is_inert(lk):
     # The default keeper is mode=off: the reconciler reports itself disabled and
     # the keeper never calls it (no CARP probe, no FIB write).
     k = _keeper(lk, vhid=254)
-    assert k._defroute.enabled is False
+    assert k._default_reconciler.enabled is False
 
-    k._defroute = _RecordingReconciler(enabled=False)
+    k._default_reconciler = _RecordingReconciler(enabled=False)
     k._probe_carp_master = lambda: True
     k._reconcile_default_route()
-    assert not k._defroute.calls
+    assert not k._default_reconciler.calls
 
 
 def test_default_route_forwards_role_bound_gateway(lk):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
     brec = _RecordingBackup()
-    k._defroute = rec
-    k._backup = brec
+    k._default_reconciler = rec
+    k._backup_reconciler = brec
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
 
@@ -432,8 +432,8 @@ def test_backup_egress_uses_real_role_on_unbound_path(lk, monkeypatch):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
     brec = _RecordingBackup()
-    k._defroute = rec
-    k._backup = brec
+    k._default_reconciler = rec
+    k._backup_reconciler = brec
     monkeypatch.setattr(k, "_probe_carp_master", lambda: True)     # actually CARP master
 
     k._reconcile_default_route(master=False, probe_for_backup=True)
@@ -448,8 +448,8 @@ def test_backup_egress_reconciled_before_blocking_acquire_when_unbound(lk, monke
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
     brec = _RecordingBackup()
-    k._defroute = rec
-    k._backup = brec
+    k._default_reconciler = rec
+    k._backup_reconciler = brec
     monkeypatch.setattr(k, "_probe_carp_master", lambda: True)     # promoted to master
     order = []
     monkeypatch.setattr(brec, "reconcile_backup_egress", lambda m: order.append(("backup", m)))
@@ -467,8 +467,8 @@ def test_backup_egress_no_pre_acquire_reconcile_when_disabled(lk, monkeypatch):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
     brec = _RecordingBackup(enabled=False)         # feature off
-    k._defroute = rec
-    k._backup = brec
+    k._default_reconciler = rec
+    k._backup_reconciler = brec
     order = []
     monkeypatch.setattr(k, "_probe_carp_master", lambda: (order.append("probe"), True)[1])
     monkeypatch.setattr(brec, "reconcile_backup_egress", lambda m: order.append(("backup", m)))
@@ -522,7 +522,7 @@ def test_default_route_bound_keyed_on_yiaddr_not_router(lk):
     # reconciles as unbound and the reconciler withdraws.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     k._dhcp.binding.yiaddr = None
     k._dhcp.binding.lease_router = "100.64.4.1"    # lingering gateway from the lost lease
 
@@ -534,7 +534,7 @@ def test_default_route_needs_vhid(lk):
     # No vhid -> no CARP role to key on -> reconcile is a no-op even in enforce.
     k = _keeper(lk, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     k._probe_carp_master = lambda: True
 
     k._reconcile_default_route(master=True)
@@ -549,7 +549,7 @@ def test_default_route_needs_vhid(lk):
 def test_sigusr2_edge_drives_default_route_reconcile(lk):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     probes = {"n": 0}
 
     def probe():
@@ -570,7 +570,7 @@ def test_unbound_withdraws_when_acquire_does_not_bind(lk):
     # withdraw, so a node that cannot route stops advertising 0/0. Role-independent.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
 
     # Pin the CARP probe: the real one forks ifconfig, whose output (and so the
     # role) depends on the runner. None = unknown role, which reaches the same
@@ -590,7 +590,7 @@ def test_unbound_keeps_default_when_acquire_binds(lk):
     # 0/0 flap. This is the whole point: acquire-then-withdraw-only-if-still-unbound.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
 
     # Pin the CARP probe: the real one forks ifconfig, whose output (and so the
     # role) depends on the runner. None = unknown role, which reaches the same
@@ -704,11 +704,11 @@ def test_keeper_passes_the_minimum_lease_time_to_its_client(lk):
 
 def test_keeper_takes_its_vmac_egress_and_defaults_to_an_inert_one(lk):
     given = lk.VmacEgress("eth0", CHADDR_STR, "254", enabled=True)
-    assert _keeper(lk, vhid=254, vmac=given)._vmac is given
+    assert _keeper(lk, vhid=254, vmac_egress=given)._vmac_egress is given
     assert given._t.static_refusal is None                    # the CARP vMAC of vhid 254
 
     off = _keeper(lk, vhid=254)
-    assert off._vmac.enabled is False and off._vmac.status() is None
+    assert off._vmac_egress.enabled is False and off._vmac_egress.status() is None
 
 
 def test_maintain_gate_reconciles_on_the_raw_probe_before_a_blocking_acquire(lk, monkeypatch):
@@ -718,7 +718,7 @@ def test_maintain_gate_reconciles_on_the_raw_probe_before_a_blocking_acquire(lk,
     keeper._role.was_master = True
     keeper._dhcp.binding.yiaddr = None
     order = []
-    keeper._vmac = _RecordingVmac(order)
+    keeper._vmac_egress = _RecordingVmac(order)
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: None)
     monkeypatch.setattr(keeper, "_acquire_step", lambda: order.append(("acquire",)))
     monkeypatch.setattr(keeper, "_reconcile_default_route", lambda *a, **kw: None)
@@ -733,7 +733,7 @@ def test_shutdown_hands_the_rewrite_to_teardown_unless_master(lk, monkeypatch, m
     monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
     k = _keeper(lk, vhid=254)
     order = []
-    k._vmac = _RecordingVmac(order)
+    k._vmac_egress = _RecordingVmac(order)
     k._probe_carp_master = lambda: master
     k._capture.start = lambda: True
     k._capture.stop = lambda: None

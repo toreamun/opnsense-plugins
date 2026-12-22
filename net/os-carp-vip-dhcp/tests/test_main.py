@@ -148,11 +148,11 @@ def test_main_reads_its_settings_from_keeper_conf(monkeypatch, tmp_path):
     assert rc == 0
     assert built["args"][:3] == ("vtnet0", "00:00:5e:00:01:fe", "100.64.4.7")
     k = built["kwargs"]
-    assert (k["vhid"], k["follow"], k["arp_nudge"], k["arp_listen_promisc"]) == ("254", True, 120, False)
+    assert (k["vhid"], k["follow_enabled"], k["arp_nudge"], k["arp_listen_promisc"]) == ("254", True, 120, False)
     assert (k["vendor_class"], k["client_id"], k["hostname"]) == (None, "mac", "fw1")
     assert k["default_route_mode"] == "enforce"
-    assert k["backup_egress"].enabled and k["backup_egress"].gateway == "10.0.0.1"
-    assert k["backup_egress"].interface is None and k["backup_egress"].prefixes == ()
+    assert k["backup_egress_config"].enabled and k["backup_egress_config"].gateway == "10.0.0.1"
+    assert k["backup_egress_config"].interface is None and k["backup_egress_config"].prefixes == ()
     assert k["vlan_pcp"] == 6
 
 
@@ -227,14 +227,14 @@ def test_main_empty_and_zero_fields_mean_not_set(monkeypatch, tmp_path):
     rc, built = _conf_main(monkeypatch, tmp_path, line, "--keeper-id", "100_64_4_7")
     assert rc == 0
     k = built["kwargs"]
-    assert (k["follow"], k["client_id"], k["arp_nudge"]) == (False, None, 0)
-    assert k["default_route_mode"] == "off" and not k["backup_egress"].enabled
+    assert (k["follow_enabled"], k["client_id"], k["arp_nudge"]) == (False, None, 0)
+    assert k["default_route_mode"] == "off" and not k["backup_egress_config"].enabled
 
 
 @pytest.mark.parametrize("flag_key, read", [
-    ("follow", lambda k: k["follow"]),
+    ("follow", lambda k: k["follow_enabled"]),
     ("arplistenpromisc", lambda k: k["arp_listen_promisc"]),
-    ("backupegress", lambda k: k["backup_egress"].enabled),
+    ("backupegress", lambda k: k["backup_egress_config"].enabled),
 ])
 def test_main_flag_field_turns_its_flag_on(monkeypatch, tmp_path, flag_key, read):
     base = "request=100.64.4.7|iface=vtnet0|chaddr=00:00:5e:00:01:fe|defaultroutemode=enforce"
@@ -293,7 +293,7 @@ def test_main_invalid_mode_in_conf_falls_back_with_a_warning(monkeypatch, tmp_pa
     rc, built = _conf_main(monkeypatch, tmp_path, line, "--keeper-id", "100_64_4_7")
     assert rc == 0
     assert built["kwargs"]["default_route_mode"] == "off"
-    assert built["kwargs"]["backup_egress"].form == "split"
+    assert built["kwargs"]["backup_egress_config"].form == "split"
     assert "unknown default-route mode 'bogus'" in caplog.text
     assert "unknown backup-egress form 'bogus'" in caplog.text
 
@@ -309,9 +309,9 @@ def test_main_runs_with_an_older_supervisors_full_command_line(monkeypatch):
         "--capture-backend", "bpf", iface_args=True)
     assert lease_keeper.main() == 0
     k = built["kwargs"]
-    assert (k["vhid"], k["follow"], k["client_id"], k["arp_nudge"]) == ("254", True, "user@isp", 120)
+    assert (k["vhid"], k["follow_enabled"], k["client_id"], k["arp_nudge"]) == ("254", True, "user@isp", 120)
     assert k["default_route_mode"] == "enforce"
-    assert k["backup_egress"].form == "prefixes" and k["backup_egress"].prefixes == ("1.0.0.0/8",)
+    assert k["backup_egress_config"].form == "prefixes" and k["backup_egress_config"].prefixes == ("1.0.0.0/8",)
 
 
 def test_main_invalid_arp_nudge_in_conf_turns_the_nudge_off(monkeypatch, tmp_path, caplog):
@@ -551,7 +551,7 @@ def test_main_vmac_egress_from_keeper_conf_and_the_startup_sweep(monkeypatch, tm
     # sweep (kept on a master; off removes only a leftover node), then the Keeper gets it.
     assert built["vmac"]["args"] == ("vtnet0", "00:00:5e:00:01:fe", "254")
     assert built["vmac"]["kwargs"] == {"enabled": enabled, "shared_iface": False}
-    assert built["kwargs"]["vmac"] is built["vmac"]["self"]
+    assert built["kwargs"]["vmac_egress"] is built["vmac"]["self"]
     _probe, kw = built["vmac"]["teardown"]
     assert kw == {"leftover": True}
 

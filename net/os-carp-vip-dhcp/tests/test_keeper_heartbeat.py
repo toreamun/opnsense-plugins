@@ -8,14 +8,14 @@ from keeper_helpers import _ack, _keeper, _nudge_keeper, _rebind_window_keeper, 
 
 
 def test_enforce_mismatch_refused(lk, caplog):
-    keeper = _keeper(lk, follow=False)
+    keeper = _keeper(lk, follow_enabled=False)
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     released = []
     keeper._dhcp.release = lambda *a: released.append(a)
 
     with caplog.at_level("ERROR", logger="lease-keeper"):
-        assert keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is False
+        assert keeper._follow_policy.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is False
     assert released == [("100.64.4.60", "100.64.4.1")]  # the refused grant is released...
     assert keeper._dhcp.binding.yiaddr is None   # ...and not held (run loop re-acquires)
 
@@ -28,11 +28,11 @@ def test_enforce_mismatch_refused(lk, caplog):
 def _mismatched_keeper(lk, tmp_path, master=True):
     """An enforce keeper whose DORA was just handed another address (refused)."""
     hb = tmp_path / "hb"
-    keeper = _keeper(lk, follow=False, hbfile=str(hb))
+    keeper = _keeper(lk, follow_enabled=False, hbfile=str(hb))
     keeper._role.was_master = master
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.release = lambda *a: None
-    keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True)
+    keeper._follow_policy.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True)
     return keeper, hb
 
 
@@ -74,10 +74,10 @@ def test_a_renewal_handed_another_address_keeps_the_mismatch_while_the_lease_is_
     # A RENEW answered with another address keeps the held lease (no release): holding
     # the requested address is no proof the server is right again; only a later ACK is.
     hb = tmp_path / "hb"
-    keeper = _keeper(lk, follow=False, hbfile=str(hb))
+    keeper = _keeper(lk, follow_enabled=False, hbfile=str(hb))
     keeper._role.was_master = True
     keeper._dhcp.adopt(_ack(lk, "100.64.4.7"))
-    keeper._follow.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "RENEW", False)
+    keeper._follow_policy.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "RENEW", False)
     assert keeper._dhcp.binding.yiaddr == "100.64.4.7"
     keeper._hb()
     assert "MISMATCH" in hb.read_text()
@@ -299,7 +299,7 @@ def test_rebind_loop_runs_the_follow_watchdog_but_no_healthy_pulse(lk, monkeypat
     # "lease healthy": a lease that nobody renews is not healthy.
     k, _clock, _sends, _rebinds = _rebind_window_keeper(lk, monkeypatch, window=40)
     watchdog, pulses = [], []
-    monkeypatch.setattr(k._follow, "watchdog", lambda: watchdog.append(1))
+    monkeypatch.setattr(k._follow_policy, "watchdog", lambda: watchdog.append(1))
     monkeypatch.setattr(k, "_maybe_pulse", lambda: pulses.append(1))
     k._maintain_step()
     assert watchdog                                         # ran inside the REBIND loop
@@ -348,7 +348,7 @@ def test_heartbeat_carries_the_vmac_token_only_while_the_option_is_on(lk, tmp_pa
     keeper._hb()
     assert "vmac=" not in hb.read_text()
 
-    keeper._vmac = _RecordingVmac()
+    keeper._vmac_egress = _RecordingVmac()
     keeper._hb()
     assert hb.read_text().rstrip().endswith(" vmac=built")
 

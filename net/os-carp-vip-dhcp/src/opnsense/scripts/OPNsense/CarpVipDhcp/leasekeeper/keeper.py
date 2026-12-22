@@ -104,11 +104,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     def __init__(self, iface, chaddr, request_ip=None,  # pylint: disable=too-many-arguments,too-many-locals
                  eth_src=None, *,
                  hbfile=None, release_on_exit=False, vhid=None,
-                 follow=False, vendor_class=None, client_id=None, hostname=None,
+                 follow_enabled=False, vendor_class=None, client_id=None, hostname=None,
                  arp_nudge=0, arp_listen_promisc=False, vlan_pcp=0,
                  send_opts=(), request_codes=(), config_error=None,
-                 default_route_mode=DefaultRouteMode.OFF, backup_egress=None, vip_bits=None, wan_gateway=None,
-                 min_lease_time=0, vmac=None):
+                 default_route_mode=DefaultRouteMode.OFF, backup_egress_config=None, vip_bits=None, wan_gateway=None,
+                 min_lease_time=0, vmac_egress=None):
         # Fixed identity/config, immutable once set (see _Config).
         self._cfg = _Config(
             iface=iface,
@@ -186,8 +186,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
         # Lease policy component (follow, or enforce the reservation): owns the target address and the
         # follow bookkeeping; drives the client via adopt()/release()/forget_binding().
-        self._follow = FollowPolicy(
-            request_ip, follow, self._dhcp,
+        self._follow_policy = FollowPolicy(
+            request_ip, follow_enabled, self._dhcp,
             hooks=FollowHooks(on_refused_address=self._publish_mismatch, dispatch=self._dispatch_follow_update,
                               renew=self._role.request_renew),
             net=NetConfig(vip_bits, wan_gateway or None))
@@ -203,11 +203,12 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # Coerce the mode once and hand the same value to both reconcilers so an
         # unrecognised mode string warns once, not twice.
         mode = DefaultRouteMode.coerce(default_route_mode)
-        self._defroute = DefaultRouteReconciler(mode)
-        self._backup = BackupEgressReconciler(mode, config=backup_egress)
+        self._default_reconciler = DefaultRouteReconciler(mode)
+        self._backup_reconciler = BackupEgressReconciler(mode, config=backup_egress_config)
 
         # Source-MAC rewrite while master (experimental; vmac.py), built by main(). Inert when off.
-        self._vmac = vmac if vmac is not None else VmacEgress(iface, self._cfg.chaddr, self._cfg.vhid)
+        self._vmac_egress = (vmac_egress if vmac_egress is not None
+                             else VmacEgress(iface, self._cfg.chaddr, self._cfg.vhid))
 
         self.redora_backoff = REDORA_MIN
 
@@ -291,7 +292,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # thread -- which routes it through the same follow hardening
         # (sane / same-class / expected-server / throttle) as a first-party
         # ACK and never acts on the capture thread.
-        if not self._follow.follow or not self._dhcp.binding.yiaddr or not self._chaddr_matches(frame):
+        if not self._follow_policy.follow_enabled or not self._dhcp.binding.yiaddr or not self._chaddr_matches(frame):
             return
         rx = parse_reply(frame)
 
@@ -303,7 +304,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # observation, as it is no answer to our own exchanges.
         if (rx.mtype == ACK and rx.yiaddr and rx.yiaddr != self._dhcp.binding.yiaddr
                 and sane_ipv4(rx.yiaddr) and not self._dhcp.is_temporary(rx)):
-            self._follow.observe(rx)
+            self._follow_policy.observe(rx)
             self._wake_loop()   # wake the maintain-loop sleep now, don't wait for the tick
 
     # ---- heartbeat / status file ----
@@ -328,7 +329,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             written_at=now, bound_ip=self._held_address(), lease=self._dhcp.binding.lease_secs,
             t1=t1, t2=t2, src=src, master=self._role.was_master, demote_now=self._should_demote(time.monotonic()),
             nudge=nudge, vlan_pcp_error=self._capture.vlan_pcp_error,
-            config_error=self._config_error is not None, vmac=self._vmac.status())))
+            config_error=self._config_error is not None, vmac=self._vmac_egress.status())))
 
     def _should_demote(self, now):
         """The demote_now heartbeat token: bridges the current binding (a lease is held)
@@ -342,7 +343,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         interface flap that drove the promotion desyncs a redistributing router's kernel
         default -- see route.DefaultRouteReconciler)."""
         self._arp_nudge(force=True, master=True)
-        self._defroute.request_resync()
+        self._default_reconciler.request_resync()
 
     def _held_address(self):
         """The lease address to report as held (heartbeat, log), or None on a confirmed
@@ -369,7 +370,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     def _on_changed_address(self, got, rx, phase, release_on_enforce):
         """DhcpClient's changed-address hook -> the FollowPolicy decision. A
         shim because the client is constructed before the policy exists."""
-        return self._follow.on_changed_address(got, rx, phase, release_on_enforce)
+        return self._follow_policy.on_changed_address(got, rx, phase, release_on_enforce)
 
     def _dispatch_follow_update(self, old_ip, new_ip, gw_args):
         """FollowPolicy's injected side-effect seam: dispatch the configd
@@ -466,19 +467,19 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         lease's own opt-3 gateway, not the sticky binding.last_router hint), so a new
         lease that omits option 3 never installs a default via a stale gateway;
         reconcile() owns the contract for why bound must not be inferred from it."""
-        if not self._cfg.vhid or not self._defroute.enabled:
+        if not self._cfg.vhid or not self._default_reconciler.enabled:
             return
         if master is UNSET:
             master = self._probe_carp_master()
         binding = self._dhcp.binding
-        self._defroute.reconcile(master, binding.yiaddr is not None, binding.lease_router)
+        self._default_reconciler.reconcile(master, binding.yiaddr is not None, binding.lease_router)
 
         # Backup egress needs the REAL CARP role: the unbound path drives the 0/0
         # withdraw with a fictional master=False (role-independent for 0/0), which would
         # wrongly install a backup route on a master-without-lease. probe_for_backup
         # re-probes there so that edge is decided on the true role.
         backup_master = self._probe_carp_master() if probe_for_backup else master
-        self._backup.reconcile_backup_egress(backup_master)
+        self._backup_reconciler.reconcile_backup_egress(backup_master)
 
     def _role_tick(self, master=UNSET):
         """One shared CARP-role probe driving both the role poll and the
@@ -494,7 +495,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             master = self._probe_carp_master()
         self._role.poll(master)
         if probed:   # a role passed in is the gate's substitute; the gate reconciled the raw probe
-            self._vmac.reconcile(master)
+            self._vmac_egress.reconcile(master)
         self._reconcile_default_route(master)
         return master
 
@@ -545,7 +546,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
         self._hb()
         self._arp_nudge(force=True)
-        self._follow.reconcile_network(phase, binding.ack_bits, binding.ack_router)
+        self._follow_policy.reconcile_network(phase, binding.ack_bits, binding.ack_router)
 
     # ---- ARP nudge ----
 
@@ -658,7 +659,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
             # A pending peer-ACK observation follows now (rationale + the
             # dual-master window it closes: FollowPolicy.process_observed).
-            self._follow.process_observed()
+            self._follow_policy.process_observed()
 
             # Link-return fast path: only while UNBOUND (and not the passive-backup
             # hold, which cannot act on it), poll carrier every few seconds; a
@@ -690,7 +691,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the "lease healthy" line (the REBIND loop's lease is not healthy). Returns
         the role, so a caller can stop transmitting on a demotion."""
         self._hb()
-        self._follow.watchdog()   # re-drive a follow whose apply stalled
+        self._follow_policy.watchdog()   # re-drive a follow whose apply stalled
 
         # One CARP-role probe per tick, shared by the role poll, the route
         # reconcile (both via _role_tick) and the nudge below.
@@ -742,9 +743,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # so state it here instead of leaving it to a packet capture.
         LOG.info("lease-keeper %s up on %s (vhid %s, default-route %s): "
                  "CARP MAC %s%s, client-id %s%s, requesting %s",
-                 __version__, self._cfg.iface, self._cfg.vhid or "none", self._defroute.mode,
+                 __version__, self._cfg.iface, self._cfg.vhid or "none", self._default_reconciler.mode,
                  self._cfg.chaddr, ethsrc, fmt_client_id(self._dhcp.client_id), extras,
-                 self._follow.target or "any")
+                 self._follow_policy.target or "any")
         self._role.seed_initial_role()
         time.sleep(CAPTURE_WARMUP)
 
@@ -767,8 +768,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # shutdown: relinquish an owned default unless we are the CARP master, so a
         # keeper restart on a master does not flap 0/0 (the rationale and the accepted
         # trade-off live in withdraw_unless_master).
-        withdraw_unless_master(self._defroute, self._backup, self._probe_carp_master)
-        self._vmac.teardown_unless_master(self._probe_carp_master)
+        withdraw_unless_master(self._default_reconciler, self._backup_reconciler, self._probe_carp_master)
+        self._vmac_egress.teardown_unless_master(self._probe_carp_master)
         if self._cfg.release_on_exit:
             self._dhcp.release()
         self._capture.stop()
@@ -785,7 +786,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if not self._capture.start():
             return ExitCode.BACKEND
         time.sleep(CAPTURE_WARMUP)
-        ok = self._dhcp.dora(self._follow.target)
+        ok = self._dhcp.dora(self._follow_policy.target)
         LOG.info("DHCP claim %s -> %s", self._cfg.chaddr, self._dhcp.binding.yiaddr if ok else "FAIL")
         if ok:
             self._dhcp.release()
@@ -842,7 +843,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # keep publishing master=0 and could not fail-stop. Reuses the probed role (no
         # extra ifconfig); a None/unknown role is a no-op (the transmit fail-safe below).
         self._role.poll(role)
-        self._vmac.reconcile(probed)   # before a blocking acquire; the RAW probe (None stays unknown)
+        self._vmac_egress.reconcile(probed)   # before a blocking acquire; the RAW probe (None stays unknown)
 
         if self._config_error is not None:
             self._config_error_step(role)
@@ -867,10 +868,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # acquire; a still-backup keeps its route. The 0/0 deliberately stays after the
             # acquire (the no-flap restart path above). A promotion that lands mid-acquire is
             # caught by the post-acquire reconcile on the next iteration.
-            if self._backup.enabled:
+            if self._backup_reconciler.enabled:
                 # Reuse the role the top-of-step gate already probed (this arm only
                 # runs for a master/unknown role; a backup never reaches it).
-                self._backup.reconcile_backup_egress(role)
+                self._backup_reconciler.reconcile_backup_egress(role)
 
             wait = self._acquire_step()
             if not binding.yiaddr:
@@ -881,7 +882,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 # advertising 0/0 as soon as the acquire fails, not a re-acquire backoff
                 # later (10-45 s, with +/-25% jitter).
                 self._reconcile_default_route(
-                    master=False, probe_for_backup=self._backup.enabled)
+                    master=False, probe_for_backup=self._backup_reconciler.enabled)
 
             self._apply_unbound_wait(wait)
             return
@@ -946,7 +947,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return _UnboundWait.HOLD
 
         binding = self._dhcp.binding
-        if self._dhcp.acquire(self._follow.target):
+        if self._dhcp.acquire(self._follow_policy.target):
             self._link.up = True   # a completed DORA proves carrier
             LOG.info("DHCP BOUND %s (lease=%ss, expires ~%s, server=%s, gw=%s, mask=%s)",
                      binding.yiaddr, binding.lease_secs, clock_at(self._dhcp.seconds_to_deadlines()[2]),
@@ -958,7 +959,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             # A fresh DORA supersedes a pending "renew asap" (e.g. a promotion that landed while
             # unbound): clear it first; the network check may re-arm it to confirm a change.
             self._role.cancel_renew()
-            self._follow.reconcile_network(Phase.DORA, binding.ack_bits, binding.ack_router)
+            self._follow_policy.reconcile_network(Phase.DORA, binding.ack_bits, binding.ack_router)
             self.redora_backoff = REDORA_MIN
 
             # Owning the default is the loop-head reconcile on the next _maintain_step

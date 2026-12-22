@@ -129,7 +129,7 @@ def log_at(changed, steady_log):
     return LOG.debug if ok else _drop
 
 
-def withdraw_unless_master(default_route, backup_reconciler, probe):
+def withdraw_unless_master(default_reconciler, backup_reconciler, probe):
     """Drop an owned default UNLESS this node is the CARP master, cleaning the
     backup-egress set first. `probe` is a callable() -> bool|None returning the
     CARP-master role; it runs only once the mode would act, so off never spawns it.
@@ -156,13 +156,13 @@ def withdraw_unless_master(default_route, backup_reconciler, probe):
     is narrow (the node is still master, so the default is at least
     static-correct) and telling it apart from a restart would need a fragile
     stop-vs-restart signal, so it is accepted."""
-    if not default_route.enabled:
+    if not default_reconciler.enabled:
         return    # off is fully inert: no FIB read/write, no probe.
     backup_reconciler.withdraw_backup_egress()
 
     if probe() is True:
         return
-    default_route.reconcile(is_master=False, bound=False, gateway=None)
+    default_reconciler.reconcile(is_master=False, bound=False, gateway=None)
 
 
 class UnreadableRole:

@@ -21,7 +21,7 @@ def test_a_stub_of_an_existing_private_name_and_a_scratch_attribute_are_allowed(
     assert k._probe_carp_master() is True
 
 
-@pytest.mark.parametrize("component", ["_dhcp", "_follow", "_nudge", "_role"])
+@pytest.mark.parametrize("component", ["_dhcp", "_follow_policy", "_nudge", "_role"])
 def test_every_guarded_component_is_armed(lk, component):
     obj = getattr(_keeper(lk), component)
     with pytest.raises(AttributeError):

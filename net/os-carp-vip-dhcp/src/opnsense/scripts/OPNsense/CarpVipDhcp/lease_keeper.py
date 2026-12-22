@@ -395,7 +395,7 @@ def _settings():
     return args
 
 
-def _clean_up_after_a_predecessor(args, vmac, backup_egress):
+def _clean_up_after_a_predecessor(args, vmac_egress, backup_egress_config):
     """Fail-stop: a crashed predecessor (backend now missing, or a bad arg) may have
     left a default in the FIB, still redistributed by FRR, and its source-MAC graph.
     Drop them here -- pure route(8) and ngctl, no capture backend. Not for --once."""
@@ -407,14 +407,14 @@ def _clean_up_after_a_predecessor(args, vmac, backup_egress):
         # withdraw_unless_master, the one sequence that spans the two reconcilers.
         withdraw_unless_master(
             DefaultRouteReconciler(args.default_route_mode),
-            BackupEgressReconciler(args.default_route_mode, config=backup_egress),
+            BackupEgressReconciler(args.default_route_mode, config=backup_egress_config),
             lambda: probe_carp_master(args.iface, args.vhid))
 
     # Same rule for the source-MAC rewrite, and without a vhid too (that keeper never
     # builds, but a predecessor's node may be there): a crashed predecessor's graph is
     # kept only on a confirmed master of a config the option can serve; off, only a
     # leftover node of ours is removed.
-    vmac.teardown_unless_master(lambda: probe_carp_master(args.iface, args.vhid), leftover=True)
+    vmac_egress.teardown_unless_master(lambda: probe_carp_master(args.iface, args.vhid), leftover=True)
 
 
 def _handle_signals(keeper):
@@ -457,9 +457,9 @@ def main():
         # routes this feature manages when it is enabled (else a node coming up as master
         # with a stale /1 a crashed predecessor left would loop its egress).
         # The source-MAC rewrite (vmac.py), shared by the fail-stop below and the Keeper.
-        vmac = VmacEgress(args.iface, args.chaddr, args.vhid, enabled=args.vmac_egress,
-                          shared_iface=_iface_has_other_keeper(args))
-        backup_egress = BackupEgressConfig(
+        vmac_egress = VmacEgress(args.iface, args.chaddr, args.vhid, enabled=args.vmac_egress,
+                                 shared_iface=_iface_has_other_keeper(args))
+        backup_egress_config = BackupEgressConfig(
             enabled=args.backup_egress,
             form=args.backup_egress_form,
             gateway=args.backup_egress_gateway or None,
@@ -469,7 +469,7 @@ def main():
         # Before the backend preflight and the arg checks, each of which can return
         # before Keeper.run() would.
         if not args.once:
-            _clean_up_after_a_predecessor(args, vmac, backup_egress)
+            _clean_up_after_a_predecessor(args, vmac_egress, backup_egress_config)
 
         # Fail fast (with a logged reason) if the raw /dev/bpf backend cannot run
         # on this host (e.g. fcntl missing off FreeBSD).
@@ -484,15 +484,15 @@ def main():
         send_opts, request_codes, vendor_class, client_id, config_error = _dhcp_option_settings(args)
         keeper = Keeper(args.iface, args.chaddr, args.request_ip, args.eth_src,
                         hbfile=args.hbfile, release_on_exit=args.release_on_exit or args.once,
-                        vhid=args.vhid, follow=args.follow,
+                        vhid=args.vhid, follow_enabled=args.follow,
                         vendor_class=vendor_class, client_id=client_id, hostname=args.hostname,
                         arp_nudge=args.arp_nudge, arp_listen_promisc=args.arp_listen_promisc,
                         vlan_pcp=args.vlan_pcp,
                         send_opts=send_opts, request_codes=request_codes, config_error=config_error,
                         default_route_mode=args.default_route_mode,
-                        backup_egress=backup_egress,
+                        backup_egress_config=backup_egress_config,
                         vip_bits=args.vip_bits, wan_gateway=args.wan_gateway,
-                        min_lease_time=args.min_lease_time, vmac=vmac)
+                        min_lease_time=args.min_lease_time, vmac_egress=vmac_egress)
 
         # The Keeper is constructed, so its wake socketpair is now open: guarantee
         # keeper.close() on EVERY path from here -- the --once return, a normal run,

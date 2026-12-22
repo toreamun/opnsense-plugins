@@ -199,9 +199,9 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
     apply-retry watchdog, the peer-ACK observation handoff, and the check of
     each lease's prefix and gateway against the configuration (reconcile_network)."""
 
-    def __init__(self, target, follow, dhcp, *, hooks: FollowHooks, net: NetConfig = NetConfig()):
+    def __init__(self, target, follow_enabled, dhcp, *, hooks: FollowHooks, net: NetConfig = NetConfig()):
         self.target = target           # the address this keeper is meant to hold
-        self.follow = follow
+        self.follow_enabled = follow_enabled
         self._net = net                # configured prefix + gateway, the lease's reference
 
         # A refused change repeats (a network update's on every renew, a follow's on every
@@ -214,7 +214,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         # for a second lease (an early renew) to confirm it before anything changes.
         self._net_candidate = None
 
-        if follow and net.bits is None:
+        if follow_enabled and net.bits is None:
             # Not an error (an older template, or a VIP without a prefix), but the
             # prefix then does not follow the lease: say so once.
             LOG.info("the VIP's prefix is not in keeper.conf -- it will not follow the lease's subnet mask")
@@ -274,7 +274,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         Returns True if we are now bound to `got`, False if the caller should
         re-acquire.
         """
-        if not self.follow:
+        if not self.follow_enabled:
             self._refuse_mismatch(got, rx, phase, release_on_enforce)
             return False
 
@@ -450,7 +450,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         landed (a few times). A backup holds no lease, so it corrects its network
         when it is promoted (a VIP prefix that differs between the nodes does not
         disturb CARP)."""
-        if not self.follow or not self.target:
+        if not self.follow_enabled or not self.target:
             return
         if self._attempt.follow_to:
             # A follow (or this check) already asked follow_update, which carries the
@@ -526,7 +526,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         re-dispatch it (idempotent: it reconverges whether the config already
         moved or not, and its rc.d stop <old-id> / start <new-id> eventually replaces us)."""
         att = self._attempt
-        if not (self.follow and att.follow_to and att.follow_from):
+        if not (self.follow_enabled and att.follow_to and att.follow_from):
             return
         if time.monotonic() - att.fired_at < FOLLOW_RETRY_DEADLINE:
             return
@@ -582,7 +582,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         # The same address is not acted on: a backup corrects its network from its own
         # lease when it is promoted (a sniffed ACK for the address we hold does not
         # change the prefix or gateway).
-        if not self.follow or not rx.yiaddr or rx.yiaddr in (self._dhcp.binding.yiaddr, self.target):
+        if not self.follow_enabled or not rx.yiaddr or rx.yiaddr in (self._dhcp.binding.yiaddr, self.target):
             return
         LOG.info("observed peer DHCP ACK for %s (we hold %s) -- following early to converge",
                  rx.yiaddr, self._dhcp.binding.yiaddr)

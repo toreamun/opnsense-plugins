@@ -164,7 +164,7 @@ def test_demotion_makes_renew_asap_inert(lk):
 def test_wait_for_t1_tick_drives_default_route_reconcile(lk):
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     k._probe_carp_master = lambda: True
     k._wait_and_serve = lambda _s: True   # one chunk, no real sleep
     k._dhcp.binding.yiaddr = "100.64.4.7"
@@ -180,7 +180,7 @@ def test_maintain_step_head_installs_when_bound(lk, monkeypatch):
     # so no separate per-acquire reconcile is needed.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     k._probe_carp_master = lambda: True
     k._dhcp.timing = lambda: (0, 100, "test")
 
@@ -199,7 +199,7 @@ def test_rebind_loop_drives_default_route_reconcile(lk, monkeypatch):
     # that degraded window converges even if its SIGUSR2 edge is missed.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     k._probe_carp_master = lambda: True
     k._hb = lambda: None
     k._arp_nudge = lambda *_a, **_k: None
@@ -356,7 +356,7 @@ def test_renew_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     # head withdraws.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     k._probe_carp_master = lambda: True
     k._hb = lambda: None
     k._arp_nudge = lambda *_a, **_k: None
@@ -389,7 +389,7 @@ def test_rebind_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     # REBIND to T2 with the default still installed.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     k._probe_carp_master = lambda: True
     k._hb = lambda: None
     k._arp_nudge = lambda *_a, **_k: None
@@ -420,7 +420,7 @@ def test_renew_changed_gateway_reconciled_by_next_head(lk, monkeypatch):
     # gateway change hits the FIB promptly, not only at the next per-tick poll.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
-    k._defroute = rec
+    k._default_reconciler = rec
     k._probe_carp_master = lambda: True
     k._hb = lambda: None
     k._arp_nudge = lambda *_a, **_k: None

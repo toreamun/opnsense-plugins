@@ -43,8 +43,8 @@ def _ifc(monkeypatch, lk, text):
 
 
 def _follow_keeper(lk, tmp_path, **kw):
-    keeper = _keeper(lk, follow=True, **kw)
-    keeper._follow._state_file = str(tmp_path / "follow_state")
+    keeper = _keeper(lk, follow_enabled=True, **kw)
+    keeper._follow_policy._state_file = str(tmp_path / "follow_state")
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     keeper.fired = []
@@ -54,8 +54,8 @@ def _follow_keeper(lk, tmp_path, **kw):
     def _rec_follow_update(ip):
         keeper.fired.append(ip)
         return True
-    keeper._follow._request_follow = _rec_follow_update
-    keeper._follow._publish_mismatch = lambda got, want: None
+    keeper._follow_policy._request_follow = _rec_follow_update
+    keeper._follow_policy._publish_mismatch = lambda got, want: None
     keeper._dhcp.release = lambda *a: None
     return keeper
 

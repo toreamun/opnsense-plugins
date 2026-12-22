@@ -1,10 +1,11 @@
 """The heartbeat line: its tokens, the MISMATCH alarm, the demote grace and the
 'lease healthy' pulse."""
 # pylint: disable=protected-access, missing-function-docstring
+import itertools
 import time
 
 import pytest
-from keeper_helpers import _ack, _keeper, _nudge_keeper, _rebind_window_keeper, _RecordingVmac, _wall_clock
+from keeper_helpers import _ack, _fake_clock, _keeper, _nudge_keeper, _rebind_window_keeper, _RecordingVmac, _wall_clock
 
 
 def test_enforce_mismatch_refused(lk, caplog):
@@ -392,3 +393,82 @@ def test_a_wall_clock_step_back_does_not_extend_the_demote_grace(lk, tmp_path, m
     wall.now -= 3600                                      # ...and the clock was set back
     keeper._publish_heartbeat()
     assert " demote_now=1" in hb.read_text()
+
+
+# ---- how old the heartbeat gets: the CARP hook demotes a node whose heartbeat is 600 s old ----
+
+def _hour_long_keeper(lk, monkeypatch, tmp_path, *, master=True, bound=True):
+    """A keeper on a fake clock whose waits only move the clock, with a stop after one
+    hour. k.beats has the time and the text of every heartbeat."""
+    hb = tmp_path / "hb"
+    k = _nudge_keeper(lk, arp_nudge_interval=0, vhid=254, default_route_mode="off", heartbeat_path=str(hb))
+    clock = _fake_clock(monkeypatch)
+    end = clock["now"] + 3600
+    k._probe_carp_master = lambda: master
+    k._iface_link_up = lambda: True
+    k._ensure_capture = lambda: None
+    k._dhcp.binding.lease_time, k._dhcp.binding.acquired_at = 86400, time.monotonic()
+    if not bound:
+        k._dhcp.binding.yiaddr = None
+
+    k.beats = []
+    publish = k._publish_heartbeat
+
+    def recorded():
+        publish()
+        k.beats.append((clock["now"], hb.read_text()))
+    k._publish_heartbeat = recorded
+
+    def wait(secs, **_kw):
+        clock["now"] += secs
+        if clock["now"] >= end:
+            k._signals.request_stop()
+        return not k._signals.stopping
+    k._wait_and_serve = wait
+
+    def unanswered_acquire(_ip):
+        clock["now"] += 60
+        return False
+    k._dhcp.acquire = unanswered_acquire
+    k.clock, k.end = clock, end
+    return k
+
+
+def _longest_gap(k):
+    times = [t for t, _text in k.beats] + [k.end]
+    return max(later - earlier for earlier, later in itertools.pairwise(times))
+
+
+@pytest.mark.parametrize("state, limit", [("bound", 60), ("backup", 60), ("config error", 60), ("unbound", 120)])
+def test_the_heartbeat_stays_fresh_for_as_long_as_a_state_lasts(lk, monkeypatch, tmp_path, state, limit):
+    k = _hour_long_keeper(lk, monkeypatch, tmp_path, master=state != "backup", bound=state != "unbound")
+    if state == "config error":
+        k._config_error = "bad option"
+    while not k._signals.stopping:
+        k._maintain_step()
+    assert _longest_gap(k) <= limit
+
+
+def test_a_master_that_cannot_get_a_lease_asks_for_demotion_at_the_end_of_its_grace(lk, monkeypatch, tmp_path):
+    k = _hour_long_keeper(lk, monkeypatch, tmp_path, bound=False)
+    start = k.clock["now"]
+    while not k._signals.stopping:
+        k._maintain_step()
+    asked = [t - start for t, text in k.beats if " demote_now=1" in text]
+    assert asked and asked[0] <= lk.DEMOTE_GRACE + 120
+
+
+def test_a_new_or_renewed_lease_is_in_the_heartbeat_at_once(lk, monkeypatch, tmp_path):
+    k = _hour_long_keeper(lk, monkeypatch, tmp_path, bound=False)
+
+    def answered_acquire(_ip):
+        k._dhcp.binding.yiaddr = "100.64.4.7"
+        return True
+    k._dhcp.acquire = answered_acquire
+    k._acquire_step()
+    assert " bound=100.64.4.7 " in k.beats[-1][1]
+
+    prior = k._lease_facts()
+    k._dhcp.binding.lease_time = 7200
+    k._on_lease_extended(lk.Phase.RENEW, prior)
+    assert " lease=7200 " in k.beats[-1][1]

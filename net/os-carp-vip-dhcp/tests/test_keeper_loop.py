@@ -2,6 +2,7 @@
 carrier and link return, the passive backup, the default-route and vmac wiring,
 signals in the sleep and shutdown."""
 # pylint: disable=protected-access, missing-function-docstring
+import itertools
 import sys
 import types
 
@@ -820,3 +821,35 @@ def test_the_network_check_after_an_acquire_names_the_exchange_that_got_the_leas
     keeper._acquire_step()
     keeper._acquire_step()   # INIT-REBOOT is for the first acquire only
     assert phases == [phase, "DORA"]
+
+
+def test_an_error_that_stays_is_retried_after_a_pause(lk, monkeypatch):
+    # Without the pause the loop would take the whole CPU and fill the log.
+    clock = _fake_clock(monkeypatch)
+    monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
+    k = _keeper(lk)
+    k._probe_carp_master = lambda: True
+    k._capture.start = lambda: True
+    k._capture.stop = lambda: None
+    tries = []
+
+    def broken_step():
+        tries.append(clock["now"])
+        if len(tries) == 3:
+            k._signals.request_stop()
+        raise RuntimeError("stays broken")
+    k._maintain_step = broken_step
+    assert k.run() == 0
+    k.close()
+
+    assert [later - earlier for earlier, later in itertools.pairwise(tries)] == [lk.LOOP_ERROR_BACKOFF] * 2
+
+
+def test_waiting_for_the_carrier_leaves_the_backoff_as_it_was(lk):
+    k = _gate_keeper(lk, carrier=False)
+    waits = []
+    k._wait_and_serve = lambda secs: (waits.append(secs), True)[1]
+    for _ in range(3):
+        k._maintain_step()
+    assert waits == [lk.REDORA_BACKOFF_MIN] * 3
+    assert k._redora_backoff == lk.REDORA_BACKOFF_MIN

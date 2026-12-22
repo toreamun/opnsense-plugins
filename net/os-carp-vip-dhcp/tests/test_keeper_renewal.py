@@ -72,8 +72,8 @@ def test_demotion_during_rebind_stops_transmit(lk, monkeypatch):
     assert renews == [False]                       # only the T1 attempt; no rebind renew after demotion
 
 
-def test_acquire_clears_renew_asap(lk, monkeypatch):
-    # A fresh DORA supersedes a pending renew-asap (e.g. from a promotion that
+def test_acquire_cancels_a_pending_renew(lk, monkeypatch):
+    # A fresh DORA supersedes a pending early renew (e.g. from a promotion that
     # landed while unbound), so _acquire_step clears it; otherwise the bound path
     # would immediately renew the just-acquired lease -- a redundant vMAC transmit.
     k = _keeper(lk, vhid=254)
@@ -144,7 +144,7 @@ def test_acquire_step_asks_for_the_wait_that_fits(lk, monkeypatch):
     assert k._acquire_step() is _UnboundWait.BACKOFF
 
 
-def test_demotion_makes_renew_asap_inert(lk):
+def test_demotion_makes_a_pending_renew_inert(lk):
     # A demotion must not let a pending early renew fire (a backup must not renew).
     # The latch is role-gated rather than cleared by hand: after a demotion it reads as
     # not-pending (and the hold loop will not consume it), so it cannot wake the passive

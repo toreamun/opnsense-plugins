@@ -48,8 +48,8 @@ def test_role_watcher_retries_a_failed_promotion_and_reports_changes():
 
 def test_maintain_step_gate_commits_promotion_when_sigusr2_missed(lk, monkeypatch):
     # A promotion whose SIGUSR2 wake was missed/coalesced must still be committed at
-    # the role gate: _was_master flips to True and the early-renew latch is set, rather
-    # than the node running the transmit path while _was_master stays False (which would
+    # the role gate: last_known_master flips to True and the early-renew latch is set, rather
+    # than the node running the transmit path while last_known_master stays False (which would
     # keep the heartbeat at master=0 and block the enforce-mode fail-stop).
     keeper = _keeper(lk, vhid=149)
     keeper._role.last_known_master = False
@@ -155,8 +155,8 @@ def test_promotion_wakes_passive_sleep(lk, monkeypatch):
 
     def role_tick(*_a, **_kw):
         # Model the became-master branch of _poll_carp_role faithfully: it both arms
-        # the early-renew latch AND commits _was_master=True. Committing the role is
-        # what makes _renew_pending() live via the role gate (rather than leaning on
+        # the early-renew latch AND commits last_known_master=True. Committing the role is
+        # what makes renew_pending() live via the role gate (rather than leaning on
         # the unknown-role fail-safe), so this exercises a real promotion.
         k._role._early_renew_armed = True
         k._role.last_known_master = True
@@ -266,7 +266,7 @@ def test_seed_initial_role_skips_without_vhid(lk, caplog):
 
 def test_initial_unknown_carp_role_is_resolved_on_first_poll(lk, caplog):
     # a transient ifconfig failure at startup gives "unknown"; it must not seed
-    # _was_master, so the first definite poll announces the role instead of the log
+    # last_known_master, so the first definite poll announces the role instead of the log
     # staying stuck at "unknown".
     k = _keeper(lk, vhid=254)
     k._probe_carp_master = lambda: None

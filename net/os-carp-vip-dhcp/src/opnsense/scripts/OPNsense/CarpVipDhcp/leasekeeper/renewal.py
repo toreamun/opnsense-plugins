@@ -148,7 +148,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
 
     def _rebind(self, rebind_deadline, prior_facts, deadlines):
         """REBIND until rebind_deadline, then expire and re-acquire. At least one REBIND
-        goes out while the lease is still valid, also when the window closed before the
+        is attempted while the lease is still valid, also when the window closed before the
         first one (a stalled loop). Returns early on an extended lease, a lease taken
         during its sleep (a follow), a NAK, a demotion or a stop."""
         rebinds = 0
@@ -204,7 +204,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
     @staticmethod
     def _rebind_window_closed(rebind_deadline, rebind_attempts, deadlines):
         """Whether the REBIND loop is done: its deadline has passed, unless no REBIND has
-        gone out yet and the lease is still valid on its clock (one is owed)."""
+        been attempted yet and the lease is still valid on its clock (one is owed)."""
         now = time.monotonic()
         if now < rebind_deadline:
             return False

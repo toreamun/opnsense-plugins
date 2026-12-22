@@ -303,7 +303,8 @@
         'failed': "{{ lang._('The request failed.') }}"
     };
 
-    // '' when the nudge was sent, otherwise why it was not.
+    // '' when the keeper was asked to nudge, otherwise why it could not be. The nudge itself
+    // shows in the nudge age.
     function nudgeFailureText(data) {
         let status = data ? data.status : 'failed';
         if (status === 'ok') {

@@ -23,7 +23,7 @@ function check($cond, $what)
     }
 }
 
-// The model allows a nudge interval of 30 to 3600 s. With a fixed 600 s limit a keeper
+// The model allows a nudge interval of up to 3600 s. With a fixed 600 s limit a keeper
 // that nudges less often was reported between two answered nudges.
 foreach ([0 => 600, 30 => 600, 120 => 600, 200 => 600, 201 => 603, 900 => 2700, 3600 => 10800] as $interval => $want) {
     $got = KeeperHealth::arpReplyStaleSecs($interval);

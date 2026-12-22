@@ -49,7 +49,7 @@ final class KeeperHealth
 
     /**
      * The addresses of the enabled keepers whose CARP VIP does not exist. The keeper.conf
-     * template leaves such a keeper out, so it does not run and nothing else says why.
+     * template leaves such a keeper out, so it does not start and nothing else says why.
      *
      * @param array $keepers each ['enabled' => bool, 'carpVip' => address]
      * @param array $vips    the virtualip.vip entries: 'mode', 'subnet'

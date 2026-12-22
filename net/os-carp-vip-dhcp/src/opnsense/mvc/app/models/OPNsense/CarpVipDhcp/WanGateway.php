@@ -64,7 +64,7 @@ final class WanGateway
         }
         list($interface, $oldGateway, $newGateway) = $move;
 
-        // A single entry deserializes as one associative array, not a list of one.
+        // Accept a single entry that is not in a list too (config.inc makes it a list).
         if (isset($items['@attributes']) || isset($items['gateway']) || isset($items['interface'])) {
             $items = [$items];
         }

@@ -58,7 +58,7 @@ class BackupEgressConfig:
     (no WAN default) route its own internet traffic to the master. Flows in from the
     model via argparse. Disabled by default; the reconciler is a no-op unless enabled.
     gateway: a stable next hop (a CARP VIP or a fallback-WAN gateway); when blank the
-    peer is derived from `interface` (the other host of a point-to-point /30 or /31)."""
+    peer is derived from `peer_iface` (the other host of a point-to-point /30 or /31)."""
     enabled: bool = False
     form: BackupEgressForm = BackupEgressForm.SPLIT
     gateway: "str | None" = None
@@ -181,7 +181,7 @@ class BackupEgressReconciler:
 
     def _prefixes_to_remove(self):
         """What the master removes: the prefixes of both forms, the /1-split plus the
-        CURRENT configured prefixes, more than _prefixes_to_install gives. This covers a
+        CURRENT configured prefixes, whichever form _prefixes_to_install gives. This covers a
         form change (split <-> prefixes; the /1-split is always included) but NOT a
         prefixes-LIST change across an ungraceful exit: a prefix dropped from the config
         while a crashed predecessor still had it installed is not known here and would

@@ -209,7 +209,7 @@ class UnreadableRoleStrikes:
 class _ResyncGate:
     """Decides when the reconciler re-asserts an already-correct default (see
     DefaultRouteReconciler._resync_default). request() marks an immediate re-assert (a CARP
-    promotion); due() is True on a requested tick or once the periodic interval has
+    promotion); take_due() is True on a requested tick or once the periodic interval has
     elapsed. A request re-arms the periodic gate, so a promotion does not also open it
     for a back-to-back second re-assert. Armed (not open) at construction, so the first
     owned tick is a pure confirm. Single-thread use (the reconciler's main loop)."""
@@ -256,7 +256,7 @@ class DefaultRouteReconciler:
         self._mode = DefaultRouteMode.coerce(mode)
 
         if unreadable_role_strike_limit < 1:
-            raise ValueError("unreadable_role_strikes must be >= 1")
+            raise ValueError("unreadable_role_strike_limit must be >= 1")
 
         # Fail-closed-on-unreadable-role decision (strikes + warn-once); see _on_unreadable_role.
         self._unreadable_role = UnreadableRoleStrikes(unreadable_role_strike_limit)

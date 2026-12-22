@@ -43,8 +43,8 @@ def _read(path):
 
 
 def _php_tokens():
-    # The literals the banner searches a heartbeat for: strpos($content, '...') and
-    # preg_match('/.../', $content).
+    # The literals the banner searches a heartbeat for: strpos($heartbeat, '...') and
+    # preg_match('/.../', $heartbeat).
     text = _read(_PHP)
     literals = re.findall(r"strpos\(\$heartbeat, (?:'([^']*)'|\"([^\"]*)\")", text) + \
         re.findall(r"preg_match\((?:'|\")/([^/]*)/(?:'|\"), \$heartbeat", text)

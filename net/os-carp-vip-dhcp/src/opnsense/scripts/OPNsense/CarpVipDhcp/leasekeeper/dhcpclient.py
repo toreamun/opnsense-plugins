@@ -631,7 +631,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             self._pause(min(jittered(2 ** attempt), ACQUIRE_BACKOFF_MAX))
         return False
 
-    # reboot() and renew() share _request_offer's REQUEST->ACK shape: they are
+    # init_reboot() and renew() share _request_offer's REQUEST->ACK shape: they are
     # the RFC 2131 REBOOTING and RENEWING/REBINDING states next to REQUESTING.
     # They stay separate linear loops on purpose -- the three differ on nine
     # axes (options, ciaddr, attempts, timeout, backoff, send-failure policy,

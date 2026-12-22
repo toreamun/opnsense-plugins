@@ -21,7 +21,7 @@
 scripts_dir=/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp
 if [ -f "${scripts_dir}/vmac.sh" ]; then
     . "${scripts_dir}/vmac.sh"
-    carpvipdhcp_vmac_carp_guard "$1" "$2"
+    carpvipdhcp_vmac_carp_event "$1" "$2"
 fi
 
 . "${scripts_dir}/keeperconf.sh"     # the keeper file names

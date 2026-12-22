@@ -155,13 +155,13 @@ _carpvipdhcp_vmac_remove_and_record()
     unset _vm_ids _vm_name_read _vm_hooks_read _vm_try _vm_id
 }
 
-# carpvipdhcp_vmac_carp_guard <vhid>@<ifnet> <state>: the syshook guard. On any state but
+# carpvipdhcp_vmac_carp_event <vhid>@<ifnet> <state>: the syshook guard. On any state but
 # MASTER, remove what of ours is on <ifnet>, whatever keeper.conf says now (a keeper
 # disabled, deleted or moved since it built is no longer in it). Teardown only, never a
 # build. Another CARP group on the same interface going to backup also removes it; the
 # keeper of the group still master rebuilds it at once (the syshook wakes it next), and
 # the save refuses that setup anyway.
-carpvipdhcp_vmac_carp_guard()
+carpvipdhcp_vmac_carp_event()
 {
     [ "$2" = MASTER ] && return 0
     carpvipdhcp_vmac_patch_loaded || return 0

@@ -216,7 +216,7 @@ def test_stop_removes_everything_of_ours_and_nothing_else(tmp_path):
     b = _Bench(tmp_path, fake)
     b.ifconfig("vtnet0", MASTER_149)                                # master: removed anyway
 
-    res = b.run('carpvipdhcp_vmac_stop_guard')
+    res = b.run('carpvipdhcp_vmac_stop_rule')
     after = b.after()
     assert set(after.nodes) == {"vtnet0", "igb0_100", "old0", "vmac_tee0"}
     assert all(after.nodes[e].hooks == {} for e in ("vtnet0", "igb0_100", "old0"))
@@ -229,7 +229,7 @@ def test_stop_removes_a_named_node_whose_interface_is_gone(tmp_path):
     fake = _fake(built=False)
     fake.nodes["vmac_lone0"] = fake.nodes["vtnet0"].__class__("patch", config=WANTED)
     b = _Bench(tmp_path, fake)
-    res = b.run('carpvipdhcp_vmac_stop_guard')
+    res = b.run('carpvipdhcp_vmac_stop_rule')
     assert "vmac_lone0" not in b.after().nodes and "removed vmac_lone0: keeper stop" in res.stdout
 
 
@@ -238,13 +238,13 @@ def test_stop_removes_the_node_of_an_interface_named_with_a_hyphen(tmp_path):
     fake = _fake(built=False, ifaces=("vtnet0", "wan-a0"))
     fake.add_patch("vmac_wan-a0", "wan-a0", config=WANTED)
     b = _Bench(tmp_path, fake)
-    res = b.run('carpvipdhcp_vmac_stop_guard')
+    res = b.run('carpvipdhcp_vmac_stop_rule')
     assert "vmac_wan-a0" not in b.after().nodes and "removed vmac_wan-a0: keeper stop" in res.stdout
 
 
 def test_stop_leaves_an_unnamed_node_without_our_signature(tmp_path):
     b = _Bench(tmp_path, _unnamed(_fake(built=False), peer_hook="out"))
-    b.run('carpvipdhcp_vmac_stop_guard')
+    b.run('carpvipdhcp_vmac_stop_rule')
     assert "<unnamed>" in b.after().nodes and not _shutdowns(b)
 
 
@@ -252,7 +252,7 @@ def test_stop_leaves_an_unnamed_node_without_our_signature(tmp_path):
 def test_stop_reports_a_node_list_it_cannot_read_and_still_tries_the_marked(tmp_path, show):
     b = _Bench(tmp_path, _fake(show=show))
     (tmp_path / "run" / f"carpvipdhcp-vmac.left.{NODE}").write_text("")
-    res = b.run('carpvipdhcp_vmac_stop_guard')
+    res = b.run('carpvipdhcp_vmac_stop_rule')
     after = b.after()
     assert "could not list the netgraph nodes at keeper stop" in res.stdout
     assert sum(c[1:2] == ["list"] for c in after.calls) == 3
@@ -266,7 +266,7 @@ def test_an_unlisted_stop_tries_every_interface_ifconfig_lists(tmp_path, ether_r
     knobs = {} if ether_reads is None else {"ether_reads": ether_reads}
     b = _Bench(tmp_path, _fake(show="list-fails", **knobs))
     b.ifconfig("-l", "lo0 vtnet0 igb0.100\n")
-    res = b.run('carpvipdhcp_vmac_stop_guard')
+    res = b.run('carpvipdhcp_vmac_stop_rule')
     assert "reading every Ethernet interface ifconfig lists instead" in res.stdout
     assert NODE not in b.after().nodes and _marker(b) is not confirmed
 
@@ -282,11 +282,11 @@ def test_stop_reads_no_ether_node_without_a_hook_in_use(tmp_path):
     # The list says how many hooks each node has: one with none holds nothing of ours, so
     # a box with many VLANs costs no ngctl call per VLAN at every stop.
     b = _Bench(tmp_path, _fake(built=False, ifaces=("vtnet0", "igb0.100", "igb0.200")))
-    b.run('carpvipdhcp_vmac_stop_guard')
+    b.run('carpvipdhcp_vmac_stop_rule')
     assert [c[1:] for c in _ngctl_calls(b.after())] == [["list"]]
 
 
-@pytest.mark.parametrize("call", ["carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP", "carpvipdhcp_vmac_stop_guard"])
+@pytest.mark.parametrize("call", ["carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP", "carpvipdhcp_vmac_stop_rule"])
 def test_a_marker_that_cannot_be_written_never_ends_the_caller(tmp_path, call):
     # ':' is a special builtin: a failed redirection on it ends a POSIX sh, which would be
     # the rc.d script (no keeper starts again) or the syshook (no keeper is woken).
@@ -298,26 +298,26 @@ def test_a_marker_that_cannot_be_written_never_ends_the_caller(tmp_path, call):
 def test_stop_without_ng_patch_runs_no_ngctl_and_clears_the_markers(tmp_path):
     b = _Bench(tmp_path, _fake(unloaded=True))
     (tmp_path / "run" / f"carpvipdhcp-vmac.left.{NODE}").write_text("")
-    b.run('carpvipdhcp_vmac_stop_guard')
+    b.run('carpvipdhcp_vmac_stop_rule')
     assert not _ngctl_calls(b.after()) and not _marker(b)
 
 
 def test_a_lying_shutdown_at_stop_is_marked_and_tried_again(tmp_path):
     b = _Bench(tmp_path, _fake(shutdown_lies=True))
-    res = b.run('carpvipdhcp_vmac_stop_guard')
+    res = b.run('carpvipdhcp_vmac_stop_rule')
     assert f"could not remove {NODE}" in res.stdout and _marker(b)
 
     fake = b.after()
     fake.knobs.shutdown_lies = False
     ngctl_cli.save(b.state, fake)
-    res = b.run('carpvipdhcp_vmac_stop_guard')
+    res = b.run('carpvipdhcp_vmac_stop_rule')
     assert f"removed {NODE}: keeper stop" in res.stdout and not _marker(b)
 
 
 def test_a_marker_whose_node_is_gone_clears_without_a_word(tmp_path):
     b = _Bench(tmp_path, _fake(built=False))
     (tmp_path / "run" / "carpvipdhcp-vmac.left.vmac_gone0").write_text("")
-    res = b.run('carpvipdhcp_vmac_stop_guard')
+    res = b.run('carpvipdhcp_vmac_stop_rule')
     assert not _marker(b, "vmac_gone0") and res.stdout == ""
 
 
@@ -395,7 +395,7 @@ def test_nothing_there_is_silent(tmp_path):
 def test_the_shell_functions_leave_no_scratch_variables(tmp_path):
     b = _Bench(tmp_path, _fake(shutdown_lies=True))
     res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP\n'
-                'carpvipdhcp_vmac_stop_guard\nset | grep "^_vm_" || echo CLEAN')
+                'carpvipdhcp_vmac_stop_rule\nset | grep "^_vm_" || echo CLEAN')
     assert res.stdout.strip().endswith("CLEAN")
 
 
@@ -424,10 +424,10 @@ def test_rcd_runs_the_stop_guard_on_the_all_keepers_path_only():
     stop_keeper = rcd[rcd.index("carpvipdhcp_stop_keeper()"):rcd.index("carpvipdhcp_status()")]
     start = rcd[rcd.index("carpvipdhcp_start()"):rcd.index("carpvipdhcp_stop()")]
 
-    assert stop.index("carpvipdhcp_vmac_stop_guard") > stop.index("_signal_keepers -TERM")
+    assert stop.index("carpvipdhcp_vmac_stop_rule") > stop.index("_signal_keepers -TERM")
     assert "vmac" not in stop_keeper and "vmac" not in start
     assert ". /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/vmac.sh" in rcd
-    assert "carpvipdhcp_vmac_stop_guard() { :; }" in rcd     # an upgrade where vmac.sh lands later
+    assert "carpvipdhcp_vmac_stop_rule() { :; }" in rcd     # an upgrade where vmac.sh lands later
 
 
 def test_syshook_tears_down_before_it_wakes_the_keepers():

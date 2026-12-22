@@ -24,13 +24,13 @@ log_dir="/var/log"
 # Shared keeper.conf line parser and keeper file names, also sourced by the CARP
 # status hook, so the readers cannot drift (and it is unit-tested against keeperconf.py).
 . /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/keeperconf.sh
-# The source-MAC rewrite's stop guard: carpvipdhcp_vmac_stop_guard. Guarded:
+# The source-MAC rewrite's stop guard: carpvipdhcp_vmac_stop_rule. Guarded:
 # during an upgrade from a version without vmac.sh the new rc.d can land first, and a
 # failed `.` would abort start, stop and status alike.
 if [ -f /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/vmac.sh ]; then
     . /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/vmac.sh
 else
-    carpvipdhcp_vmac_stop_guard() { :; }
+    carpvipdhcp_vmac_stop_rule() { :; }
 fi
 
 start_cmd="carpvipdhcp_start"
@@ -115,10 +115,32 @@ _keeper_child_pids()
     pgrep -f "python3.*OPNsense/CarpVipDhcp/lease[-_]keeper.py" 2>/dev/null
 }
 
-# Signal every keeper child and its daemon(8) supervisor (the child's parent, so
-# it does not respawn the child). $1 = signal (e.g. -TERM, -KILL).
+# List the daemon(8) supervisors by their pidfiles: one that waits to respawn its keeper
+# has no child to find it by. Only a process that is a daemon(8), in case another one got
+# the pid of a supervisor that was killed.
+_supervisor_pids()
+{
+    # shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
+    for pf in $(carpvipdhcp_run_file '*' pid); do
+        case "${pf}" in *.child.pid) continue ;; esac
+        pid=$(carpvipdhcp_read_pid "${pf}") || continue
+        [ "$(ps -o comm= -p "${pid}" 2>/dev/null)" = daemon ] && echo "${pid}"
+    done
+}
+
+_any_keeper_alive()
+{
+    [ -n "$(_supervisor_pids)$(_keeper_child_pids)" ]
+}
+
+# Signal every daemon(8) supervisor and keeper child: the supervisors first, so they do
+# not respawn a child, and also the parent of a child whose supervisor pidfile was lost.
+# $1 = signal (e.g. -TERM, -KILL).
 _signal_keepers()
 {
+    for sup_pid in $(_supervisor_pids); do
+        kill "$1" "${sup_pid}" 2>/dev/null
+    done
     for child in $(_keeper_child_pids); do
         sup_pid=$(ps -o ppid= -p "${child}" 2>/dev/null | tr -d ' ')
         case "${sup_pid}" in
@@ -145,20 +167,31 @@ carpvipdhcp_stop()
     stop_targets=$(_keeper_child_pids | wc -l | tr -d ' ')
     _signal_keepers -TERM
     n=0
-    while [ "${n}" -lt 10 ] && [ -n "$(_keeper_child_pids)" ]; do
+    while [ "${n}" -lt 10 ] && _any_keeper_alive; do
         sleep 1
         n=$((n + 1))
     done
-    if [ -n "$(_keeper_child_pids)" ]; then
+    survived=0
+    if _any_keeper_alive; then
         _signal_keepers -KILL
+        sleep 1
+        _any_keeper_alive && survived=1
     fi
     # shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
-    rm -f $(carpvipdhcp_run_file '*' pid) $(carpvipdhcp_run_file '*' child.pid)
+    if [ "${survived}" = 1 ]; then
+        _remove_dead_pidfiles $(carpvipdhcp_run_file '*' pid)    # matches *.child.pid too
+    else
+        rm -f $(carpvipdhcp_run_file '*' pid)
+    fi
     # Remove every source-MAC rewrite, decided from netgraph alone: the next
     # start rebuilds it on the master, so a restart, an Apply or a package upgrade
     # there opens a short window of own-MAC frames. Only on this all-keepers path: a
     # per-row Stop or a follow (stop_keeper) leaves it to the keeper and the CARP syshook.
-    carpvipdhcp_vmac_stop_guard
+    carpvipdhcp_vmac_stop_rule
+    if [ "${survived}" = 1 ]; then
+        echo "carpvipdhcp: a keeper is still running after SIGKILL" >&2
+        return 1
+    fi
     echo "Stopped ${stop_targets} keeper(s)${carpvipdhcp_restarting:+ (for restart)}."
 }
 
@@ -199,9 +232,22 @@ carpvipdhcp_stop_keeper()
             kill -0 "${pid}" 2>/dev/null && kill -KILL "${pid}" 2>/dev/null
         done
         sleep 1
-        _any_pid_alive "${sup_pidfile}" "${child_pidfile}" && return 1    # keep the pidfiles: it runs
+        if _any_pid_alive "${sup_pidfile}" "${child_pidfile}"; then
+            _remove_dead_pidfiles "${sup_pidfile}" "${child_pidfile}"
+            return 1
+        fi
     fi
     rm -f "${sup_pidfile}" "${child_pidfile}"
+    return 0
+}
+
+# Remove the given pidfiles but those of a living process: they are what tells a later
+# start that it runs.
+_remove_dead_pidfiles()
+{
+    for dead_pf in "$@"; do
+        _any_pid_alive "${dead_pf}" || rm -f "${dead_pf}"
+    done
 }
 
 # True when a process recorded in any of the given pidfiles is alive.

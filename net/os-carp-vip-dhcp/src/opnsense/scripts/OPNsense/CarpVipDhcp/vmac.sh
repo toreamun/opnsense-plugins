@@ -169,7 +169,7 @@ carpvipdhcp_vmac_carp_event()
     return 0
 }
 
-# carpvipdhcp_vmac_stop_guard: the rc.d stop guard (all keepers). Remove everything of
+# carpvipdhcp_vmac_stop_rule: the rc.d stop guard (all keepers). Remove everything of
 # ours: every vmac_* patch node, and what of ours is on the hooks of every ether node
 # that has a hook in use (the list says how many; one with none holds nothing of ours,
 # so a box with many VLANs costs no ngctl call per VLAN). Runs after the keepers
@@ -179,7 +179,7 @@ carpvipdhcp_vmac_carp_event()
 # is removed; one that cannot be read is marked at once, without the removal's retries
 # (ngctl is failing, and the keepers wait for this stop). The nodes with a marker are
 # tried in any case.
-carpvipdhcp_vmac_stop_guard()
+carpvipdhcp_vmac_stop_rule()
 {
     if ! carpvipdhcp_vmac_patch_loaded; then
         rm -f "${CARPVIPDHCP_RUN_DIR}"/carpvipdhcp-vmac.left.*    # no patch node can exist

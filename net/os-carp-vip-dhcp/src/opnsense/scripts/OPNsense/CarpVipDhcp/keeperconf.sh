@@ -51,12 +51,14 @@ carpvipdhcp_read_pid()
 
 # carpvipdhcp_keeper_pid <pidfile>: print the pid it holds when that process lives and
 # is what the file is named after: the keeper for a child.pid, else its supervisor. An old
-# file may hold the pid of another process, also the keeper's own supervisor.
+# file may hold the pid of another process, also the keeper's own supervisor, or one another
+# user has given a keeper's title.
 carpvipdhcp_keeper_pid()
 (
     pid=$(carpvipdhcp_read_pid "$1") || return 1
     owner=${1##*/}
     owner=${owner%.pid}
+    [ "$(ps -o ruid= -p "${pid}" 2>/dev/null | tr -d ' ')" = 0 ] || return 1
     args=$(ps -ww -o args= -p "${pid}" 2>/dev/null)
     case "${owner}" in
         # The keeper has it in its --pidfile.

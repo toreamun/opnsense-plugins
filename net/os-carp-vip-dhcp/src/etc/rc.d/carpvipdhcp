@@ -114,11 +114,14 @@ carpvipdhcp_start()
     return "${failed}"
 }
 
+# Only root's processes count (-U 0) in the lists below: any local user can give a process a
+# keeper's title or command line.
+
 # List the python child processes of all keeper daemons (not their daemon(8)
 # supervisors, whose proctitle can also contain the script path).
 _keeper_child_pids()
 {
-    pgrep -f "python3.*OPNsense/CarpVipDhcp/lease[-_]keeper.py" 2>/dev/null
+    pgrep -U 0 -f "python3.*OPNsense/CarpVipDhcp/lease[-_]keeper.py" 2>/dev/null
 }
 
 # List the daemon(8) supervisors by the title that start gives them, or by the command
@@ -126,14 +129,14 @@ _keeper_child_pids()
 # has no child to find it by, and a pidfile can be lost or be old.
 _supervisor_pids()
 {
-    pgrep -f "^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-" 2>/dev/null
+    pgrep -U 0 -f "^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-" 2>/dev/null
 }
 
 # List the supervisor and the keeper with the id $1, also when a pidfile is lost: the
 # supervisor by its title or its -t, the keeper by its --pidfile.
 _keeper_pids()
 {
-    pgrep -f "^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-$1([[]| |$)|^[^ ]*python3[^ ]* [^ ]*/lease[-_]keeper[.]py .*/${name}-$1[.]child[.]pid( |$)" 2>/dev/null
+    pgrep -U 0 -f "^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-$1([[]| |$)|^[^ ]*python3[^ ]* [^ ]*/lease[-_]keeper[.]py .*/${name}-$1[.]child[.]pid( |$)" 2>/dev/null
 }
 
 # True unless no process of the keeper with the id $1 runs: pgrep exits 1 for no match, and

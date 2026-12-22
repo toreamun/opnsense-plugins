@@ -530,6 +530,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         ended_as_backup tells the caller that a False came from a demotion, not from the
         server: the exchange stopped before a send because this node is a CARP backup."""
         self.ended_as_backup = False
+
         if not self._acquire_started:
             self._acquire_started = True
             if request_ip:

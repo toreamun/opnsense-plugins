@@ -585,6 +585,7 @@ class VmacEgress:
         self._runtime.state = state
         changed = state != self._runtime.last_logged_state
         self._runtime.last_logged_state = state
+
         if state in _HEALTHY:
             _clear_marker(self._target.vmac_node, self._marker_logs.clear_fail_log)
             what = "rewriting the source MAC to " + self._target.mac if state is VmacState.BUILT else "native"

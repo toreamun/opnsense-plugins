@@ -377,15 +377,23 @@ def test_a_shared_interface_overrules_a_configured_gateway(lk, monkeypatch, tmp_
     assert keeper._follow_policy._attempt.net_args == []
 
 
-def test_a_shared_interface_still_checks_the_prefix_against_the_gateway_it_keeps(lk, monkeypatch, tmp_path, caplog):
-    # 100.64.4.130/25 does not reach 100.64.4.1.
+@pytest.mark.parametrize("gateways", [   # configured, previous lease's, this ACK's
+    ("100.64.4.1", None, "100.64.4.129"),
+    (None, "100.64.4.1", "100.64.4.129"),
+    ("100.64.4.129", None, "100.64.4.1"),
+])
+def test_a_shared_interface_checks_a_new_prefix_against_both_gateways(lk, tmp_path, caplog, gateways):
+    # 100.64.4.130/25 reaches 100.64.4.129 but not 100.64.4.1. The kept gateway serves the
+    # interface, and enforce mode routes to the one the ISP names: both must be reachable.
+    configured, previous, router = gateways
     keeper = _follow_keeper(lk, tmp_path)
-    monkeypatch.setattr(keeper._follow_policy, "_net", lk.NetConfig(24, "100.64.4.1", shared_iface=True))
+    keeper._follow_policy._net = lk.NetConfig(24, configured, shared_iface=True)
+    keeper._dhcp.binding.last_router = previous
     with caplog.at_level("ERROR", logger="lease-keeper"):
         keeper._follow_policy.on_changed_address(
-            "100.64.4.130", _ack_gw(lk, "100.64.4.130", None, mask="255.255.255.128"), "DORA", True)
+            "100.64.4.130", _ack_gw(lk, "100.64.4.130", router, mask="255.255.255.128"), "DORA", True)
     assert keeper._follow_policy._attempt.net_args == []
-    assert any("outside the lease's subnet" in r.getMessage() for r in caplog.records)
+    assert any("100.64.4.1 would be outside the lease's subnet" in r.getMessage() for r in caplog.records)
 
 
 def test_a_shared_interface_with_the_same_gateway_says_nothing(lk, monkeypatch, tmp_path, caplog):

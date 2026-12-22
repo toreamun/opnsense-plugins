@@ -368,7 +368,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         with the VIP's network; pure, no logging. Returns (ref_gw, move_gw, lease_bits,
         move_bits, problem). The reference is the configuration (NetConfig). Without a
         configured gateway, the previous lease's router (old_router) is the only gateway
-        the plugin can show it owns (never on an interface another keeper uses too), and
+        the plugin can show it owns, and no gateway moves on an interface another keeper uses too;
         without a configured prefix the prefix moves only with the gateway, as before. A
         gateway move needs the lease's mask, and the new gateway must lie inside the
         lease's own subnet: otherwise it could end up off-link, or a forged ACK could
@@ -380,26 +380,28 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         host_vip = self._net.bits == 32
 
         shared = self._net.shared_iface
-        fallback_gw = None if shared else old_router
-        ref_gw = self._net.gateway if plausible_host_ipv4(self._net.gateway) else fallback_gw
+        ref_gw = self._net.gateway if plausible_host_ipv4(self._net.gateway) else old_router
         move_gw = bool(not shared and router and ref_gw and router != ref_gw)
         lease_bits = None if host_vip else bits
         move_bits = bool(lease_bits) and self._net.bits is not None and lease_bits != self._net.bits
 
-        # The gateway the VIP's network will have.
-        gateway = ref_gw if shared and ref_gw else router or ref_gw
+        # The gateways the VIP's network must reach: the one it will have, and on a shared
+        # interface both the one that stays and the one the ISP names (enforce routes to it).
+        gateways = [gw for gw in ((ref_gw, router) if shared else (router or ref_gw,)) if gw]
+        outside = [gw for gw in gateways if bits and not in_subnet(gw, address, bits)]
+        unusable = [gw for gw in gateways if not usable_gateway(gw, address, bits)]
 
         problem = None
         if move_gw and not bits and not host_vip:
             problem = "the ACK carried no subnet mask"
-        elif (move_gw or move_bits) and bits and gateway and not in_subnet(gateway, address, bits):
-            problem = f"the gateway {gateway} would be outside the lease's subnet {address}/{bits}"
+        elif (move_gw or move_bits) and outside:
+            problem = f"the gateway {outside[0]} would be outside the lease's subnet {address}/{bits}"
         elif move_bits and lease_bits is not None and lease_bits < MIN_VIP_BITS:
             problem = f"the subnet mask /{lease_bits} is implausibly wide (below /{MIN_VIP_BITS})"
-        elif (move_gw or move_bits) and gateway and not usable_gateway(gateway, address, bits):
+        elif (move_gw or move_bits) and unusable:
             # Also for a prefix-only change: the kept gateway may become the new
             # subnet's network or broadcast address.
-            problem = f"the gateway {gateway} is not a usable router for {address}/{bits}"
+            problem = f"the gateway {unusable[0]} is not a usable router for {address}/{bits}"
         if problem:
             return ref_gw, False, lease_bits, False, problem
         return ref_gw, move_gw, lease_bits, move_bits, None
@@ -549,7 +551,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             tail = " ".join(att.net_args)
             if att.redrives > NET_REDRIVE_LIMIT:
                 LOG.error("network update for %s (%s) not applied after %d tries -- giving up "
-                          "until the next lease; the system log says why (carpvipdhcp)", att.new_ip,
+                          "until the next lease; the system log may say why (carpvipdhcp, configd)", att.new_ip,
                           tail, NET_REDRIVE_LIMIT + 1)
                 self._attempt = _FollowAttempt()
                 return

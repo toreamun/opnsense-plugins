@@ -25,6 +25,7 @@
 namespace OPNsense\CarpVipDhcp\Api;
 
 use OPNsense\Base\ApiMutableServiceControllerBase;
+use OPNsense\Core\Backend;
 
 /**
  * Service API: control the keeper daemons (start/stop/restart/reconfigure/status).
@@ -52,7 +53,11 @@ class ServiceController extends ApiMutableServiceControllerBase
         // failed apply) it does not touch the daemons, so we must not fire the
         // alias sync either -- it is a state-changing action.
         if (is_array($response) && ($response['status'] ?? '') === 'ok') {
-            (new \OPNsense\Core\Backend())->configdRun('carpvipdhcp sync_aliases');
+            $answer = trim((string)(new Backend())->configdRun('carpvipdhcp sync_aliases'));
+            if ($answer !== 'OK') {
+                // The keepers run, so Apply still succeeds; the script logs the reason.
+                syslog(LOG_ERR, "carpvipdhcp: Apply could not sync the firewall aliases ({$answer})");
+            }
         }
         return $response;
     }

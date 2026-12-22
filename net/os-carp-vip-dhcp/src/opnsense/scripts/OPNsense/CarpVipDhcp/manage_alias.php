@@ -34,6 +34,17 @@ use OPNsense\Core\Config;
 use OPNsense\Core\Backend;
 use OPNsense\Firewall\Alias;
 
+/**
+ * Say it on stderr (follow_update.php passes it on) and in the system log: configd keeps
+ * no output of the sync_aliases action, only its exit status.
+ */
+function report($level, $message)
+{
+    fwrite(STDERR, $message . "\n");
+    syslog($level, 'alias sync: ' . $message);
+}
+
+openlog('carpvipdhcp', LOG_ODELAY, LOG_USER);
 $cfg = Config::getInstance()->object();
 
 // Collect desired alias name -> IP from enabled keepers.
@@ -72,8 +83,8 @@ foreach ($wanted as $name => $ip) {
             // Network/URL/port/etc. alias would change its meaning, so those are
             // left untouched with a warning.
             if ((string)$item->type !== 'host') {
-                fwrite(STDERR, sprintf(
-                    "alias '%s' exists as a '%s' alias (not Host) -- leaving it untouched\n",
+                report(LOG_WARNING, sprintf(
+                    "alias '%s' exists as a '%s' alias (not Host) -- leaving it untouched",
                     $name,
                     (string)$item->type
                 ));
@@ -82,7 +93,7 @@ foreach ($wanted as $name => $ip) {
             $item->description = $managed_desc;
             $item->content = $ip;
             $changed = true;
-            fwrite(STDERR, sprintf("adopted pre-existing Host alias '%s'\n", $name));
+            report(LOG_NOTICE, sprintf("adopted pre-existing Host alias '%s'", $name));
             continue;
         }
         if ((string)$item->type !== 'host' || (string)$item->content !== $ip) {
@@ -107,7 +118,7 @@ if (!$created && !$changed) {
 $messages = $mdl->performValidation();
 if ($messages->count() > 0) {
     foreach ($messages as $message) {
-        fwrite(STDERR, sprintf("alias validation: %s %s\n", $message->getField(), $message->getMessage()));
+        report(LOG_ERR, sprintf('validation: %s %s', $message->getField(), $message->getMessage()));
     }
     exit(1);
 }
@@ -120,5 +131,9 @@ Config::getInstance()->save();
 // pf (the table would keep the old address). `filter reload` re-renders the
 // alias definitions from the saved config and is state-preserving, so
 // established connections are not dropped.
-(new Backend())->configdRun('filter reload');
+$answer = trim((string)(new Backend())->configdRun('filter reload'));
+if ($answer !== 'OK') {
+    report(LOG_ERR, "the alias is saved, but the filter reload failed ({$answer}); pf may still use the old address");
+    exit(1);
+}
 echo $created ? "alias created + reloaded\n" : "alias updated + reloaded\n";

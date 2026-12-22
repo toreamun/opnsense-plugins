@@ -176,8 +176,9 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
     the target this keeper exists to hold. In follow mode: validate the new
     address (plausibility, routability class, expected server), throttle
     against flap/spoof storms, drive the configd VIP rewrite and adopt it
-    into the DHCP client. Otherwise (enforce reservation): alarm,
-    release the refused grant and stay unbound. Owns the target address
+    into the DHCP client. Otherwise (enforce reservation): alarm, and for a
+    fresh grant (DORA, INIT-REBOOT) release it and stay unbound; a renewal
+    keeps the lease it holds. Owns the target address
     (rewritten on a successful follow), the persisted follow throttle, the
     apply-retry watchdog, the peer-ACK observation handoff, and the check of
     each lease's prefix and gateway against the configuration (reconcile_network)."""

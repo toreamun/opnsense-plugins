@@ -73,12 +73,14 @@ def test_an_init_reboot_ack_without_an_address_binds_the_one_asked_for(lk):
 def test_an_init_reboot_ack_for_another_address_returns_the_follow_decision(lk, decision):
     # follow (True: now bound to the new address) or enforce (False: re-acquire) --
     # the caller must get that answer, not fall through to a DORA after a follow.
+    # The grant is a fresh one, so an enforced reservation must release it.
     c = _client(lk)
-    c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, "100.64.4.60")
+    ack = _reply(lk, lk.ACK, "100.64.4.60")
+    c._wait_for_dhcp_reply = lambda want, timeout, *a: ack
     asked = []
-    c._on_changed = lambda *args: asked.append(args[:3]) or decision
+    c._on_changed = lambda *args: asked.append(args) or decision
     assert c.reboot("100.64.4.7") is decision
-    assert asked == [("100.64.4.60", asked[0][1], lk.Phase.REBOOT)]
+    assert asked == [("100.64.4.60", ack, lk.Phase.REBOOT, True)]
 
 
 def test_reboot_skipped_without_request_ip(lk):

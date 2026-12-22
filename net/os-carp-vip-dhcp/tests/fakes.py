@@ -14,8 +14,8 @@ from leasekeeper.route import RouteCommand
 from leasekeeper.vmac import _parse_config
 
 
-GW = "185.41.66.1"
-GW2 = "185.41.66.9"
+GW = "198.51.100.1"
+GW2 = "198.51.100.9"
 CGNAT_GW = "100.64.4.1"   # the production case: a 100.64/10 single-IP CGNAT WAN
 
 

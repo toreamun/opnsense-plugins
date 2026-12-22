@@ -51,7 +51,7 @@ def test_maintain_step_gate_commits_promotion_when_sigusr2_missed(lk, monkeypatc
     # the role gate: _was_master flips to True and the early-renew latch is set, rather
     # than the node running the transmit path while _was_master stays False (which would
     # keep the heartbeat at master=0 and block the enforce-mode fail-stop).
-    keeper = _keeper(lk, vhid=199)
+    keeper = _keeper(lk, vhid=149)
     keeper._role.was_master = False
     keeper._dhcp.binding.yiaddr = None
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: True)         # promoted, SIGUSR2 missed
@@ -64,7 +64,7 @@ def test_maintain_step_gate_commits_promotion_when_sigusr2_missed(lk, monkeypatc
 
 
 def test_master_transition_renews_early_and_nudges(lk):
-    keeper = _nudge_keeper(lk, vhid=199)
+    keeper = _nudge_keeper(lk, vhid=149)
     states = iter([True, False, True, True, True])
     keeper._probe_carp_master = lambda: next(states)
     keeper._role.poll()   # master from the start -> no transition
@@ -83,7 +83,7 @@ def test_promotion_requests_default_route_resync(lk):
     # Becoming CARP master asks the reconciler to re-assert the default (the zebra
     # resync after the interface flap that drove the promotion), and only on the
     # backup->master edge, not on every steady master tick.
-    keeper = _nudge_keeper(lk, vhid=199)
+    keeper = _nudge_keeper(lk, vhid=149)
     rec = _RecordingReconciler()
     keeper._defroute = rec
     states = iter([False, True, True])
@@ -97,7 +97,7 @@ def test_promotion_requests_default_route_resync(lk):
 
 
 def test_losing_master_is_logged(lk, caplog):
-    keeper = _nudge_keeper(lk, vhid=199)
+    keeper = _nudge_keeper(lk, vhid=149)
     states = iter([True, False])
     keeper._probe_carp_master = lambda: next(states)
     with caplog.at_level("INFO", logger="lease-keeper"):
@@ -108,7 +108,7 @@ def test_losing_master_is_logged(lk, caplog):
 
 
 def test_sigusr2_flag_rechecks_carp_role_within_a_second(lk):
-    keeper = _nudge_keeper(lk, vhid=199)
+    keeper = _nudge_keeper(lk, vhid=149)
     calls = {"n": 0}
 
     def probe():   # backup on the first probe, master after
@@ -184,31 +184,31 @@ def test_default_route_probes_role_when_not_supplied(lk):
 def test_carp_master_decision_from_ifconfig_text(lk):
     # The pure decision: MASTER for the vhid -> True, BACKUP/absent -> False, missing
     # text (probe failed) -> None, no vhid -> True (nothing to gate on).
-    m = "\tcarp: MASTER vhid 199 advbase 1 advskew 0\n"
-    b = "\tcarp: BACKUP vhid 199 advbase 1 advskew 100\n"
-    assert lk.carp_master_from_text(m, "199") is True
-    assert lk.carp_master_from_text(b, "199") is False
-    assert lk.carp_master_from_text("", "199") is False        # no carp line at all
-    assert lk.carp_master_from_text(None, "199") is None        # ifconfig probe failed
+    m = "\tcarp: MASTER vhid 149 advbase 1 advskew 0\n"
+    b = "\tcarp: BACKUP vhid 149 advbase 1 advskew 100\n"
+    assert lk.carp_master_from_text(m, "149") is True
+    assert lk.carp_master_from_text(b, "149") is False
+    assert lk.carp_master_from_text("", "149") is False        # no carp line at all
+    assert lk.carp_master_from_text(None, "149") is None        # ifconfig probe failed
     assert lk.carp_master_from_text(m, None) is True            # no vhid -> nothing to gate on
 
 
 def test_carp_master_vhid_is_word_bounded(lk):
-    # ifparse captures the whole vhid number, so 199 never reads as 19 or 1990.
-    assert lk.carp_master_from_text("carp: MASTER vhid 19 advbase 1\n", "199") is False
-    assert lk.carp_master_from_text("carp: MASTER vhid 1990 advbase 1\n", "199") is False
+    # ifparse captures the whole vhid number, so 149 never reads as 14 or 1490.
+    assert lk.carp_master_from_text("carp: MASTER vhid 14 advbase 1\n", "149") is False
+    assert lk.carp_master_from_text("carp: MASTER vhid 1490 advbase 1\n", "149") is False
 
 
 def test_carp_master_standalone_probes_via_ifconfig(lk, monkeypatch):
     # probe_carp_master(iface, vhid) runs ifconfig itself (no Keeper) and applies the same
     # decision; a probe failure reads as None.
-    _ifc(monkeypatch, lk, "\tcarp: MASTER vhid 199 advbase 1 advskew 0\n")
-    assert lk.probe_carp_master("lagg1", "199") is True
+    _ifc(monkeypatch, lk, "\tcarp: MASTER vhid 149 advbase 1 advskew 0\n")
+    assert lk.probe_carp_master("igb1", "149") is True
 
     def boom(*_a, **_k):
         raise OSError("no ifconfig")
     monkeypatch.setattr(lk.subprocess, "run", boom)
-    assert lk.probe_carp_master("lagg1", "199") is None
+    assert lk.probe_carp_master("igb1", "149") is None
 
 
 @pytest.mark.parametrize("exchange", ["renew", "dora", "reboot"])

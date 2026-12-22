@@ -41,26 +41,26 @@ def test_carp_roles_tolerates_extra_whitespace():
 
 
 def test_is_carp_master():
-    m = "\tcarp: MASTER vhid 199 advbase 1\n"
-    assert ifparse.is_carp_master(m, "199") is True
-    assert ifparse.is_carp_master(m, 199) is True                 # int vhid coerced
-    assert ifparse.is_carp_master("\tcarp: BACKUP vhid 199\n", "199") is False
+    m = "\tcarp: MASTER vhid 149 advbase 1\n"
+    assert ifparse.is_carp_master(m, "149") is True
+    assert ifparse.is_carp_master(m, 149) is True                 # int vhid coerced
+    assert ifparse.is_carp_master("\tcarp: BACKUP vhid 149\n", "149") is False
 
     # Populated text, but the requested vhid is not in it -> False (the .get miss
     # path, distinct from the empty-text short-circuit below).
-    assert ifparse.is_carp_master("\tcarp: MASTER vhid 5 advbase 1\n", "199") is False
-    assert ifparse.is_carp_master("", "199") is False             # empty text present
-    assert ifparse.is_carp_master(None, "199") is None            # probe failed
+    assert ifparse.is_carp_master("\tcarp: MASTER vhid 5 advbase 1\n", "149") is False
+    assert ifparse.is_carp_master("", "149") is False             # empty text present
+    assert ifparse.is_carp_master(None, "149") is None            # probe failed
 
 
 def test_is_carp_master_matches_vhid_exactly():
-    # 199 must never read as 19 or 1990 (the whole number is captured, not a prefix),
-    # and a trailing non-whitespace char must not let "199x" or "199-foo" read as vhid
-    # 199 (the number must be a complete whitespace-delimited token).
-    assert ifparse.is_carp_master("carp: MASTER vhid 19 advbase 1\n", "199") is False
-    assert ifparse.is_carp_master("carp: MASTER vhid 1990 advbase 1\n", "199") is False
-    assert ifparse.is_carp_master("carp: MASTER vhid 199x advbase 1\n", "199") is False
-    assert ifparse.is_carp_master("carp: MASTER vhid 199-foo advbase 1\n", "199") is False
+    # 149 must never read as 14 or 1490 (the whole number is captured, not a prefix),
+    # and a trailing non-whitespace char must not let "149x" or "149-foo" read as vhid
+    # 149 (the number must be a complete whitespace-delimited token).
+    assert ifparse.is_carp_master("carp: MASTER vhid 14 advbase 1\n", "149") is False
+    assert ifparse.is_carp_master("carp: MASTER vhid 1490 advbase 1\n", "149") is False
+    assert ifparse.is_carp_master("carp: MASTER vhid 149x advbase 1\n", "149") is False
+    assert ifparse.is_carp_master("carp: MASTER vhid 149-foo advbase 1\n", "149") is False
 
 
 def test_carrier_up():

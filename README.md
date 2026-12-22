@@ -35,13 +35,13 @@ Both DHCP shapes are supported:
 
 > **Known limitation: ISPs that check the source MAC.** A few ISPs (for example Orange France) only forward traffic whose source MAC is the MAC the lease is bound to. FreeBSD CARP sends VIP traffic from the node's own MAC, so on such a line the lease works but traffic sent from the VIP is dropped. An experimental option makes the master send from the lease MAC; see **[ISPs that check the source MAC](net/os-carp-vip-dhcp/docs/isp-mac-binding.md)**. The opposite case, a line that allows only one MAC per port (cable with MaxCPE=1, some fiber lines), needs the virtual MAC on both nodes instead; the same guide says how.
 
-If your WAN is static or PPPoE, you don't need this plugin. It targets current OPNsense releases (26.x) and is pure Python over the standard library, so there is nothing else to install.
+If your WAN is static or PPPoE, you don't need this plugin. It requires OPNsense 26.1.3 or newer and is pure Python over the standard library, so there is nothing else to install.
 
 ## Getting started
 
 Five steps; only the install command needs a root shell, the rest is GUI. Start with one node; add the peer when the first one holds its lease.
 
-1. **Create a CARP VirtualIP** on the WAN under **Interfaces ‣ Virtual IPs** (OPNsense's [CARP how-to: Setup Virtual IPs](https://docs.opnsense.org/manual/how-tos/carp.html#setup-virtual-ips)). IPv4 only. You don't need to know the leased address yet: enter your current public WAN address, or a placeholder of the same kind as the addresses your ISP hands out (public, or carrier-grade NAT 100.64.0.0/10); with the lease policy **Follow dynamic address** (the default) the keeper rewrites it to whatever the ISP leases. A private placeholder such as 192.168.x.x does not work on a public line: the keeper refuses to follow between private and public addresses (it logs "refusing to follow ... across address class"), as a guard against a spoofed DHCP answer. The plugin points at an existing CARP VIP, so the keeper's VIP dropdown is empty until you do this.
+1. **Create a CARP VirtualIP** on the WAN under **Interfaces ‣ Virtual IPs** (OPNsense's [CARP how-to: Setup Virtual IPs](https://docs.opnsense.org/manual/how-tos/carp.html#setup-virtual-ips)). IPv4 only. You don't need to know the leased address yet: enter your current public WAN address, or a placeholder of the same kind as the addresses your ISP hands out (public, or carrier-grade NAT 100.64.0.0/10); with the lease policy **Follow dynamic address** (the default) the keeper rewrites it to whatever the ISP leases. A private placeholder such as 192.168.x.x does not work on a public line: the keeper refuses to follow between private and public addresses (it logs "refusing to follow ... across the private/public boundary"), as a guard against a spoofed DHCP answer. The plugin points at an existing CARP VIP, so the keeper's VIP dropdown is empty until you do this.
 2. **Install** the latest signed release:
    ```sh
    fetch -o - https://raw.githubusercontent.com/toreamun/opnsense-plugins/main/install.sh | sh
@@ -261,7 +261,7 @@ This is an independent plugin by [@toreamun](https://github.com/toreamun), not (
 ## For maintainers
 
 - **Building & releasing:** see **[RELEASE.md](RELEASE.md)** for the build, sign, tag and publish process and the review gates each release passes. Packages must be built **on an OPNsense box** - GitHub Actions has no OPNsense/FreeBSD runner.
-- **Python:** 3.13, the Python of OPNsense 26.x. [.python-version](.python-version) names it; CI installs that version, and a test keeps pyright's, pylint's and ruff's target to it.
+- **Python:** 3.13, the Python of OPNsense 26.1.3 and newer. [.python-version](.python-version) names it; CI installs that version, and a test keeps pyright's, pylint's and ruff's target to it.
 - **Linting:** Python is PEP 8, max line length 120 (`flake8`, config in [setup.cfg](setup.cfg)), plus the bug-finding rule families flake8 lacks (`ruff`, config in [ruff.toml](ruff.toml)); PHP is PSR-12 (`phpcs`); Markdown is checked with `markdownlint` (rules in [.markdownlint.yaml](.markdownlint.yaml)). Run everything locally with [pre-commit](.pre-commit-config.yaml) (`pre-commit install && pre-commit run --all-files`); CI ([.github/workflows/lint.yml](.github/workflows/lint.yml)) runs those plus pylint, pyright, pytest, shellcheck and xmllint on every push and PR.
 
 ## License

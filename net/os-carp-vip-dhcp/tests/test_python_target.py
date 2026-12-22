@@ -1,5 +1,5 @@
 """Python 3.13 is the one target: the Python of the OPNsense releases the plugin
-supports (26.x). `.python-version` at the repository root names it, and CI installs
+supports (26.1.3 and newer). `.python-version` at the repository root names it, and CI installs
 the version that file names. This keeps every other place that names a Python
 version to the same one, so the checkers, CI and the interpreter cannot drift apart.
 """

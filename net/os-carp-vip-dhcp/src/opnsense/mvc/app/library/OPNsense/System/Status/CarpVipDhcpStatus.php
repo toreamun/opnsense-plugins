@@ -80,7 +80,7 @@ class CarpVipDhcpStatus extends AbstractStatus
         }
         foreach ($this->keepersWithoutCarpVip() as $carpVip) {
             $problems[] = sprintf(
-                gettext('%s (its CARP VIP does not exist on this node, so the keeper will not start)'),
+                gettext('%s (its CARP VIP does not exist on this node)'),
                 $carpVip
             );
         }

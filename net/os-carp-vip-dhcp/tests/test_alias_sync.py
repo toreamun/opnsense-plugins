@@ -34,7 +34,7 @@ def test_apply_syncs_also_when_a_keeper_did_not_start():
     # One keeper that fails to start makes the reconfigure answer "failed"; the others run.
     code = _code("mvc", "app", "controllers", "OPNsense", "CarpVipDhcp", "Api", "ServiceController.php")
     sync = code[code.index("function reconfigureAction"):code.index("sync_aliases")]
-    assert "isPost()" in sync and "'ok'" not in sync
+    assert "if ($this->request->isPost()) {" in sync and "'ok'" not in sync
 
 
 def test_the_script_checks_that_the_filter_was_reloaded():

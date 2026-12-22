@@ -23,8 +23,7 @@
  * the keeper first runs; a non-Host alias of that name is left untouched.
  *
  * Run standalone (configd action `carpvipdhcp sync_aliases`) so it reads the
- * current on-disk config; do NOT call it in the same php process that just did a
- * legacy write_config (the MVC Config singleton would not see that write).
+ * current on-disk config.
  */
 
 require_once('config.inc');

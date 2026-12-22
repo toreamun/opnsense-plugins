@@ -167,8 +167,8 @@ def withdraw_unless_master(default_reconciler, backup_reconciler, probe):
 
 class UnreadableRoleStrikes:
     """Fail-closed state for consecutive unreadable CARP-role probes while a lease is
-    held (see DefaultRouteReconciler._on_unreadable_role). record() counts one unreadable
-    probe and returns whether the strike limit is now reached; take_warning() is the
+    held (see DefaultRouteReconciler._on_unreadable_role). record_strike() counts one
+    unreadable probe and returns whether the strike limit is now reached; take_warning() is the
     rising edge for the once-per-episode fail-closed warning. The two are separate on
     purpose: the caller calls take_warning() only once it actually withdraws (past its
     own FIB-read guard), so a tick that reaches the limit but cannot act yet does not

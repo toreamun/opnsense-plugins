@@ -122,7 +122,8 @@ active locally, so the recommended VIP gateway is not caught by this guard.
   the removal side skips (ownership cannot be verified against an unreadable table,
   so a blind delete could tear down an unrelated route) and retries on the next
   readable tick. The unreadable condition is warned once per episode.
-- **Role probe unreadable (CARP role unknown):** nothing is touched, to avoid thrashing on a transient failure.
+- **Role probe unreadable:** the last known role counts, and with none known nothing
+  is touched, to avoid thrashing on a transient failure.
 - **Promotion while unbound:** a backup promoted to master while it holds no lease
   reconciles backup egress on its real CARP role before the (possibly long)
   DORA/backoff wait, so it sheds its `/1` before blocking rather than looping the

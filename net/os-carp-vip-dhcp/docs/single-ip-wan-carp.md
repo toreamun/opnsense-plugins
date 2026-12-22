@@ -368,7 +368,7 @@ are examples, substitute your own.*
 > one IPv4 gateway on the VIP's interface; with several, the
 > gateway moves only with a change of address, and only the previous lease's router. With
 > another keeper's VIP on the interface it never moves: when an address
-> change brings another gateway than the lease before it, a warning in the log asks you
+> change brings another gateway than the last one the ISP named, a warning in the log asks you
 > to check it by hand. A new gateway must lie inside the lease's subnet (when the lease has a mask). A VIP set to `/32`
 > keeps its prefix (in this single-IP design the VIP needs the ISP's mask, so do not use
 > `/32` here). If the ACK carries no subnet mask it leaves the prefix and gateway

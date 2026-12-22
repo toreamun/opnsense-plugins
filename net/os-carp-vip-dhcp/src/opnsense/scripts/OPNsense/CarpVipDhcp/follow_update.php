@@ -99,8 +99,8 @@ $vip_changed = false;
 $keeper_changed = false;
 $vip_interface = '';
 
-// A single VIP deserializes as one associative array, not a list of one
-// (the same quirk the keeper section below handles). Normalize to a list so
+// Accept a single VIP that is not in a list too (config.inc makes it a list; the
+// keeper section below has the same case). Normalize to a list so
 // the loops here and the already-migrated re-check see actual VIP entries;
 // write_config serializes a one-element list back to identical XML.
 if (isset($config['virtualip']['vip']['mode'])) {
@@ -319,8 +319,7 @@ if ($start_rc !== 0) {
 }
 
 // Mirror the new address into any firewall Host alias the keepers manage. Runs in
-// a SEPARATE php process so its MVC Config singleton sees the write_config above
-// (the legacy write here is not visible to a model loaded in this same process).
+// a separate php process, which reads the configuration just saved.
 $out = array();
 $rc = 0;
 exec('/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/manage_alias.php 2>&1', $out, $rc);

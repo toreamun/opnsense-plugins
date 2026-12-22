@@ -145,7 +145,7 @@ class BackupEgressReconciler:
         the unbound master/unknown arm, which settles it BEFORE the acquire (see
         Keeper._maintain_step). A no-op
         unless the feature is enabled and the mode is observe/enforce (off is inert).
-        master None (an unreadable role) touches nothing, like the 0/0 side."""
+        master None (an unreadable role) touches nothing."""
         if not self.enabled or master is None:
             return
         if master:

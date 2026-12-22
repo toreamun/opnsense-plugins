@@ -814,10 +814,10 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         """Effective renew (T1) / rebind (T2) seconds and where they came from.
 
         RFC 2131 4.4.5: T1 MUST be earlier than T2, and T2 earlier than the
-        expiry. The server's option 58/59 is used when the pair is ordered,
-        otherwise 0.5 / 0.875 of the lease, as for a lease without them; the
-        heartbeat asks every 30 s, so a rejected pair is logged once for each
-        combination of lease, T1 and T2.
+        expiry. A timer the server left out (option 58/59) is 0.5 / 0.875 of the
+        lease, and so are both when the pair is not ordered. The heartbeat asks
+        every 30 s, so a rejected pair is logged only when it, or the lease,
+        differs from the last one rejected.
         The MIN_T1 floor and the T1_T2_MIN_GAP gap stay where they fit inside
         the lease, so a tiny or hostile T1 cannot spin the renewals.
         """

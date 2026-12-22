@@ -13,8 +13,8 @@
  *
  * The daemon also passes the old/new gateway when the lease's router differs
  * from the configured gateway (or, with no single configured gateway, from the
- * previous lease's router, on an address follow only), and the new prefix length when the lease's subnet
- * mask differs from the VIP's prefix: the WAN gateway and the VIP's subnet_bits
+ * last router the ISP named, on an address follow only), and the new prefix length
+ * when the lease's subnet mask differs from the VIP's prefix: the WAN gateway and the VIP's subnet_bits
  * are updated too and routing is reapplied, so outbound keeps working (parity
  * with a plain DHCP interface). "-" (or an empty string) marks a part that does
  * not change; old_ip == new_ip with a new prefix or gateway is a network-only

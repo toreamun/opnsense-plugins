@@ -3,6 +3,7 @@ stand-ins for the commands of the firewall: on an OPNsense whose Python is too o
 latest release it stops before it fetches or changes anything."""
 # pylint: disable=missing-function-docstring
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -77,3 +78,20 @@ def test_an_older_release_can_be_pinned_on_an_older_python(tmp_path):
 
     assert "requires OPNsense" not in res.stderr
     assert fetched
+
+
+def test_the_package_is_marked_for_any_freebsd_version():
+    # OPNsense 26.1 is FreeBSD 14 and 26.7 is FreeBSD 15. Without this line the package carries
+    # the version of the machine that built it, and `pkg add` refuses it on the other one.
+    with open(os.path.join(_ROOT, "net", "os-carp-vip-dhcp", "Makefile"), encoding="utf-8") as f:
+        assert re.search(r"^PLUGIN_NO_ABI=\s*yes$", f.read(), re.MULTILINE)
+
+
+def test_nothing_in_the_package_is_compiled():
+    source = os.path.join(_ROOT, "net", "os-carp-vip-dhcp", "src")
+    files = [os.path.join(folder, name) for folder, _, names in os.walk(source) for name in names
+             if not name.endswith(".pyc")]
+    assert files
+    for path in files:
+        with open(path, "rb") as f:
+            assert not f.read(4).startswith(b"\x7fELF"), path

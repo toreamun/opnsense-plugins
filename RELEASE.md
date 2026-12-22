@@ -9,7 +9,7 @@ reviews are static.
 | # | Review | Covers |
 |---|--------|--------|
 | 1 | **Security** (OWASP + plugin) | no secrets committed; input validated at the model boundary; command/config injection (escaping in templates, shell args, configd); root only where needed; ACL correct; never clobber another owner's config/aliases |
-| 2 | **Packaging & lifecycle** | clean install / uninstall / reinstall leaves no trace and no warnings; permissions (`755` scripts, `644` includes); plist complete with no `__pycache__`/`.pyc`/cruft; package ABI is the wildcard OPNsense plugins use and there is no version-pinned dependency; install/deinstall hooks behave |
+| 2 | **Packaging & lifecycle** | clean install / uninstall / reinstall leaves no trace and no warnings; permissions (`755` scripts, `644` includes); plist complete with no `__pycache__`/`.pyc`/cruft; package ABI is the wildcard `FreeBSD:*:*` (`PLUGIN_NO_ABI`) with no `FreeBSD_version` annotation, and there is no version-pinned dependency; install/deinstall hooks behave |
 | 3 | **HA / failover correctness** | no crash if a CARP failover happens mid-operation; no split-brain / false demotion; config-sync correctness; failover/failback timing and flap |
 | 4 | **Robustness / edge cases** | daemon self-heals (never dies on a transient fault); rejects spoofed/malformed input; throttle / retry / idempotency |
 | 5 | **Code quality / idiomatic** | lint green (flake8 / ruff / pylint / pyright / phpcs / shellcheck / xmllint / markdownlint); OPNsense MVC + configd conventions; no dead code, stale docstrings or TODOs |

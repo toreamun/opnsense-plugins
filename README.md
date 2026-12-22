@@ -225,7 +225,7 @@ for p in *.pkg; do grep -q "$(sha256 -q "$p")" SHA256SUMS && echo "$p: OK" || ec
 pkg add ./os-carp-vip-dhcp-*.pkg
 ```
 
-`Verified OK` proves the manifest was signed with the maintainer key, and the hash match proves each `.pkg` is the one in the signed manifest. OPNsense packages use a wildcard ABI, so one build works across OPNsense versions.
+`Verified OK` proves the manifest was signed with the maintainer key, and the hash match proves each `.pkg` is the one in the signed manifest. The package has no compiled code and is marked for any FreeBSD version, so one build works on every supported OPNsense.
 
 </details>
 

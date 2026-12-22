@@ -123,8 +123,8 @@ def option_problem(id_opts, send_opts):
     seen = set()
     for name, value in id_opts:
         code, encode = _OPT_ENCODERS[name]
-        if len(encode(value)) > 255:
-            return f"option {code} is {len(encode(value))} bytes (1-255)"
+        if (size := len(encode(value))) > 255:
+            return f"option {code} is {size} bytes (1-255)"
         seen.add(code)
     for code, value in send_opts:
         if code in RESERVED_SEND_CODES:
@@ -281,7 +281,7 @@ def _decode_dhcp_options(data):
 def decode_arp(pkt) -> "ArpFrame | None":
     """Raw ARP payload -> ArpFrame, or None unless it is a well-formed
     Ethernet/IPv4 ARP."""
-    if len(pkt) < ARP_PKT_LEN or pkt[:len(_ARP_ETH_IPV4)] != _ARP_ETH_IPV4:
+    if len(pkt) < ARP_PKT_LEN or not pkt.startswith(_ARP_ETH_IPV4):
         return None
 
     # ARP field offsets: op 6:8, sender-IP (spa) 14:18, target-IP (tpa) 24:28.
@@ -313,8 +313,7 @@ def decode_ipv4_bootp(pkt) -> "BootpFrame | None":
         return None
     end = min(total, ihl + udp_len, len(pkt))
     bootp = pkt[ihl + UDP_HDR_LEN:end]              # UDP payload, minus any link padding
-    if len(bootp) < BOOTP_HDR_LEN + len(DHCP_MAGIC) or \
-            bootp[BOOTP_HDR_LEN:BOOTP_HDR_LEN + len(DHCP_MAGIC)] != DHCP_MAGIC:
+    if not bootp.startswith(DHCP_MAGIC, BOOTP_HDR_LEN):   # also too short to hold it
         return None
 
     # The options walk only pays off for server replies; on a shared segment

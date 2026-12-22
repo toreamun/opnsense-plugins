@@ -271,7 +271,7 @@ def sysctl_int(name):
     res = sysctl(name)
     if res is None or res.returncode != 0:
         return None
-    return _int_or_none(res.stdout)
+    return _int_or_none(res.stdout.strip())
 
 
 def carp_demotion():

@@ -452,8 +452,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.binding.lease_secs = max(lease, LEASE_TIME_FLOOR)
         self.binding.server_t1, self.binding.server_t2 = rx.t1, rx.t2
         self.binding.last_router = rx.router or self.binding.last_router
-        self.binding.mask_bits = mask_to_bits(rx.subnet_mask) or self.binding.mask_bits
-        self.binding.ack_bits, self.binding.ack_router = mask_to_bits(rx.subnet_mask), rx.router
+        ack_bits = mask_to_bits(rx.subnet_mask)
+        self.binding.mask_bits = ack_bits or self.binding.mask_bits
+        self.binding.ack_bits, self.binding.ack_router = ack_bits, rx.router
 
         # lease_router tracks the CURRENT lease's own gateway (see the field). A
         # fresh bind takes it verbatim from this ACK (None if the ACK omits opt 3,
@@ -742,8 +743,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         # in the messages that obtained the lease, or a server that keys on option
         # 61 cannot match the release to that lease.
         options = [(DhcpOptName.MESSAGE_TYPE, SendMsgType.RELEASE), (DhcpOptName.SERVER_ID, server)]
-        if self.client_id is not None:
-            options.append((DhcpOptName.CLIENT_ID, self.client_id))
+        if (client_id := self.client_id) is not None:
+            options.append((DhcpOptName.CLIENT_ID, client_id))
         options.append("end")
 
         try:
@@ -768,9 +769,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     def seconds_to_deadlines(self):
         """(T1, T2, expiry) as seconds from now: on the lease clock when the age is
         known, else the plain durations, as if the lease started now."""
-        t1, t2, _src = self.timing()
         deadlines = self.deadlines()
         if deadlines is None:
+            t1, t2, _src = self.timing()
             return t1, t2, max(1, self.binding.lease_secs)
         now = time.monotonic()
         return tuple(at - now for at in deadlines)

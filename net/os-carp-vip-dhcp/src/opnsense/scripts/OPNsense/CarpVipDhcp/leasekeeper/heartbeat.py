@@ -18,7 +18,7 @@ import logging
 from typing import NamedTuple
 
 from .constants import LOGGER_NAME
-from .util import atomic_write
+from .util import atomic_write  # pyright: ignore[reportUnknownVariableType]
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -39,7 +39,7 @@ class Heartbeat(NamedTuple):
     vmac: str | None = None  # the source-MAC rewrite state, None when that option is off
 
 
-def heartbeat_line(hb):
+def heartbeat_line(hb: Heartbeat) -> str:
     """The heartbeat line for hb. Token by token:
 
     master: the CARP role, omitted only for a vhid keeper until a probe has read it.
@@ -74,12 +74,12 @@ def heartbeat_line(hb):
     return line + "\n"
 
 
-def mismatch_line(now, got, want):
+def mismatch_line(now: float, got: str, want: str) -> str:
     """The heartbeat line for an ISP address that differs from the VIP."""
     return f"{int(now)} MISMATCH got={got} want={want}\n"
 
 
-def write_heartbeat(path, content):
+def write_heartbeat(path: "str | None", content: str) -> None:
     """Write the heartbeat file atomically (no-op without a path). A failure is
     logged: the heartbeat drives CARP gating, so it must not fail silently."""
     if not path:

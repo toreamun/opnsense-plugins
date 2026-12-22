@@ -8,11 +8,13 @@ access is bounds-checked and a malformed frame decodes to None (dropped).
 import contextlib
 import ipaddress
 import struct
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from typing import Any
 
 from .constants import (ArpOp, BootpOp, DhcpOpt, DhcpOptName, ETHER_ZERO, MAX_REQUEST_BYTES, MsgType,
                         RESERVED_SEND_CODES, SendMsgType)
-from .util import mac_to_bytes
-from .wire import ArpFrame, BootpFrame, dhcp_options, request_list
+from .util import mac_to_bytes  # pyright: ignore[reportUnknownVariableType]
+from .wire import ArpFrame, BootpFrame, FrameOption, ReplyOptionValue, SendOption, dhcp_options, request_list
 
 
 # ---- raw wire codec (bpf backend) ----
@@ -49,17 +51,17 @@ UDP_HDR_LEN = 8             # UDP header (src/dst port, length, checksum)
 _MTYPE_CODES = {t: MsgType[t.name] for t in SendMsgType}
 
 
-def _ip4(ip):
+def _ip4(ip: str | None) -> bytes:
     """Dotted-quad string (None -> 0.0.0.0) -> 4 raw bytes."""
     return ipaddress.IPv4Address(ip or "0.0.0.0").packed
 
 
-def _ip4_str(raw):
+def _ip4_str(raw: bytes) -> str:
     """4 raw bytes -> dotted-quad string."""
     return str(ipaddress.IPv4Address(bytes(raw)))
 
 
-def _opt_text(v):
+def _opt_text(v: str | bytes) -> bytes:
     """Text-ish option value -> bytes (client-id arrives pre-encoded)."""
     return v if isinstance(v, bytes) else str(v).encode()
 
@@ -67,7 +69,7 @@ def _opt_text(v):
 # Outbound option encoders: option name -> (wire code, value encoder) for
 # exactly the options the keeper sends (dhcp_options uses these names; a received
 # frame's BootpFrame.options carries the names _OPT_DECODERS gives).
-_OPT_ENCODERS = {
+_OPT_ENCODERS: dict[str, tuple[DhcpOpt, Callable[[Any], bytes]]] = {
     DhcpOptName.MESSAGE_TYPE: (DhcpOpt.MESSAGE_TYPE, lambda v: bytes([_MTYPE_CODES[v]])),
     DhcpOptName.PARAM_REQ_LIST: (DhcpOpt.PARAM_REQ_LIST, bytes),   # list of option codes
     DhcpOptName.REQUESTED_ADDR: (DhcpOpt.REQUESTED_ADDR, _ip4),
@@ -78,17 +80,19 @@ _OPT_ENCODERS = {
 }
 
 
-def _encode_dhcp_options(options):
+def _encode_dhcp_options(options: Iterable[SendOption]) -> bytes:
     """An option list (name/value tuples + "end") -> the raw options field.
     A tuple whose name is an int is a raw (code, bytes) option, sent as is (the
     operator's Send Options). Options with a None value are dropped (a broadcast
     RELEASE carries no server-id); the end option is always appended."""
+    code: int
+    raw: bytes
     out = bytearray()
     for o in options:
         if not isinstance(o, tuple) or o[1] is None:
             continue   # the "end" marker (appended below) or a valueless option
         if isinstance(o[0], int):
-            code, raw = o
+            code, raw = o  # pyright: ignore[reportAssignmentType]
         else:
             code, encode = _OPT_ENCODERS[o[0]]
             raw = encode(o[1])
@@ -97,7 +101,8 @@ def _encode_dhcp_options(options):
     return bytes(out)
 
 
-def encode_bootp_request(chaddr, xid, ciaddr, flags, options, *, secs=0):  # pylint: disable=too-many-arguments
+def encode_bootp_request(chaddr: bytes, xid: int, ciaddr: str, flags: int,  # pylint: disable=too-many-arguments
+                         options: Iterable[SendOption], *, secs: int = 0) -> bytes:
     """A BOOTREQUEST payload: fixed BOOTP header + cookie + options, padded to
     the RFC 1542 minimum message size (some servers drop shorter ones). secs is
     clamped to the 16-bit field here, so a long exchange can never make the pack
@@ -113,14 +118,14 @@ def encode_bootp_request(chaddr, xid, ciaddr, flags, options, *, secs=0):  # pyl
     return payload.ljust(BOOTP_MIN_PAYLOAD, b"\x00")
 
 
-def option_problem(id_opts, send_opts):
+def option_problem(id_opts: Iterable[tuple[str, str | bytes]], send_opts: Iterable[tuple[int, bytes]]) -> "str | None":
     """Why the keeper's request options cannot go out as they are, or None: an
     identity option (vendor class, client-id, hostname) or a Send Option over 255
     bytes, a reserved code, or a code given twice (also against an identity
     option). The model refuses all of these on save, so this only catches a
     hand-edited config or one synced from another version. Messages name codes
     and sizes, never values."""
-    seen = set()
+    seen: set[int] = set()
     for name, value in id_opts:
         code, encode = _OPT_ENCODERS[name]
         if (size := len(encode(value))) > 255:
@@ -137,7 +142,8 @@ def option_problem(id_opts, send_opts):
     return None
 
 
-def largest_request_bytes(id_opts, send_opts, request_codes):
+def largest_request_bytes(id_opts: Iterable[tuple[str, str | bytes]], send_opts: Iterable[tuple[int, bytes]],
+                          request_codes: Iterable[int]) -> int:
     """The IP datagram size of the keeper's largest request: a REQUEST that
     carries every option it can (requested address and server identifier too)."""
     extra = [(DhcpOptName.REQUESTED_ADDR, "0.0.0.0"), (DhcpOptName.SERVER_ID, "0.0.0.0")]
@@ -145,7 +151,8 @@ def largest_request_bytes(id_opts, send_opts, request_codes):
     return IPV4_HDR_LEN + UDP_HDR_LEN + len(encode_bootp_request(b"\x00" * 6, 0, "0.0.0.0", 0, options))
 
 
-def request_options_report(id_opts, send_opts, request_codes):
+def request_options_report(id_opts: Sequence[tuple[str, str | bytes]], send_opts: Sequence[tuple[int, bytes]],
+                           request_codes: Iterable[int]) -> "tuple[str | None, int]":
     """(configuration problem or None, largest request size): an unusable request
     option (option_problem), or a request too large for one frame. The
     size is only measured for usable options (an option over 255 bytes cannot
@@ -159,7 +166,7 @@ def request_options_report(id_opts, send_opts, request_codes):
     return None, size
 
 
-def _inet_checksum(data):
+def _inet_checksum(data: bytes) -> int:
     """RFC 1071 ones-complement sum over 16-bit words (odd length zero-padded)."""
     if len(data) % 2:
         data += b"\x00"
@@ -169,7 +176,7 @@ def _inet_checksum(data):
     return ~total & 0xFFFF
 
 
-def encode_ipv4_udp(src, dst, sport, dport, payload):
+def encode_ipv4_udp(src: str, dst: str, sport: int, dport: int, payload: bytes) -> bytes:
     """An IPv4+UDP datagram around payload, checksums computed. A UDP checksum
     of 0 means "none sent", so a sum that works out to 0 transmits as 0xFFFF
     (RFC 768)."""
@@ -194,7 +201,7 @@ def encode_ipv4_udp(src, dst, sport, dport, payload):
     return ip_hdr + udp_hdr + payload
 
 
-def encode_ether(dst, src, ethertype, payload):
+def encode_ether(dst: str, src: str, ethertype: int, payload: bytes) -> bytes:
     """An Ethernet II frame."""
     return mac_to_bytes(dst) + mac_to_bytes(src) + ethertype.to_bytes(2, "big") + payload
 
@@ -205,21 +212,21 @@ _ARP_ETH_IPV4 = struct.pack("!HHBB", 1, ETHERTYPE_IPV4, 6, 4)
 ARP_PKT_LEN = 28             # a full Ethernet/IPv4 ARP packet (6-byte prefix + op + 2 MACs + 2 IPs)
 
 
-def encode_arp_request(sender_mac, sender_ip, target_ip):
+def encode_arp_request(sender_mac: str, sender_ip: str, target_ip: str) -> bytes:
     """An ARP who-has target_ip tell sender_ip from sender_mac (the nudge
     frame; the shaping rationale lives at the ArpNudge call site)."""
     return (_ARP_ETH_IPV4 + struct.pack("!H", ArpOp.REQUEST)
             + mac_to_bytes(sender_mac) + _ip4(sender_ip) + mac_to_bytes(ETHER_ZERO) + _ip4(target_ip))
 
 
-def _u32(v):
+def _u32(v: bytes) -> int:
     """4-byte big-endian option value -> int (a shorter value is malformed)."""
     if len(v) < 4:
         raise ValueError("short integer option")
     return int.from_bytes(v[:4], "big")
 
 
-def _first_ip(v):
+def _first_ip(v: bytes) -> str:
     """First IPv4 address in an option value (option 3 may list several)."""
     if len(v) < 4:
         raise ValueError("short address option")
@@ -229,7 +236,7 @@ def _first_ip(v):
 # Inbound option decoders: wire code -> (option name, value decoder) for
 # exactly the options parse_reply acts on; everything else is skipped unread
 # (untrusted input, narrow surface).
-_OPT_DECODERS = {
+_OPT_DECODERS: dict[int, tuple[DhcpOptName, Callable[[bytes], ReplyOptionValue]]] = {
     DhcpOpt.SUBNET_MASK: (DhcpOptName.SUBNET_MASK, _first_ip),
     DhcpOpt.ROUTER: (DhcpOptName.ROUTER, _first_ip),
     DhcpOpt.LEASE_TIME: (DhcpOptName.LEASE_TIME, _u32),
@@ -241,7 +248,7 @@ _OPT_DECODERS = {
 }
 
 
-def _decode_dhcp_options(data):
+def _decode_dhcp_options(data: bytes) -> list[FrameOption]:
     """Bounds-checked TLV walk over the options field of an untrusted reply.
     Unknown options are skipped without decoding; any truncation ends the walk
     with what was parsed so far. Never raises on malformed input.
@@ -251,7 +258,7 @@ def _decode_dhcp_options(data):
     request list is its own six codes plus whatever Request Options the operator
     adds, so a reply normally fits the options field with room to spare and no
     server the keeper talks to is expected to overload."""
-    options = []
+    options: list[FrameOption] = []
     pos = 0
     while pos < len(data):
         code = data[pos]
@@ -278,7 +285,7 @@ def _decode_dhcp_options(data):
     return options
 
 
-def decode_arp(pkt) -> "ArpFrame | None":
+def decode_arp(pkt: bytes) -> "ArpFrame | None":
     """Raw ARP payload -> ArpFrame, or None unless it is a well-formed
     Ethernet/IPv4 ARP."""
     if len(pkt) < ARP_PKT_LEN or not pkt.startswith(_ARP_ETH_IPV4):
@@ -288,7 +295,7 @@ def decode_arp(pkt) -> "ArpFrame | None":
     return ArpFrame(int.from_bytes(pkt[6:8], "big"), _ip4_str(pkt[14:18]), _ip4_str(pkt[24:28]))
 
 
-def decode_ipv4_bootp(pkt) -> "BootpFrame | None":
+def decode_ipv4_bootp(pkt: bytes) -> "BootpFrame | None":
     """Raw IPv4 payload of an Ethernet frame -> BootpFrame, or None unless it
     is an unfragmented UDP datagram carrying a plausible BOOTP message with
     the DHCP cookie. Every bound is checked (untrusted WAN input)."""
@@ -329,7 +336,7 @@ def decode_ipv4_bootp(pkt) -> "BootpFrame | None":
                                if op == BootpOp.REPLY else []))
 
 
-def ether_payload(frame) -> "tuple[int, bytes] | None":
+def ether_payload(frame: bytes) -> "tuple[int, bytes] | None":
     """Split a captured Ethernet frame into (ethertype, payload), or None for
     a runt frame or a rejected tag.
 
@@ -451,12 +458,12 @@ BPF_FILTER = (
 )
 
 
-def _bpf_align(nbytes):
+def _bpf_align(nbytes: int) -> int:
     """Round a record length up to the BPF record alignment (sizeof(long))."""
     return (nbytes + BPF_ALIGNMENT - 1) & ~(BPF_ALIGNMENT - 1)
 
 
-def bpf_frames(data):
+def bpf_frames(data: bytes) -> Iterator[bytes]:
     """Yield each captured Ethernet frame from a raw BPF read buffer.
 
     One read(2) can return several packets back to back, each prefixed by a

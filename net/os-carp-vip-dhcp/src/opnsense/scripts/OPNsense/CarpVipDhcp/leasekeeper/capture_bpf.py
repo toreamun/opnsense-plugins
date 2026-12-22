@@ -11,6 +11,7 @@ import os
 import select
 import struct
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,7 +26,7 @@ from .codec import (BIOCGBLEN, BIOCGDLT, BIOCIMMEDIATE, BIOCPROMISC, BIOCSETF,
                     encode_arp_request, encode_bootp_request, encode_ether,
                     encode_ipv4_udp, ether_payload)
 from .util import RateLimit
-from .wire import deliver_guarded
+from .wire import ArpFrame, BootpFrame, DhcpSend, deliver_guarded
 
 LOG = logging.getLogger(LOGGER_NAME)
 
@@ -76,17 +77,18 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
     back off the shared instance, so a concurrent restart's _configure cannot
     disturb a still-running old reader."""
 
-    def __init__(self, iface, promisc, on_bootp, on_arp, vlan_pcp=0):
+    def __init__(self, iface: str, promisc: bool, on_bootp: Callable[[BootpFrame], object],
+                 on_arp: Callable[[ArpFrame], object], vlan_pcp: int = 0) -> None:
         self.iface = iface
         self.promisc = promisc
         self.vlan_pcp = vlan_pcp
 
         # Why the VLAN priority could not be set on the current descriptor (an errno
         # name), or None. Set by _configure on the main thread, read by the heartbeat.
-        self.vlan_pcp_error = None
+        self.vlan_pcp_error: str | None = None
         self._on_bootp = on_bootp
         self._on_arp = on_arp
-        self._gen = None               # the current _ReaderGeneration, or None when stopped
+        self._gen: _ReaderGeneration | None = None   # the current _ReaderGeneration, or None when stopped
 
         # Throttle the decode-error line: a bug the untrusted input can trigger
         # must not churn the log.
@@ -101,7 +103,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
             return "no fcntl module on this platform (the bpf backend is FreeBSD-only)"
         return None
 
-    def start(self):
+    def start(self) -> bool:
         """(Re)open /dev/bpf, bind + filter it to the interface, and start the
         reader thread. Returns False on any failure (the caller retries)."""
         reason = self.unavailable_reason()
@@ -139,7 +141,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         thread.start()
         return True
 
-    def _configure(self, fd):
+    def _configure(self, fd: int) -> int:
         """Bind, tune and filter a fresh bpf descriptor; returns the kernel
         buffer size (BIOCGBLEN) the reader must request per read(2).
 
@@ -184,7 +186,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         # bpf read(2) calls must request exactly the kernel buffer size.
         return struct.unpack("I", fcntl.ioctl(fd, BIOCGBLEN, b"\x00" * 4))[0]
 
-    def _set_vlan_pcp(self, fd):
+    def _set_vlan_pcp(self, fd: int) -> None:
         """Have the kernel put the 802.1p priority (PCP) on every frame written to
         this descriptor, DHCP and ARP alike. 0 sets nothing: the VLAN device's own
         priority applies, as with bpf's own default. Outside a vlan(4) interface the
@@ -201,7 +203,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
                           "without it", self.vlan_pcp, self.iface, e)
         self.vlan_pcp_error = error
 
-    def stop(self):
+    def stop(self) -> None:
         """Ask the current reader to exit and wait briefly for it. The reader
         closes its own fd, so stop() only signals and joins; a reader still
         alive after the join (stuck in a slow callback) is left to exit on its
@@ -222,11 +224,11 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
                 LOG.warning("bpf reader did not exit within %ss -- leaving it to "
                             "finish; its fd is not reused", THREAD_JOIN_TIMEOUT)
 
-    def alive(self):
+    def alive(self) -> bool:
         """True while the descriptor is open and the reader thread runs."""
         return self._gen is not None and self._gen.thread.is_alive()
 
-    def _read_loop(self, fd, wake_reader, stop_event, buflen):
+    def _read_loop(self, fd: int, wake_reader: int, stop_event: threading.Event, buflen: int) -> None:
         """Reader thread: block in select() on the bpf fd and the wake pipe;
         stop() writes to the pipe to end the wait. Owns fd and wake_reader and
         closes both on exit, so the fd's lifetime ends exactly when this thread
@@ -255,7 +257,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
                 with contextlib.suppress(OSError):
                     os.close(owned_fd)
 
-    def _dispatch(self, frame):
+    def _dispatch(self, frame: bytes) -> None:
         """Decode one captured Ethernet frame and route it by ethertype to the
         keeper callback (via deliver_guarded, so a handler failure is labelled as
         such); an 802.1Q priority tag is stripped first (see ether_payload).
@@ -274,13 +276,13 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         except Exception as e:  # pylint: disable=broad-exception-caught
             # The decoders bounds-check untrusted bytes and return None for a malformed
             # frame: whatever escapes them is a bug, which may hit every frame.
-            self._decode_errs.emit(LOG.warning, "bpf frame decode error -- dropping this frame: %s", e,
-                                   exc_info=True)
+            self._decode_errs.emit(  # pyright: ignore[reportUnknownMemberType]
+                LOG.warning, "bpf frame decode error -- dropping this frame: %s", e, exc_info=True)
             return
 
         deliver_guarded(handler, decoded)
 
-    def _write(self, frame):
+    def _write(self, frame: bytes) -> None:
         """Inject one raw Ethernet frame on the interface. Main-thread only (the
         capture thread never sends), so reading self._gen needs no lock."""
         gen = self._gen
@@ -288,13 +290,13 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
             raise OSError("bpf capture not started")
         os.write(gen.fd, frame)
 
-    def send_dhcp(self, msg):
+    def send_dhcp(self, msg: DhcpSend) -> None:
         """Broadcast one DHCP client message (a DhcpSend) as raw encoded frames."""
         payload = encode_bootp_request(msg.chaddr, msg.xid, msg.ciaddr, msg.flags, msg.options, secs=msg.secs)
         dgram = encode_ipv4_udp(msg.ip_src, msg.ip_dst, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, payload)
         self._write(encode_ether(ETHER_BROADCAST, msg.eth_src, ETHERTYPE_IPV4, dgram))
 
-    def send_arp_request(self, sender_mac, sender_ip, target_ip):
+    def send_arp_request(self, sender_mac: str, sender_ip: str, target_ip: str) -> None:
         """Broadcast an ARP who-has target_ip tell sender_ip from sender_mac."""
         frame = encode_ether(ETHER_BROADCAST, sender_mac, ETHERTYPE_ARP,
                              encode_arp_request(sender_mac, sender_ip, target_ip))

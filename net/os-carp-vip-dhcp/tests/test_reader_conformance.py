@@ -1,12 +1,12 @@
 """Conformance between the shell and Python keeper.conf readers.
 
 keeperconf.sh (sourced by the rc.d service and the CARP status hook) is the shell
-counterpart of keeperconf.keeper_records. A shared parser already means the two
+counterpart of keeperconf.read_keeper_records. A shared parser already means the two
 shell consumers cannot drift from each other; this pins that the shell parser
 extracts the same field split the Python reader does, field for field, so a
 future edit to one that misses the other is caught.
 
-Scope: this compares the field splitter only. keeper_records additionally strips
+Scope: this compares the field splitter only. read_keeper_records additionally strips
 the line, skips blank/comment lines and requires a request; those behaviours live
 in the shell CALLERS (rc.d, the CARP hook), not in carpvipdhcp_parse_line, so they
 are out of scope here (the fixtures are clean single records). Runs only where a
@@ -76,10 +76,10 @@ def _sh_parse(line):
                     reason="no POSIX sh (dev box); the shell parser is validated under CI")
 @pytest.mark.parametrize("line", _FIXTURES)
 def test_sh_reader_matches_python(tmp_path, line):
-    from keeperconf import keeper_records  # pylint: disable=import-outside-toplevel
+    from keeperconf import read_keeper_records  # pylint: disable=import-outside-toplevel
     conf = tmp_path / "keeper.conf"
     conf.write_text(line + "\n")
-    records = list(keeper_records(str(conf)))
+    records = list(read_keeper_records(str(conf)))
     assert len(records) == 1
     py = records[0]
     sh = _sh_parse(line)

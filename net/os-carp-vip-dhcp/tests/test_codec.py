@@ -17,9 +17,9 @@ def _bootp_reply(lk, *, op=2, xid=0x1234, yiaddr="100.64.4.7", giaddr="0.0.0.0",
                  chaddr=CHADDR, options=b"", cookie=None):
     """A raw BOOTP reply payload: fixed header + magic cookie + options."""
     hdr = struct.pack("!4BIHH", op, 1, 6, 0, xid, 0, 0)
-    hdr += lk._ip4("0.0.0.0") + lk._ip4(yiaddr) + lk._ip4("0.0.0.0") + lk._ip4(giaddr)
+    hdr += lk._ip4_bytes("0.0.0.0") + lk._ip4_bytes(yiaddr) + lk._ip4_bytes("0.0.0.0") + lk._ip4_bytes(giaddr)
     hdr += chaddr.ljust(16, b"\x00") + b"\x00" * 192
-    return hdr + (lk.DHCP_MAGIC if cookie is None else cookie) + bytes(options)
+    return hdr + (lk.DHCP_MAGIC_COOKIE if cookie is None else cookie) + bytes(options)
 
 
 def _ack_options(lk):
@@ -67,12 +67,12 @@ def test_encode_dhcp_options_identity_options(lk):
 def test_encode_bootp_request_layout(lk):
     payload = lk.encode_bootp_request(CHADDR, 0x11223344, "0.0.0.0", lk.BROADCAST_FLAG,
                                       [("message-type", "discover"), "end"])
-    assert len(payload) == lk.BOOTP_MIN_PAYLOAD          # padded to the RFC 1542 minimum
+    assert len(payload) == lk.BOOTP_MIN_MSG_LEN          # padded to the RFC 1542 minimum
     assert payload[0] == 1 and payload[1] == 1 and payload[2] == 6   # BOOTREQUEST, Ethernet, hlen 6
     assert payload[4:8] == b"\x11\x22\x33\x44"           # xid, network order
     assert struct.unpack("!H", payload[10:12])[0] == lk.BROADCAST_FLAG
     assert payload[28:44] == CHADDR.ljust(16, b"\x00")   # chaddr field, zero-padded
-    assert payload[lk.BOOTP_HDR_LEN:lk.BOOTP_HDR_LEN + 4] == lk.DHCP_MAGIC
+    assert payload[lk.BOOTP_HDR_LEN:lk.BOOTP_HDR_LEN + 4] == lk.DHCP_MAGIC_COOKIE
     assert payload[lk.BOOTP_HDR_LEN + 4:lk.BOOTP_HDR_LEN + 8] == bytes([53, 1, 1, 255])
 
 
@@ -147,7 +147,7 @@ def test_decode_dhcp_options_truncations_never_raise(lk):
 
 
 def test_decode_dhcp_options_message_stays_bytes(lk):
-    # option 56 arrives as bytes; msg_text does the decoding later.
+    # option 56 arrives as bytes; sanitize_message does the decoding later.
     assert lk._decode_dhcp_options(bytes([56, 4]) + b"nope") == [("message", b"nope")]
 
 
@@ -238,7 +238,7 @@ def test_decode_ipv4_bootp_drops_a_reply_that_ends_inside_the_magic_cookie(lk, c
 # ---- the BPF capture-buffer walk ----
 
 def _bpf_record(lk, frame):
-    hdr = struct.pack("=16xIIH", len(frame), len(frame), lk.BPF_HDR_FIXED)
+    hdr = struct.pack("=16xIIH", len(frame), len(frame), lk.BPF_HDR_FIXED_LEN)
     record = hdr + frame
     pad = -len(record) % lk.BPF_ALIGNMENT
     return record + b"\x00" * pad
@@ -252,7 +252,7 @@ def test_bpf_frames_walks_records(lk):
 
 def test_bpf_frames_stops_on_malformed(lk):
     good = _bpf_record(lk, b"good-frame")
-    truncated = struct.pack("=16xIIH", 4096, 4096, lk.BPF_HDR_FIXED) + b"tiny"
+    truncated = struct.pack("=16xIIH", 4096, 4096, lk.BPF_HDR_FIXED_LEN) + b"tiny"
     assert list(lk.bpf_frames(good + truncated)) == [b"good-frame"]
     assert not list(lk.bpf_frames(b"\x00" * 10))                    # shorter than a header
     bad_hdrlen = struct.pack("=16xIIH", 4, 4, 2) + b"\x00" * 8
@@ -271,7 +271,7 @@ def _bpf_capture(lk):
 def _arp_reply_frame(lk):
     """A gateway's untagged is-at reply (100.64.4.1 -> our 100.64.4.7)."""
     return lk.encode_ether(lk.ETHER_BROADCAST, CHADDR_STR, lk.ETHERTYPE_ARP,
-                           lk._ARP_ETH_IPV4 + struct.pack("!H", lk.ArpOp.REPLY) + CHADDR
+                           lk._ARP_ETH_IPV4_PREFIX + struct.pack("!H", lk.ArpOp.REPLY) + CHADDR
                            + bytes([100, 64, 4, 1]) + b"\x00" * 6 + bytes([100, 64, 4, 7]))
 
 
@@ -304,24 +304,24 @@ def test_bpf_dispatch_routes_by_ethertype(lk):
 
 def test_ether_payload_strips_only_a_priority_tag(lk):
     dhcp = _dhcp_reply_frame(lk)
-    untagged = lk.ether_payload(dhcp)
+    untagged = lk.decode_ether(dhcp)
     assert untagged == (lk.ETHERTYPE_IPV4, dhcp[14:])
 
     # VID 0 with any priority (PCP) is priority-only per 802.1Q: strip, same result.
-    assert lk.ether_payload(_tagged(dhcp, vid=0, pcp=5)) == untagged
-    assert lk.ether_payload(_tagged(dhcp, vid=0, pcp=0)) == untagged
+    assert lk.decode_ether(_tagged(dhcp, vid=0, pcp=5)) == untagged
+    assert lk.decode_ether(_tagged(dhcp, vid=0, pcp=0)) == untagged
 
     # A real VLAN membership is not ours (even VID 1, and the top of the range).
-    assert lk.ether_payload(_tagged(dhcp, vid=1)) is None
-    assert lk.ether_payload(_tagged(dhcp, vid=4095, pcp=7)) is None
+    assert lk.decode_ether(_tagged(dhcp, vid=1)) is None
+    assert lk.decode_ether(_tagged(dhcp, vid=4095, pcp=7)) is None
 
     # Truncated inside the tag / runt: dropped, not raised.
-    assert lk.ether_payload(_tagged(dhcp)[:17]) is None
-    assert lk.ether_payload(dhcp[:13]) is None
+    assert lk.decode_ether(_tagged(dhcp)[:17]) is None
+    assert lk.decode_ether(dhcp[:13]) is None
 
     # QinQ TPIDs are stacked tags, never a priority tag: rejected even with VID 0.
-    assert lk.ether_payload(_tagged(dhcp, tpid=0x88A8)) is None
-    assert lk.ether_payload(_tagged(dhcp, tpid=0x9100)) is None
+    assert lk.decode_ether(_tagged(dhcp, tpid=0x88A8)) is None
+    assert lk.decode_ether(_tagged(dhcp, tpid=0x9100)) is None
 
 
 def test_bpf_dispatch_drops_rejected_tags_quietly(lk, caplog):
@@ -339,7 +339,7 @@ def test_bpf_send_dhcp_round_trips(lk):
     # What send_dhcp writes must decode back through our own defensive parser:
     # broadcast Ethernet/IP framing, the right ports, and the option list intact.
     cap, frames = _bpf_capture(lk)
-    cap.send_dhcp(lk.DhcpSend(
+    cap.send_dhcp(lk.OutboundDhcpMessage(
         eth_src="00:00:5e:00:01:fe", ip_src="0.0.0.0", ip_dst="255.255.255.255",
         chaddr=CHADDR, xid=0xABCD, ciaddr="0.0.0.0", flags=lk.BROADCAST_FLAG,
         options=[("message-type", "discover"), ("requested_addr", "100.64.4.7"), "end"]))
@@ -357,7 +357,7 @@ def test_bpf_send_arp_pads_to_min_frame(lk):
     cap, frames = _bpf_capture(lk)
     cap.send_arp_request("00:00:5e:00:01:fe", "100.64.4.7", "100.64.4.1")
     frame = frames["sent"][0]
-    assert len(frame) == lk.ETHER_MIN_FRAME
+    assert len(frame) == lk.ETHER_MIN_FRAME_LEN
     assert lk.decode_arp(frame[14:]) == lk.ArpFrame(1, "100.64.4.7", "100.64.4.1")
 
 
@@ -365,7 +365,7 @@ def test_bpf_filter_program_shape(lk):
     # The embedded opcode table must be a plausible classic-BPF program:
     # 4-field instructions ending in the two return statements tcpdump emits,
     # and every conditional jump landing inside the program.
-    prog = lk.BPF_FILTER
+    prog = lk.CAPTURE_FILTER_BPF
     assert all(len(insn) == 4 for insn in prog)
     assert prog[-2][0] == 0x6 and prog[-1][0] == 0x6
     assert prog[-2][3] == 262144                          # accept: tcpdump's default snap length
@@ -406,12 +406,12 @@ def _run_bpf(program, pkt):
 
 
 def test_bpf_filter_accepts_dhcp_and_arp_replies_untagged_or_vid0(lk):
-    accept = lk.BPF_FILTER[-2][3]
+    accept = lk.CAPTURE_FILTER_BPF[-2][3]
     for frame in (_dhcp_reply_frame(lk),                          # server -> client broadcast
                   _dhcp_reply_frame(lk, sport=68, dport=67),      # client -> server (our own sends)
                   _arp_reply_frame(lk)):
-        assert _run_bpf(lk.BPF_FILTER, frame) == accept
-        assert _run_bpf(lk.BPF_FILTER, _tagged(frame, vid=0, pcp=7)) == accept   # priority tag
+        assert _run_bpf(lk.CAPTURE_FILTER_BPF, frame) == accept
+        assert _run_bpf(lk.CAPTURE_FILTER_BPF, _tagged(frame, vid=0, pcp=7)) == accept  # priority tag
 
 
 def test_bpf_filter_drops_other_vlans_and_other_traffic(lk):
@@ -426,13 +426,13 @@ def test_bpf_filter_drops_other_vlans_and_other_traffic(lk):
     for frame in (_dhcp_reply_frame(lk, sport=53, dport=53),      # UDP, not DHCP ports
                   bytes(tcp), bytes(fragment), bytes(arp_request),
                   b"\x00" * 12 + b"\x08\x00"):                    # runt IPv4
-        assert _run_bpf(lk.BPF_FILTER, frame) == 0
-        assert _run_bpf(lk.BPF_FILTER, _tagged(frame, vid=0)) == 0        # tagging does not help
+        assert _run_bpf(lk.CAPTURE_FILTER_BPF, frame) == 0
+        assert _run_bpf(lk.CAPTURE_FILTER_BPF, _tagged(frame, vid=0)) == 0  # tagging does not help
 
     for frame in (dhcp, arp):
-        assert _run_bpf(lk.BPF_FILTER, _tagged(frame, vid=1)) == 0        # a real VLAN's traffic
-        assert _run_bpf(lk.BPF_FILTER, _tagged(frame, vid=4095, pcp=7)) == 0
-        assert _run_bpf(lk.BPF_FILTER, _tagged(frame)[:17]) == 0          # cut inside the tag
+        assert _run_bpf(lk.CAPTURE_FILTER_BPF, _tagged(frame, vid=1)) == 0  # a real VLAN's traffic
+        assert _run_bpf(lk.CAPTURE_FILTER_BPF, _tagged(frame, vid=4095, pcp=7)) == 0
+        assert _run_bpf(lk.CAPTURE_FILTER_BPF, _tagged(frame)[:17]) == 0  # cut inside the tag
 
 
 # ---- BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): carried, and clamped to 16 bits ----

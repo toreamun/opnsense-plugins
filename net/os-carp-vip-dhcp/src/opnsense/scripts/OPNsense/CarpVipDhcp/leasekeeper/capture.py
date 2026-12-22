@@ -6,7 +6,7 @@ keeper is typed against the shape it drives rather than a concrete class.
 """
 from typing import Protocol
 
-from .wire import DhcpSend
+from .wire import OutboundDhcpMessage
 
 
 class Capture(Protocol):
@@ -31,8 +31,8 @@ class Capture(Protocol):
 
     def stop(self) -> None: ...
 
-    def alive(self) -> bool: ...
+    def is_alive(self) -> bool: ...
 
-    def send_dhcp(self, msg: DhcpSend) -> None: ...
+    def send_dhcp(self, msg: OutboundDhcpMessage) -> None: ...
 
     def send_arp_request(self, sender_mac: str, sender_ip: str, target_ip: str) -> None: ...

@@ -11,7 +11,7 @@ import types
 from dataclasses import dataclass, field
 
 from leasekeeper.route import RouteCommand
-from leasekeeper.vmac import _parse_config
+from leasekeeper.vmac import _parse_getconfig
 
 
 GW = "198.51.100.1"
@@ -62,7 +62,7 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
                 return _reply(1, "", "netstat: routing table unavailable")
             return _reply(0, self._netstat_body())
         if prog.endswith("ifconfig"):
-            # Only syscmd.iface_inet (for the backup egress) shells ifconfig here, always as
+            # Only syscmd.iface_ipv4 (for the backup egress) shells ifconfig here, always as
             # `ifconfig -f inet:cidr <iface> inet` -> iface is the token before "inet".
             iface = cmd[cmd.index("inet") - 1] if "inet" in cmd else cmd[-1]
             return self._ifconfig(iface)
@@ -159,7 +159,7 @@ class NgKnobs:
 @dataclass
 class NgNode:
     """One netgraph node: its type, its hooks {local: (peer name, peer type, peer
-    hook)}, a patch node's config (vmac._parse_config shape), its stats, and its
+    hook)}, a patch node's config (vmac._parse_getconfig shape), its stats, and its
     netgraph ID (0 until FakeNgctl first shows it; kept across a rename)."""
     type: str
     hooks: dict = field(default_factory=dict)
@@ -338,7 +338,7 @@ class FakeNgctl:
             return False                # the name is taken: the unnamed node stays on upper
         node = self.nodes.pop(peer)
         self.nodes[words[2]] = node
-        for p, _t, ph in node.hooks.values():
+        for p, _target, ph in node.hooks.values():
             self.nodes[p].hooks[ph] = (words[2], "patch", self.nodes[p].hooks[ph][2])
         return True
 
@@ -353,5 +353,5 @@ class FakeNgctl:
         node = self.nodes.get(words[1].rstrip(":"))
         if node is None or words[2] != "setconfig":
             return False
-        node.config = _parse_config(" ".join(words[3:]))
+        node.config = _parse_getconfig(" ".join(words[3:]))
         return True

@@ -90,11 +90,11 @@ LOG = logging.getLogger(LOGGER_NAME)
 # entry point, not DHCP protocol or a daemon tunable, so it lives here with its
 # only consumer rather than in the shared constants module.
 LOG_MAX_BYTES = 512 * 1024
-LOG_BACKUPS = 3
+LOG_BACKUP_COUNT = 3
 
 # keeper.conf keys and the argparse destinations they fill (template keys; see
 # keeperconf.py). "demote" is read only by the CARP status hook and status.py.
-_CONF_VALUES = {
+_CONF_VALUE_DESTS = {
     "request": "request_ip",
     "iface": "iface",
     "chaddr": "chaddr",
@@ -116,7 +116,7 @@ _CONF_VALUES = {
     "wangw": "wan_gateway",
     "minlease": "min_lease_time",
 }
-_CONF_FLAGS = {
+_CONF_FLAG_DESTS = {
     "follow": "follow",
     "arplistenpromisc": "arp_listen_promisc",
     "backupegress": "backup_egress",
@@ -128,7 +128,7 @@ VLAN_PCP_VALUES = range(8)
 
 # The integer record fields: destination -> (what it is, its valid values or None for
 # any integer, what an invalid value leaves).
-_CONF_INTS = {
+_CONF_INT_RULES = {
     "arp_nudge": ("ARP nudge interval", None, "the nudge stays off"),
     "vlan_pcp": ("VLAN priority", VLAN_PCP_VALUES, "no VLAN priority is set"),
     "vip_bits": ("VIP prefix length", range(1, 33), "the prefix is not followed"),
@@ -172,10 +172,10 @@ def acquire_pidfile(path):
                 # that will not self-heal), exit instead of spinning the
                 # create/unlink loop forever with no log.
                 LOG.error("cannot remove stale pidfile %s: %s -- exiting", path, e)
-                sys.exit(ExitCode.PIDFILE)
+                sys.exit(ExitCode.PIDFILE_ERROR)
         except OSError as e:
             LOG.critical("cannot write pidfile %s: %s -- exiting", path, e)
-            sys.exit(ExitCode.PIDFILE)
+            sys.exit(ExitCode.PIDFILE_ERROR)
 
 
 def _split_prefixes(raw):
@@ -205,7 +205,7 @@ def _dhcp_option_settings(args):
 
 def _find_record(conf, keeper_id):
     """This keeper's keeper.conf record, or None when the file has no line for it."""
-    for record in keeperconf.keeper_records(conf):
+    for record in keeperconf.read_keeper_records(conf):
         if keeperconf.keeper_id(record["request"]) == keeper_id:
             return record
     return None
@@ -228,20 +228,20 @@ def _iface_has_other_keeper(args):
     if not args.conf:
         return False
     return any(r.get("iface") == args.iface and keeperconf.keeper_id(r["request"]) != args.keeper_id
-               for r in keeperconf.keeper_records(args.conf))
+               for r in keeperconf.read_keeper_records(args.conf))
 
 
 def _record_defaults(record):
     """Parser defaults from a keeper.conf record, so an option given on the command
     line still wins. An empty field means "not set" in keeper.conf and leaves the
     parser default; a flag field turns the flag on only when it is "1". An integer
-    field (_CONF_INTS) that is not a number or is out of range (only reachable via a
+    field (_CONF_INT_RULES) that is not a number or is out of range (only reachable via a
     hand-edited config.xml) is dropped with a warning, so its option keeps its
     default instead of argparse exiting 2 into a daemon(8) -r crash loop."""
-    defaults = {dest: record[key] for key, dest in _CONF_VALUES.items() if record.get(key)}
-    defaults.update({dest: True for key, dest in _CONF_FLAGS.items() if record.get(key) == "1"})
+    defaults = {dest: record[key] for key, dest in _CONF_VALUE_DESTS.items() if record.get(key)}
+    defaults.update({dest: True for key, dest in _CONF_FLAG_DESTS.items() if record.get(key) == "1"})
 
-    for dest, (what, allowed, consequence) in _CONF_INTS.items():
+    for dest, (what, allowed, consequence) in _CONF_INT_RULES.items():
         if dest not in defaults:
             continue
         try:
@@ -264,7 +264,7 @@ def _build_arg_parser():
                     help="filesystem-safe id of the keeper.conf record to use (the request IP)")
 
     # --iface and --chaddr are required, but may come from the keeper.conf record;
-    # _settings() checks them once the record is applied.
+    # _load_settings() checks them once the record is applied.
     ap.add_argument("--iface", default=None)
     ap.add_argument("--chaddr", default=None)
     ap.add_argument("--request", dest="request_ip", default=None)
@@ -313,7 +313,7 @@ def _build_arg_parser():
     ap.add_argument("--capture-backend", help=argparse.SUPPRESS)
 
     # No argparse `choices` on the two enum args below: an unrecognised value is
-    # coerced to a safe default with a warning in _settings() (see DefaultRouteMode /
+    # coerced to a safe default with a warning in _load_settings() (see DefaultRouteMode /
     # BackupEgressForm .coerce), not rejected with exit 2 -- which daemon(8) -r
     # would turn into a crash loop. The keeper.conf record carries any string.
     ap.add_argument("--default-route-mode", default=DefaultRouteMode.OFF.value,
@@ -350,7 +350,7 @@ def _setup_logging(logfile):
     logfile_error = None
     if logfile:
         try:
-            handlers.append(RotatingFileHandler(logfile, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS))
+            handlers.append(RotatingFileHandler(logfile, maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUP_COUNT))
         except OSError as e:
             # No log sink is configured yet, so stash the reason and emit it
             # once logging is up -- otherwise a bad --logfile (unwritable dir,
@@ -364,11 +364,11 @@ def _setup_logging(logfile):
                     logfile, logfile_error)
 
 
-def _settings():
+def _load_settings():
     """Parse the command line and set up logging. With --conf/--keeper-id, this
     keeper's keeper.conf record becomes the parser defaults and the command line is
     parsed again; the free-string enum values are then coerced now that logging is
-    up. Returns the settings; exits the process (ExitCode.CONFIG, or NO_RECORD when the record
+    up. Returns the settings; exits the process (ExitCode.CONFIG_ERROR, or NO_RECORD when the record
     is missing) when the daemon cannot start."""
     parser = _build_arg_parser()
     args = parser.parse_args()
@@ -376,7 +376,7 @@ def _settings():
 
     if bool(args.conf) != bool(args.keeper_id):
         LOG.critical("--conf and --keeper-id must be given together -- the lease keeper cannot start")
-        sys.exit(ExitCode.CONFIG)
+        sys.exit(ExitCode.CONFIG_ERROR)
     if args.conf:
         record = _find_record(args.conf, args.keeper_id)
         if record is None:
@@ -391,18 +391,18 @@ def _settings():
 
     if not args.iface or not args.chaddr:
         LOG.critical("no interface or client MAC (chaddr) given -- the lease keeper cannot start")
-        sys.exit(ExitCode.CONFIG)
+        sys.exit(ExitCode.CONFIG_ERROR)
     return args
 
 
-def _clean_up_after_a_predecessor(args, vmac_egress, backup_egress_config):
+def _clean_up_predecessor_leftovers(args, vmac_egress, backup_egress_config):
     """Fail-stop: a crashed predecessor (backend now missing, or a bad arg) may have
     left a default in the FIB, still redistributed by FRR, and its source-MAC graph.
     Drop them here -- pure route(8) and ngctl, no capture backend. Not for --once."""
     # The gate (a master keeps its default, a backup withdraws; probe only when the
     # mode acts) lives in withdraw_unless_master. Skipped without a vhid.
     if args.vhid:
-        # args.default_route_mode is already coerced (in _settings), so both reconcilers
+        # args.default_route_mode is already coerced (in _load_settings), so both reconcilers
         # take it verbatim; the backup set is cleaned before the 0/0 withdraw inside
         # withdraw_unless_master, the one sequence that spans the two reconcilers.
         withdraw_unless_master(
@@ -414,36 +414,36 @@ def _clean_up_after_a_predecessor(args, vmac_egress, backup_egress_config):
     # builds, but a predecessor's node may be there): a crashed predecessor's graph is
     # kept only on a confirmed master of a config the option can serve; off, only a
     # leftover node of ours is removed.
-    vmac_egress.teardown_unless_master(lambda: probe_carp_master(args.iface, args.vhid), leftover=True)
+    vmac_egress.teardown_unless_master(lambda: probe_carp_master(args.iface, args.vhid), remove_leftover=True)
 
 
-def _handle_signals(keeper):
+def _install_signal_handlers(keeper):
     """Stop on SIGINT/SIGTERM, nudge on SIGUSR1, recheck the CARP role on SIGUSR2. The
     handlers only set a flag on the keeper -- no logging or other non-async-signal-safe
     work; set_wakeup_fd (armed by main) wakes the loop at once."""
-    def _sig(*_):
+    def _sig_stop(*_):
         keeper.request_stop()   # run() logs "stopped" when it exits
-    signal.signal(signal.SIGINT, _sig)
-    signal.signal(signal.SIGTERM, _sig)
+    signal.signal(signal.SIGINT, _sig_stop)
+    signal.signal(signal.SIGTERM, _sig_stop)
 
     # SIGUSR1/SIGUSR2 are POSIX-only (the daemon runs on FreeBSD); access them
     # dynamically so a non-POSIX static-analysis host neither errors nor needs a
     # suppression that is then flagged as useless where the attributes do exist
     # (ruff's B009 asks for the direct access this avoids, hence its noqa).
-    def _sig_arp_nudge(*_):
+    def _sig_nudge(*_):
         # Operator-requested immediate ARP nudge (configd action / kill -USR1).
         keeper.request_nudge()
-    signal.signal(getattr(signal, "SIGUSR1"), _sig_arp_nudge)  # noqa: B009
+    signal.signal(getattr(signal, "SIGUSR1"), _sig_nudge)      # noqa: B009
 
-    def _sig_carp(*_):
+    def _sig_role_recheck(*_):
         # CARP transition (rc.syshook.d/carp/50-carpvipdhcp sends SIGUSR2).
         keeper.request_role_recheck()
-    signal.signal(getattr(signal, "SIGUSR2"), _sig_carp)  # noqa: B009
+    signal.signal(getattr(signal, "SIGUSR2"), _sig_role_recheck)  # noqa: B009
 
 
 def main():
     """CLI entry point: parse args, wire up the Keeper and signals, run."""
-    args = _settings()
+    args = _load_settings()
 
     # Single-instance guard BEFORE any FIB mutation: the startup fail-stop withdraw
     # below deletes a default, so a duplicate start (pidfile held by the live owner)
@@ -463,30 +463,30 @@ def main():
             enabled=args.backup_egress,
             form=args.backup_egress_form,
             gateway=args.backup_egress_gateway or None,
-            interface=args.backup_egress_interface or None,
+            peer_iface=args.backup_egress_interface or None,
             prefixes=_split_prefixes(args.backup_egress_prefixes))
 
         # Before the backend preflight and the arg checks, each of which can return
         # before Keeper.run() would.
         if not args.once:
-            _clean_up_after_a_predecessor(args, vmac_egress, backup_egress_config)
+            _clean_up_predecessor_leftovers(args, vmac_egress, backup_egress_config)
 
         # Fail fast (with a logged reason) if the raw /dev/bpf backend cannot run
         # on this host (e.g. fcntl missing off FreeBSD).
         reason = BpfCapture.unavailable_reason()
         if reason is not None:
             LOG.critical("capture backend cannot run: %s -- the lease keeper cannot start", reason)
-            return ExitCode.BACKEND
+            return ExitCode.CAPTURE_UNAVAILABLE
 
         if not _macs_valid(args):
-            return ExitCode.CONFIG
+            return ExitCode.CONFIG_ERROR
 
         send_opts, request_codes, vendor_class, client_id, config_error = _dhcp_option_settings(args)
         keeper = Keeper(args.iface, args.chaddr, args.request_ip, args.eth_src,
-                        hbfile=args.hbfile, release_on_exit=args.release_on_exit or args.once,
+                        heartbeat_path=args.hbfile, release_on_exit=args.release_on_exit or args.once,
                         vhid=args.vhid, follow_enabled=args.follow,
                         vendor_class=vendor_class, client_id=client_id, hostname=args.hostname,
-                        arp_nudge=args.arp_nudge, arp_listen_promisc=args.arp_listen_promisc,
+                        arp_nudge_interval=args.arp_nudge, arp_listen_promisc=args.arp_listen_promisc,
                         vlan_pcp=args.vlan_pcp,
                         send_opts=send_opts, request_codes=request_codes, config_error=config_error,
                         default_route_mode=args.default_route_mode,
@@ -509,14 +509,14 @@ def main():
                             "sees all traffic on the segment (opt-in fallback for NICs that "
                             "drop the gateway's unicast ARP reply otherwise)", args.iface)
 
-            _handle_signals(keeper)
+            _install_signal_handlers(keeper)
 
             if args.once:
                 return keeper.claim_once()   # --once never arms set_wakeup_fd; outer finally closes
 
             # Wake the maintain-loop sleep the instant a signal is delivered: Python's
             # C-level signal machinery writes the signal number to this fd, which is
-            # async-signal-safe and needs no work in the handler (the _sig* handlers
+            # async-signal-safe and needs no work in the handler (the _sig_stop* handlers
             # above only set a flag). The loop selects on the read end and drains it.
             signal.set_wakeup_fd(keeper.wake_fileno())
             try:

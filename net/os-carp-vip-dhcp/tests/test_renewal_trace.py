@@ -123,7 +123,7 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
             self._log.removeHandler(handler)
             self._log.setLevel(level)
 
-        self.record(f"end bound={self.k._dhcp.binding.yiaddr} master={self.k._role.was_master}")
+        self.record(f"end bound={self.k._dhcp.binding.yiaddr} master={self.k._role.last_known_master}")
         return self.trace
 
 
@@ -188,7 +188,7 @@ def test_trace_renew_unanswered_then_rebind_answered(lk, monkeypatch):
 def test_trace_unanswered_until_t2(lk, monkeypatch):
     # Nothing answers: RENEW at T1, REBIND until T2, then the lease is given up before
     # its expiry: when the last exchange, begun just before T2, has run its retries.
-    trace = _run(lk, monkeypatch, lease=120)    # T1 60, T2 105, expiry 120
+    trace = _run(lk, monkeypatch, lease=120)  # T1 60, T2 105, expiry 120
     _check("UNANSWERED_UNTIL_T2", trace, UNANSWERED_UNTIL_T2)
 
 

@@ -20,7 +20,7 @@ pytestmark = pytest.mark.usefixtures("alone_on_the_interface")   # no other CARP
 def test_a_bad_vhid_never_raises_even_when_off(ng):
     for vhid in ("soon", "-1", "0x95", "999"):
         e = _egress(enabled=False, vhid=vhid)
-        e.teardown_unless_master(lambda: True, leftover=True)   # main()'s startup call
+        e.teardown_unless_master(lambda: True, remove_leftover=True)  # main()'s startup call
         assert e.status() is None
     assert not ng.mutations()
 
@@ -28,7 +28,7 @@ def test_a_bad_vhid_never_raises_even_when_off(ng):
 def test_a_shared_interface_is_refused_and_its_node_left_alone_when_off(ng):
     ng.add_patch(NODE, "vtnet0", config=WANTED)             # another keeper's live rewrite
     off = vm.VmacEgress("vtnet0", VMAC, VHID, enabled=False, shared_iface=True)
-    off.teardown_unless_master(lambda: True, leftover=True)
+    off.teardown_unless_master(lambda: True, remove_leftover=True)
     assert _built(ng) and not ng.calls                       # not even a kldstat
 
     on = vm.VmacEgress("vtnet0", VMAC, VHID, enabled=True, shared_iface=True)
@@ -39,7 +39,7 @@ def test_a_shared_interface_is_refused_and_its_node_left_alone_when_off(ng):
 def test_the_off_sweep_runs_no_ngctl_without_ng_patch(lk, monkeypatch):
     fake = FakeNgctl(knobs=NgKnobs(patch_unloaded=True))
     monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    _egress(enabled=False).teardown_unless_master(lambda: True, leftover=True)
+    _egress(enabled=False).teardown_unless_master(lambda: True, remove_leftover=True)
     assert [c[0] for c in fake.calls] == ["/sbin/kldstat"]   # ngctl could load ng_socket
 
 
@@ -73,7 +73,7 @@ def test_a_failed_build_logs_one_error_and_nothing_else(lk, monkeypatch, caplog)
 
 
 def test_dhclient_running_survives_a_huge_pid(tmp_path, monkeypatch):
-    monkeypatch.setattr(vm, "_DHCLIENT_PID", str(tmp_path / "dhclient.{}.pid"))
+    monkeypatch.setattr(vm, "_DHCLIENT_PIDFILE", str(tmp_path / "dhclient.{}.pid"))
     (tmp_path / "dhclient.vtnet0.pid").write_text("99999999999999999999999\n")
     assert vm._dhclient_running("vtnet0") is False
 
@@ -91,7 +91,7 @@ def test_the_process_boundary_removes_an_unnamed_leftover(ng, enabled, role):
     # A keeper killed between mkpeer and name: `show vmac_<e>:` reads absent, but the
     # unnamed node on upper returns every frame. The boundary must still remove it.
     _unnamed_on_upper(ng)
-    _egress(enabled=enabled).teardown_unless_master(lambda: role, leftover=True)
+    _egress(enabled=enabled).teardown_unless_master(lambda: role, remove_leftover=True)
     assert "<unnamed>" not in ng.nodes and ng.nodes["vtnet0"].hooks == {}
 
 
@@ -157,7 +157,7 @@ def test_a_foreign_node_under_our_name_survives_a_leftover_cleanup(ng, path):
     if path == "reconcile":
         e.reconcile(False)
     elif path == "startup-sweep":
-        e.teardown_unless_master(lambda: True, leftover=True)
+        e.teardown_unless_master(lambda: True, remove_leftover=True)
     else:
         for _ in range(3):
             e.reconcile(None)

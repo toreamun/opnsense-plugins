@@ -26,7 +26,7 @@ class SignalFlags:
     """
     _stop: bool = False           # SIGINT / SIGTERM
     _nudge: bool = False          # SIGUSR1
-    _recheck_role: bool = False   # SIGUSR2 (CARP transition, from rc.syshook.d/carp)
+    _role_recheck: bool = False   # SIGUSR2 (CARP transition, from rc.syshook.d/carp)
 
     # -- handler side: set True (idempotent, async-signal-safe: one bytecode) --
     def request_stop(self):
@@ -39,7 +39,7 @@ class SignalFlags:
 
     def request_role_recheck(self):
         """Ask for a CARP-role re-check (SIGUSR2 handler)."""
-        self._recheck_role = True
+        self._role_recheck = True
 
     # -- main-loop side --
     # take_*() reads-then-clears and is NOT masked against signal delivery: a
@@ -50,7 +50,7 @@ class SignalFlags:
     # fresh regardless of a dropped manual nudge (SIGUSR1) -- so a lost edge costs
     # at most one poll interval of latency, never a missed state change.
     # The one stretch where that interval is longer than a tick is inside a
-    # blocking DhcpClient.renew()/reboot() exchange, which services only the stop and
+    # blocking DhcpClient.renew()/init_reboot() exchange, which services only the stop and
     # is_backup callbacks (no send after a demotion); the CARP edge itself is
     # reconciled when the call returns
     # (the renew/rebind-success arms and the REBIND loop all reconcile), so failover
@@ -67,5 +67,5 @@ class SignalFlags:
 
     def take_role_recheck(self):
         """Whether a CARP-role re-check was requested; clears it (loop only)."""
-        pending, self._recheck_role = self._recheck_role, False
+        pending, self._role_recheck = self._role_recheck, False
         return pending

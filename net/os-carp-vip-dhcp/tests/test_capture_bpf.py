@@ -112,7 +112,7 @@ def test_a_decoder_error_is_a_throttled_warning_with_its_traceback(lk, monkeypat
     with caplog.at_level("DEBUG", logger="lease-keeper"):
         for _ in range(5):
             cap._dispatch(frame)
-        now["t"] += lk.PARSE_ERROR_LOG_INTERVAL + 1
+        now["t"] += lk.DECODE_ERROR_LOG_INTERVAL + 1
         cap._dispatch(frame)
 
     lines = [r for r in caplog.records if "bpf frame decode error" in r.getMessage()]

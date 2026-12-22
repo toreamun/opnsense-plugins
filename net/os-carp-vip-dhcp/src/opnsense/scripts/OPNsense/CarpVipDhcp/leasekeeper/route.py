@@ -10,12 +10,12 @@ docs/single-ip-wan-carp.md.
 DefaultRouteReconciler here owns the 0/0 decision; the optional backup-egress
 route set has its own reconciler, BackupEgressReconciler in backup_egress.py
 (docs/backup-egress.md). The two share only helpers defined here (the /sbin/route
-exec helpers, log_at and the mode enum); the one cross-cutting sequence -- clean
+exec helpers, pick_log and the mode enum); the one cross-cutting sequence -- clean
 the backup set BEFORE withdrawing 0/0 at a process boundary -- lives in the
 module-level withdraw_unless_master().
 
 Concurrency: reconcile() must be called only from the keeper's main loop thread:
-from Keeper._reconcile_default_route (the per-tick poll, the bound loop head, the
+from Keeper._reconcile_routes (the per-tick poll, the bound loop head, the
 unbound arm and the SIGUSR2 CARP edge) and from withdraw_unless_master (the
 fail-stop non-master withdraw at startup and on shutdown). Signal handlers and the capture thread never
 touch the FIB -- they only set flags / hand off observations, exactly as the
@@ -29,16 +29,16 @@ collapsed onto one boolean flag -- converges quietly rather than raising.
 import logging
 from enum import StrEnum
 
-from .constants import DEFAULT_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_LOG_INTERVAL
+from .constants import DEFAULT_ROUTE_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_LOG_INTERVAL
 from .syscmd import route_command, route_get
-from .util import UNSET, RateLimit, sane_ipv4
+from .util import UNSET, RateLimit, plausible_host_ipv4
 
 
 LOG = logging.getLogger(LOGGER_NAME)
 
 
-def _drop(*_args, **_kwargs):
-    """A log-callable that discards its call: what log_at returns for a throttled
+def _log_nothing(*_args, **_kwargs):
+    """A log-callable that discards its call: what pick_log returns for a throttled
     steady-state repeat, so a suppressed heartbeat is a no-op with the same
     call shape as LOG.debug/LOG.info."""
 
@@ -78,7 +78,7 @@ class RouteCommand(StrEnum):
 
 # The IPv4 default. IPv6 is out of scope: no v6 BGP fw<->pve, so no v6 default
 # leak to gate.
-_DEFAULT = "default"
+_DEFAULT_DEST = "default"
 
 # UNSET (shared, from util) marks "no desired state recorded yet". The first
 # reconcile then reads as a change, so the entry state (owning / no default /
@@ -112,7 +112,7 @@ def run_route(command, dest, gateway=None):
     return res
 
 
-def log_at(changed, steady_log):
+def pick_log(changed, steady_log):
     """Pick the log callable for a desired-state confirmation. A state change
     logs at INFO the first time the state is entered, and re-arms the throttle
     so the identical DEBUG repeat does not fire on the very next tick. An
@@ -126,7 +126,7 @@ def log_at(changed, steady_log):
         steady_log.reset()
         return LOG.info
     ok, _ = steady_log.take()
-    return LOG.debug if ok else _drop
+    return LOG.debug if ok else _log_nothing
 
 
 def withdraw_unless_master(default_reconciler, backup_reconciler, probe):
@@ -162,12 +162,12 @@ def withdraw_unless_master(default_reconciler, backup_reconciler, probe):
 
     if probe() is True:
         return
-    default_reconciler.reconcile(is_master=False, bound=False, gateway=None)
+    default_reconciler.reconcile(master=False, bound=False, gateway=None)
 
 
-class UnreadableRole:
+class UnreadableRoleStrikes:
     """Fail-closed state for consecutive unreadable CARP-role probes while a lease is
-    held (see DefaultRouteReconciler._on_unknown_role). record() counts one unreadable
+    held (see DefaultRouteReconciler._on_unreadable_role). record() counts one unreadable
     probe and returns whether the strike limit is now reached; take_warning() is the
     rising edge for the once-per-episode fail-closed warning. The two are separate on
     purpose: the caller calls take_warning() only once it actually withdraws (past its
@@ -186,7 +186,7 @@ class UnreadableRole:
         self._strikes = 0
         self._warned = False
 
-    def record(self):
+    def record_strike(self):
         """Count one unreadable probe; return True once the strike limit is reached."""
         self._strikes += 1
         return self._strikes >= self._limit
@@ -216,22 +216,22 @@ class _ResyncGate:
 
     def __init__(self, interval):
         self._requested = False
-        self._gate = RateLimit(interval)
-        self._gate.reset()   # arm: the first periodic re-assert waits a full interval
+        self._periodic_gate = RateLimit(interval)
+        self._periodic_gate.reset()  # arm: the first periodic re-assert waits a full interval
 
     def request(self):
         """Ask for one re-assert on the next owned tick (a CARP promotion)."""
         self._requested = True
 
-    def due(self):
+    def take_due(self):
         """True when a re-assert should fire now. A pending request (consumed here)
         takes priority and re-arms the gate; otherwise the self-advancing gate fires
         at most once per interval."""
         if self._requested:
             self._requested = False
-            self._gate.reset()
+            self._periodic_gate.reset()
             return True
-        ready, _ = self._gate.take()
+        ready, _ = self._periodic_gate.take()
         return ready
 
 
@@ -248,18 +248,18 @@ class DefaultRouteReconciler:
     lock because nothing else in the keeper mutates routes."""
 
     def __init__(self, mode: "str | DefaultRouteMode" = DefaultRouteMode.OFF, *,
-                 unreadable_role_strikes=UNREADABLE_ROLE_STRIKE_LIMIT,
+                 unreadable_role_strike_limit=UNREADABLE_ROLE_STRIKE_LIMIT,
                  liveness_probe=None):
         # The keeper passes an already-coerced DefaultRouteMode; a plain string (a
         # test, a direct caller) is coerced here too, treating any unrecognised value
         # as inert OFF (never guess an active mode). Set-once: exposed read-only via `mode`.
         self._mode = DefaultRouteMode.coerce(mode)
 
-        if unreadable_role_strikes < 1:
+        if unreadable_role_strike_limit < 1:
             raise ValueError("unreadable_role_strikes must be >= 1")
 
-        # Fail-closed-on-unreadable-role decision (strikes + warn-once); see _on_unknown_role.
-        self._unreadable = UnreadableRole(unreadable_role_strikes)
+        # Fail-closed-on-unreadable-role decision (strikes + warn-once); see _on_unreadable_role.
+        self._unreadable_role = UnreadableRoleStrikes(unreadable_role_strike_limit)
 
         # liveness_probe: optional callable() -> bool|None gating the INSTALL side
         # (the split-brain guard). None (no callable) or a None result means "no
@@ -268,21 +268,21 @@ class DefaultRouteReconciler:
         # or a healthy master would flap its default. (The gate itself is an open
         # follow-up, docs/single-ip-wan-carp.md "Still open"; the keeper passes none.)
         self._liveness_probe = liveness_probe
-        self._probe_fail_log = RateLimit(RECONCILE_LOG_INTERVAL)
+        self._liveness_fail_log = RateLimit(RECONCILE_LOG_INTERVAL)
 
         # Last (want, gateway) we logged, so a steady desired state is confirmed
-        # once at INFO then repeats at DEBUG (see log_at / UNSET).
+        # once at INFO then repeats at DEBUG (see pick_log / UNSET).
         self._last_desired = UNSET
 
         # Throttle for the unchanged steady-state DEBUG heartbeat, so a quiet
         # backup/master does not log its (identical) decision every tick and churn
-        # the log rotation. A change re-arms it (see log_at).
+        # the log rotation. A change re-arms it (see pick_log).
         self._steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
 
         # Zebra-resync decision (see _resync_default / request_resync): a CARP promotion
         # drives an immediate re-assert, and a periodic gate bounds the residual case
         # (a flap that did not move the CARP role) to one interval.
-        self._resync_gate = _ResyncGate(DEFAULT_RESYNC_INTERVAL)
+        self._resync_gate = _ResyncGate(DEFAULT_ROUTE_RESYNC_INTERVAL)
 
     @property
     def mode(self):
@@ -304,11 +304,11 @@ class DefaultRouteReconciler:
         so the flag is inert there."""
         self._resync_gate.request()
 
-    def reconcile(self, is_master, bound, gateway):
+    def reconcile(self, master, bound, gateway):
         """Drive the FIB default toward the desired state for the current
-        (is_master, bound, gateway). Call from the main loop thread only.
+        (master, bound, gateway). Call from the main loop thread only.
 
-        is_master: True / False, or None when the CARP probe itself failed.
+        master: True / False, or None when the CARP probe itself failed.
         bound:     True iff a lease is currently held (binding.yiaddr set). This
                    is the lease-held signal; do NOT infer it from `gateway`,
                    which can linger non-None after a lease loss (forget_binding() keeps
@@ -324,7 +324,7 @@ class DefaultRouteReconciler:
         # lingering past a lease loss -- see the bound/gateway contract above).
         # Role-independent: without a usable lease there is nothing to be master OF,
         # so the default must go regardless of the CARP role.
-        holds_lease = bound and sane_ipv4(gateway)
+        holds_lease = bound and plausible_host_ipv4(gateway)
 
         # Role unreadable AND a lease is held: we might still legitimately be
         # master, so tolerate a bounded number of unreadable probes (fail-safe on
@@ -332,12 +332,12 @@ class DefaultRouteReconciler:
         # transient ifconfig failure. Every other state -- role readable, or no
         # usable lease -- is decided normally below, so an unreadable role on an
         # unbound node withdraws at once instead of holding for the strike limit.
-        if is_master is None and holds_lease:
-            self._on_unknown_role()
+        if master is None and holds_lease:
+            self._on_unreadable_role()
             return
-        self._unreadable.reset()   # not in an unreadable-while-bound episode -> re-arm
+        self._unreadable_role.reset()  # not in an unreadable-while-bound episode -> re-arm
 
-        want_default = (is_master is True) and holds_lease
+        want_default = (master is True) and holds_lease
 
         blocked = want_default and self._liveness_blocks()
         if blocked:
@@ -347,7 +347,7 @@ class DefaultRouteReconciler:
             # tagged so the log says why (not a plain CARP role loss).
             want_default = False
 
-        fib_gateway = self._fib_default_gateway()
+        fib_gateway = self._read_fib_default_gateway()
 
         # Confirm the desired state once per change at INFO, then quietly at DEBUG:
         # a steady master ("owning default via X") or backup ("no default held")
@@ -359,12 +359,12 @@ class DefaultRouteReconciler:
 
         if want_default:
             if fib_gateway == gateway:
-                self._confirm_owned(changed, gateway)  # already correct -- no route change
+                self._confirm_default_owned(changed, gateway)  # already correct -- no route change
                 self._resync_default_when_due(gateway)
             else:
                 self._install(changed, gateway, replacing=fib_gateway)
         else:
-            reason = self._no_default_reason(blocked, is_master, holds_lease, bound)
+            reason = self._no_default_reason(blocked, master, holds_lease, bound)
 
             # A route-get failure (for any reason) also reads as None here, so we
             # skip the withdraw. Treating an unreadable table as "absent" is a
@@ -385,7 +385,7 @@ class DefaultRouteReconciler:
         """Already-correct FIB, but a redistributing router may have dropped the route
         from its own RIB on an interface flap: re-assert it (idempotently) when a resync
         is due, so 0/0 keeps being advertised. Default-route mode enforce only."""
-        if self._mode != DefaultRouteMode.ENFORCE or not self._resync_gate.due():
+        if self._mode != DefaultRouteMode.ENFORCE or not self._resync_gate.take_due():
             return
 
         if not self._resync_default(gateway):
@@ -394,55 +394,55 @@ class DefaultRouteReconciler:
             self._resync_gate.request()
 
     @staticmethod
-    def _no_default_reason(blocked, is_master, holds_lease, bound):
+    def _no_default_reason(liveness_blocked, master, has_usable_lease, bound):
         """Why the desired state is 'no default' -- the informative half of the
         backup/no-lease/liveness heartbeat and of a withdraw."""
-        if blocked:
+        if liveness_blocked:
             return "liveness not confirmed (possible split-brain / dead WAN)"
-        if not holds_lease:
+        if not has_usable_lease:
             # `bound` separates a genuinely absent lease from a held lease whose ACK
             # carried no usable option-3 gateway: both yield no default, but the log
             # must not tell an operator holding a lease that there is none.
             return "lease has no usable gateway" if bound else "no lease held"
-        if is_master is not True:
+        if master is not True:
             return "CARP backup"
         return "not owned"
 
-    def _confirm_owned(self, changed, gateway):
+    def _confirm_default_owned(self, changed, gateway):
         """Steady-state master heartbeat: the FIB default already matches the lease
         gateway, so there is nothing to install -- state ownership positively
         instead of returning silently."""
         if self._mode == DefaultRouteMode.OBSERVE:
-            log_at(changed, self._steady_log)("[observe] default already via %s -- would own", gateway)
+            pick_log(changed, self._steady_log)("[observe] default already via %s -- would own", gateway)
         else:
-            log_at(changed, self._steady_log)("owning default via %s", gateway)
+            pick_log(changed, self._steady_log)("owning default via %s", gateway)
 
     def _confirm_no_default(self, changed, reason):
         """Steady-state no-default heartbeat: there is correctly no default to
         hold (backup / no lease / liveness-gated)."""
         if self._mode == DefaultRouteMode.OBSERVE:
-            log_at(changed, self._steady_log)("[observe] no default held (%s) -- as wanted", reason)
+            pick_log(changed, self._steady_log)("[observe] no default held (%s) -- as wanted", reason)
         else:
-            log_at(changed, self._steady_log)("no default held (%s)", reason)
+            pick_log(changed, self._steady_log)("no default held (%s)", reason)
 
-    def _on_unknown_role(self):
-        """An unreadable (is_master is None) probe: do not install when unsure,
+    def _on_unreadable_role(self):
+        """An unreadable (master is None) probe: do not install when unsure,
         but after a bounded number of consecutive unknown probes, withdraw any
         default we still hold so a former master stops advertising once its role
         can no longer be confirmed. The warning fires once per unreadable episode
         (re-armed when the role reads definite again), not every tick."""
-        if not self._unreadable.record():
+        if not self._unreadable_role.record_strike():
             return
-        have = self._fib_default_gateway()
+        have = self._read_fib_default_gateway()
         if have is None:
             return
 
         # take the warn-once ONLY now that we are actually withdrawing (past the
         # FIB-read guard), so a limit-hit tick that could not act does not swallow it.
-        first_time = self._unreadable.take_warning()
+        first_time = self._unreadable_role.take_warning()
         if first_time:
             LOG.warning("CARP role unreadable for %d checks -- failing closed on "
-                        "the default", self._unreadable.strikes)
+                        "the default", self._unreadable_role.strikes)
         self._withdraw(first_time, have, "CARP role unreadable")
 
     def _liveness_blocks(self):
@@ -454,16 +454,16 @@ class DefaultRouteReconciler:
             return self._liveness_probe() is False
         except Exception:  # pylint: disable=broad-exception-caught
             # A broken liveness probe must not block routing, nor break unseen.
-            self._probe_fail_log.emit(LOG.warning, "liveness probe failed -- not blocking the default route",
-                                      exc_info=True)
+            self._liveness_fail_log.emit(LOG.warning, "liveness probe failed -- not blocking the default route",
+                                         exc_info=True)
             return False
 
     # ---- FIB operations (idempotent, error-tolerant, main-loop only) ----
 
     def _install(self, changed, gateway, replacing=None):
         if self._mode == DefaultRouteMode.OBSERVE:
-            log_at(changed, self._steady_log)("[observe] would install default via %s%s", gateway,
-                                              "" if replacing is None else f" (replacing {replacing})")
+            pick_log(changed, self._steady_log)("[observe] would install default via %s%s", gateway,
+                                                "" if replacing is None else f" (replacing {replacing})")
             return
 
         # Replace atomically with `route change`, not delete-then-add. A bench
@@ -478,9 +478,9 @@ class DefaultRouteReconciler:
         # back is wording-independent, unlike parsing route(8)'s exit/stderr, and a
         # rejected change simply reads back as the old gateway (surfaced below).
         verb = RouteCommand.ADD if replacing is None else RouteCommand.CHANGE
-        run_route(verb, _DEFAULT, gateway)
+        run_route(verb, _DEFAULT_DEST, gateway)
 
-        have = self._fib_default_gateway()
+        have = self._read_fib_default_gateway()
         if have == gateway:
             LOG.info("installed default via %s%s", gateway,
                      "" if replacing is None else f" (was {replacing})")
@@ -488,22 +488,22 @@ class DefaultRouteReconciler:
             LOG.error("failed to install default via %s (the FIB default is now %s)",
                       gateway, have or "absent")
 
-    def _withdraw(self, changed, current, reason):
+    def _withdraw(self, changed, current_gateway, reason):
         if self._mode == DefaultRouteMode.OBSERVE:
-            log_at(changed, self._steady_log)("[observe] would withdraw default (currently via %s) -- %s",
-                                              current, reason)
+            pick_log(changed, self._steady_log)("[observe] would withdraw default (currently via %s) -- %s",
+                                                current_gateway, reason)
             return
-        run_route(RouteCommand.DELETE, _DEFAULT)
+        run_route(RouteCommand.DELETE, _DEFAULT_DEST)
 
         # Confirm the FIB, not the exit code: a silently failed delete would leave
         # a backup advertising a black-hole default -- the one outcome this feature
         # exists to prevent -- so surface it at ERROR. The level-triggered
         # reconcile retries the withdraw next tick.
-        if self._fib_default_gateway() is None:
-            LOG.info("withdrew default (was via %s) -- %s", current, reason)
+        if self._read_fib_default_gateway() is None:
+            LOG.info("withdrew default (was via %s) -- %s", current_gateway, reason)
         else:
             LOG.error("failed to withdraw default (still via %s) -- this node keeps "
-                      "advertising it", current)
+                      "advertising it", current_gateway)
 
     def _resync_default(self, gateway):
         """Re-issue the owned default via `route change` even though the FIB already
@@ -526,7 +526,7 @@ class DefaultRouteReconciler:
         # stuck routing socket, or the route vanished so change hits "not in table")
         # means the RTM_CHANGE that re-syncs zebra was never issued -- surface it, or
         # the resync silently no-ops and the black hole persists.
-        res = run_route(RouteCommand.CHANGE, _DEFAULT, gateway)
+        res = run_route(RouteCommand.CHANGE, _DEFAULT_DEST, gateway)
         if res is not None and res.returncode == 0:
             LOG.debug("re-asserted default via %s (route-plane resync)", gateway)
             return True
@@ -535,13 +535,13 @@ class DefaultRouteReconciler:
                   "may stay stale until it succeeds", gateway, detail)
         return False
 
-    def _fib_default_gateway(self):
+    def _read_fib_default_gateway(self):
         """Current IPv4 default gateway, or None when there is no default. Any
         `route get` failure (an empty table exits non-zero) reads as 'no default'
         -- the common, quiet steady state on a backup -- rather than an error; a
         genuinely stuck route op is surfaced by the install/withdraw confirm, not
         by second-guessing this read."""
-        fields = route_get(_DEFAULT)
+        fields = route_get(_DEFAULT_DEST)
         if fields is None:
             return None
         return fields.get("gateway") or None

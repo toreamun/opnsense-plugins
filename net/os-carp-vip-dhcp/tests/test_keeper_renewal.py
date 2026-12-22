@@ -24,11 +24,11 @@ from leasekeeper.keeper import _UnboundWait
 
 def test_hold_returns_early_for_asap_renew(lk):
     keeper = _nudge_keeper(lk)
-    keeper._role._renew_asap = True
+    keeper._role._early_renew_armed = True
     start = time.time()
     assert keeper._bound_lease_pass()._wait_for_t1(60) is True   # returns as if T1 elapsed -> caller renews
     assert time.time() - start < 2
-    assert keeper._role._renew_asap is False
+    assert keeper._role._early_renew_armed is False
 
 
 def test_demotion_during_t1_wait_skips_renew(lk, monkeypatch):
@@ -39,7 +39,7 @@ def test_demotion_during_t1_wait_skips_renew(lk, monkeypatch):
     monkeypatch.setattr(k, "_probe_carp_master", lambda: True)    # master at the top gate
 
     def hold(_pass, _secs):
-        k._role.was_master = False                      # demoted during the wait
+        k._role.last_known_master = False               # demoted during the wait
         return True
 
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", hold)
@@ -56,10 +56,10 @@ def test_demotion_during_rebind_stops_transmit(lk, monkeypatch):
     # rebind renew.
     k = _keeper(lk, vhid=254, default_route_mode="off")
     k._dhcp.binding.yiaddr = "100.64.4.7"
-    k._role.was_master = True
+    k._role.last_known_master = True
     monkeypatch.setattr(k, "_probe_carp_master", lambda: True)
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _secs: True)     # T1 elapsed, still master
-    monkeypatch.setattr(k._dhcp, "timing", lambda: (1, 4, "server"))
+    monkeypatch.setattr(k._dhcp, "renewal_times", lambda: (1, 4, "server"))
 
     def sleep(*_a, **_kw):
         k._probe_carp_master = lambda: False                      # demoted during REBIND
@@ -77,14 +77,14 @@ def test_acquire_clears_renew_asap(lk, monkeypatch):
     # landed while unbound), so _acquire_step clears it; otherwise the bound path
     # would immediately renew the just-acquired lease -- a redundant vMAC transmit.
     k = _keeper(lk, vhid=254)
-    k._role._renew_asap = True
+    k._role._early_renew_armed = True
     monkeypatch.setattr(k, "_ensure_capture", lambda: None)
     monkeypatch.setattr(k, "_iface_link_up", lambda: True)
     monkeypatch.setattr(k._dhcp, "acquire", lambda *a, **kw: True)   # DORA succeeds
-    monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
+    monkeypatch.setattr(k, "_maybe_arp_nudge", lambda *a, **kw: None)
 
     k._acquire_step()
-    assert k._role._renew_asap is False
+    assert k._role._early_renew_armed is False
 
 
 def test_the_bound_line_names_the_gateway_of_the_lease_just_taken(lk, monkeypatch, caplog):
@@ -103,7 +103,7 @@ def test_the_bound_line_names_the_gateway_of_the_lease_just_taken(lk, monkeypatc
     monkeypatch.setattr(k, "_ensure_capture", lambda: None)
     monkeypatch.setattr(k, "_iface_link_up", lambda: True)
     monkeypatch.setattr(k._dhcp, "acquire", acquire)
-    monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
+    monkeypatch.setattr(k, "_maybe_arp_nudge", lambda *a, **kw: None)
     caplog.set_level(logging.INFO)
 
     k._acquire_step()
@@ -116,14 +116,14 @@ def test_the_bound_line_names_the_address_gateway_and_prefix_of_the_lease(lk, mo
 
     def acquire(*_a, **_kw):
         b = k._dhcp.binding
-        b.yiaddr, b.server_id, b.lease_router, b.mask_bits = "192.0.2.10", "192.0.2.2", "192.0.2.1", 24
+        b.yiaddr, b.server_id, b.lease_router, b.last_mask_bits = "192.0.2.10", "192.0.2.2", "192.0.2.1", 24
         b.acquired_at = time.monotonic()
         return True
 
     monkeypatch.setattr(k, "_ensure_capture", lambda: None)
     monkeypatch.setattr(k, "_iface_link_up", lambda: True)
     monkeypatch.setattr(k._dhcp, "acquire", acquire)
-    monkeypatch.setattr(k, "_arp_nudge", lambda *a, **kw: None)
+    monkeypatch.setattr(k, "_maybe_arp_nudge", lambda *a, **kw: None)
     caplog.set_level(logging.INFO)
 
     k._acquire_step()
@@ -137,7 +137,7 @@ def test_acquire_step_asks_for_the_wait_that_fits(lk, monkeypatch):
     k = _keeper(lk, vhid=254)
     monkeypatch.setattr(k, "_ensure_capture", lambda: None)
     monkeypatch.setattr(k, "_iface_link_up", lambda: False)
-    assert k._acquire_step() is _UnboundWait.HOLD
+    assert k._acquire_step() is _UnboundWait.CARRIER_WAIT
 
     monkeypatch.setattr(k, "_iface_link_up", lambda: True)
     monkeypatch.setattr(k._dhcp, "acquire", lambda *a, **kw: False)
@@ -150,12 +150,12 @@ def test_demotion_makes_renew_asap_inert(lk):
     # not-pending (and the hold loop will not consume it), so it cannot wake the passive
     # sleep or renew from the shared vMAC; a later promotion re-arms it.
     k = _keeper(lk, vhid=254)
-    k._role.was_master = True                # currently master
-    k._role._renew_asap = True                # a renew was pending
+    k._role.last_known_master = True         # currently master
+    k._role._early_renew_armed = True         # a renew was pending
 
     k._role.poll(False)            # CARP demotes us to backup
-    assert k._role.was_master is False
-    assert k._role._renew_asap is True        # deliberately LEFT set (not hand-cleared)...
+    assert k._role.last_known_master is False
+    assert k._role._early_renew_armed is True  # deliberately LEFT set (not hand-cleared)...
     assert k._role.renew_pending() is False  # ...but role-gated inert while backup...
     assert k._role.take_renew() is False     # ...and the hold loop will not consume it
 
@@ -182,7 +182,7 @@ def test_maintain_step_head_installs_when_bound(lk, monkeypatch):
     rec = _RecordingReconciler()
     k._default_reconciler = rec
     k._probe_carp_master = lambda: True
-    k._dhcp.timing = lambda: (0, 100, "test")
+    k._dhcp.renewal_times = lambda: (0, 100, "test")
 
     # stop right after the head reconcile
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: False)
@@ -201,13 +201,13 @@ def test_rebind_loop_drives_default_route_reconcile(lk, monkeypatch):
     rec = _RecordingReconciler()
     k._default_reconciler = rec
     k._probe_carp_master = lambda: True
-    k._hb = lambda: None
-    k._arp_nudge = lambda *_a, **_k: None
+    k._publish_heartbeat = lambda: None
+    k._maybe_arp_nudge = lambda *_a, **_k: None
 
     # skip the T1 wait (its own reconcile too)
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
     k._wait_and_serve = lambda _s: True     # one REBIND step, no real sleep
-    k._dhcp.timing = lambda: (0, 100, "test")
+    k._dhcp.renewal_times = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
     k._dhcp.renew = lambda rebind=False: bool(rebind)  # RENEW fails; first REBIND attempt succeeds
@@ -237,13 +237,13 @@ def test_rebind_window_is_wall_time_not_the_sum_of_sleeps(lk, monkeypatch):
     assert rebinds                                          # it did REBIND
     assert all(at < t1_at + 200 for at in rebinds)          # never after T2
     assert k._dhcp.binding.yiaddr is None                   # and gave the lease up at T2
-    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT
+    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT
     assert clock["now"] <= t1_at + 200 + exchange           # at most one exchange in flight
 
 
 def test_a_lease_taken_during_the_rebind_ends_the_rebind_of_the_old_one(lk, monkeypatch):
     # The REBIND loop's sleep can adopt a lease of its own (follow mode: the peer's ACK,
-    # observed, FollowPolicy.process_observed). The loop must not then give that new lease
+    # observed, FollowPolicy.process_peer_ack). The loop must not then give that new lease
     # up at the old lease's deadline, nor keep rebinding as if the old one were running out.
     k, clock, _sends, rebinds = _rebind_window_keeper(lk, monkeypatch, window=60)
     adopted = []
@@ -263,7 +263,7 @@ def test_a_lease_taken_during_the_rebind_ends_the_rebind_of_the_old_one(lk, monk
 
 
 def test_rebind_stops_on_a_committed_demotion_despite_a_failed_probe(lk, monkeypatch):
-    # SIGUSR2 during the REBIND sleep commits the demotion (was_master=False); if the
+    # SIGUSR2 during the REBIND sleep commits the demotion (last_known_master=False); if the
     # tick's own probe then fails (None), the loop must keep the last known role, as
     # the _maintain_step gate does, and not REBIND from the backup.
     k, _clock, sends, rebinds = _rebind_window_keeper(lk, monkeypatch, window=60)
@@ -344,7 +344,7 @@ def test_brief_demotion_during_the_t1_renew_still_renews_soon(lk, monkeypatch):
     k._probe_carp_master = lambda: next(roles, True)
 
     k._maintain_step()
-    assert k._role.was_master is False
+    assert k._role.last_known_master is False
 
     k._role.poll()                          # master again
     assert k._role.renew_pending()
@@ -358,11 +358,11 @@ def test_renew_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     rec = _RecordingReconciler()
     k._default_reconciler = rec
     k._probe_carp_master = lambda: True
-    k._hb = lambda: None
-    k._arp_nudge = lambda *_a, **_k: None
+    k._publish_heartbeat = lambda: None
+    k._maybe_arp_nudge = lambda *_a, **_k: None
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
     k._acquire_step = lambda: None              # isolate the head on the unbound re-entry
-    k._dhcp.timing = lambda: (0, 100, "test")
+    k._dhcp.renewal_times = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
     rebinds = {"n": 0}
@@ -391,12 +391,12 @@ def test_rebind_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     rec = _RecordingReconciler()
     k._default_reconciler = rec
     k._probe_carp_master = lambda: True
-    k._hb = lambda: None
-    k._arp_nudge = lambda *_a, **_k: None
+    k._publish_heartbeat = lambda: None
+    k._maybe_arp_nudge = lambda *_a, **_k: None
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
     k._wait_and_serve = lambda _s: True
     k._acquire_step = lambda: None              # isolate the head on the unbound re-entry
-    k._dhcp.timing = lambda: (0, 100, "test")
+    k._dhcp.renewal_times = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
 
@@ -422,10 +422,10 @@ def test_renew_changed_gateway_reconciled_by_next_head(lk, monkeypatch):
     rec = _RecordingReconciler()
     k._default_reconciler = rec
     k._probe_carp_master = lambda: True
-    k._hb = lambda: None
-    k._arp_nudge = lambda *_a, **_k: None
+    k._publish_heartbeat = lambda: None
+    k._maybe_arp_nudge = lambda *_a, **_k: None
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
-    k._dhcp.timing = lambda: (0, 100, "test")
+    k._dhcp.renewal_times = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
 
@@ -443,10 +443,10 @@ def test_renew_unchanged_is_debug_changed_is_info_with_delta(lk, caplog):
     # a steady renew (nothing changed) drops to DEBUG so a short lease does not fill
     # the log; a renew that moves the gateway logs at INFO stating what changed.
     k = _keeper(lk)
-    k._hb = lambda: None
-    k._arp_nudge = lambda *_a, **_k: None
+    k._publish_heartbeat = lambda: None
+    k._maybe_arp_nudge = lambda *_a, **_k: None
     b = k._dhcp.binding
-    b.yiaddr, b.lease_secs, b.lease_router = "100.64.4.7", 300, "100.64.4.1"
+    b.yiaddr, b.lease_time, b.lease_router = "100.64.4.7", 300, "100.64.4.1"
     b.server_t1 = b.server_t2 = None
     prior = k._lease_facts()
 
@@ -463,10 +463,10 @@ def test_renew_unchanged_is_debug_changed_is_info_with_delta(lk, caplog):
 def test_rebind_always_logs_info(lk, caplog):
     # a REBIND is recovery from a failed renew -- notable even if nothing changed.
     k = _keeper(lk)
-    k._hb = lambda: None
-    k._arp_nudge = lambda *_a, **_k: None
+    k._publish_heartbeat = lambda: None
+    k._maybe_arp_nudge = lambda *_a, **_k: None
     b = k._dhcp.binding
-    b.yiaddr, b.lease_secs, b.lease_router = "100.64.4.7", 300, "100.64.4.1"
+    b.yiaddr, b.lease_time, b.lease_router = "100.64.4.7", 300, "100.64.4.1"
     prior = k._lease_facts()
 
     with caplog.at_level("DEBUG", logger="lease-keeper"):
@@ -481,17 +481,17 @@ def test_renew_lease_length_change_stays_debug(lk, caplog):
     # changes only the lease length stays at DEBUG with no "[lease ...]" delta --
     # neither the 1s wobble nor even a large change promotes it to INFO.
     k = _keeper(lk)
-    k._hb = lambda: None
-    k._arp_nudge = lambda *_a, **_k: None
+    k._publish_heartbeat = lambda: None
+    k._maybe_arp_nudge = lambda *_a, **_k: None
     b = k._dhcp.binding
     b.yiaddr, b.lease_router, b.server_t1, b.server_t2 = "100.64.4.7", "100.64.4.1", None, None
-    b.lease_secs = 296
+    b.lease_time = 296
     prior = k._lease_facts()
 
-    b.lease_secs = 295                                   # a 1-second wobble
-    assert k._lease_changes(prior) == ""
-    b.lease_secs = 600                                   # even a large lease change
-    assert k._lease_changes(prior) == ""                 # is still not a "change"
+    b.lease_time = 295                                   # a 1-second wobble
+    assert k._lease_change_summary(prior) == ""
+    b.lease_time = 600                                   # even a large lease change
+    assert k._lease_change_summary(prior) == ""          # is still not a "change"
 
     with caplog.at_level("DEBUG", logger="lease-keeper"):
         k._on_lease_extended(lk.Phase.RENEW, prior)
@@ -568,7 +568,7 @@ def test_a_late_wake_past_t2_is_extended_by_its_rebind(lk, monkeypatch):
 
     k._maintain_step()
     assert k.rebinds == [True] and k._dhcp.binding.yiaddr == "100.64.4.7"
-    assert not k._dhcp.round.active
+    assert not k._dhcp.renewal_round.active
 
 
 def test_a_demotion_during_the_late_rebind_keeps_the_lease_and_sends_nothing(lk, monkeypatch, caplog):
@@ -604,7 +604,7 @@ def test_an_early_renew_never_rebinds_past_the_expiry(lk, monkeypatch):
     k._role.request_renew()
 
     k._maintain_step()
-    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT
+    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT
     assert len(k.exchanges) >= 2
     assert all(at < k.t0 + 600 for at in k.exchanges)
     assert k._dhcp.binding.yiaddr is None and clock["now"] < k.t0 + 600 + exchange + _TICK
@@ -652,9 +652,9 @@ def test_a_renewal_of_a_lease_of_unknown_age_sends_all_its_attempts(lk, monkeypa
 
 
 def test_an_unbound_sleep_ends_when_the_link_returns(lk, monkeypatch):
-    # Unbound, the sleep polls the carrier every LINK_POLL_STEP seconds and ends at a
+    # Unbound, the sleep polls the carrier every LINK_POLL_INTERVAL seconds and ends at a
     # down->up edge so the keeper re-acquires at once; the passive-backup hold does not poll.
-    k = _nudge_keeper(lk, arp_nudge=30, vhid=254, default_route_mode="off")
+    k = _nudge_keeper(lk, arp_nudge_interval=30, vhid=254, default_route_mode="off")
     clock = _fake_clock(monkeypatch)
     keeper_mod = sys.modules["leasekeeper.keeper"]
 
@@ -673,7 +673,7 @@ def test_an_unbound_sleep_ends_when_the_link_returns(lk, monkeypatch):
     start = clock["now"]
     assert k._wait_and_serve(60) is True
     assert k._link.returned is True
-    assert [round(at - start) for at in polls] == [0, lk.LINK_POLL_STEP, 2 * lk.LINK_POLL_STEP]
+    assert [round(at - start) for at in polls] == [0, lk.LINK_POLL_INTERVAL, 2 * lk.LINK_POLL_INTERVAL]
 
     polls.clear()
     k._link.returned = False
@@ -705,7 +705,7 @@ def test_a_demotion_seen_after_the_renew_ends_its_round(lk, monkeypatch):
     k._maintain_step()
     assert len(k.requests) == 1 + lk.RENEW_ATTEMPTS
     assert k._dhcp.binding.yiaddr == "100.64.4.7"
-    assert not k._dhcp.round.active
+    assert not k._dhcp.renewal_round.active
 
 
 def test_a_stop_is_not_answered_with_a_pending_early_renew(lk, monkeypatch):
@@ -739,7 +739,7 @@ def test_round_summary_counts_replies_by_kind(lk):
 
 def test_replies_outside_a_renewal_round_are_not_counted(lk, monkeypatch):
     k, _clock = _clock_keeper(lk, monkeypatch)
-    before = k._dhcp.round.summary()
+    before = k._dhcp.renewal_round.summary()
     k._dhcp.feed(_reply(lk, lk.OFFER, "100.64.4.7"))
     k._on_dhcp_reply(_peer_ack(lk, "100.64.4.7", xid=k._dhcp.xid ^ 1))
-    assert k._dhcp.round.summary() == before
+    assert k._dhcp.renewal_round.summary() == before

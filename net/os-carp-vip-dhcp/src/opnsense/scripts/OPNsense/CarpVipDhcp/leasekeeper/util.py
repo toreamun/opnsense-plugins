@@ -87,11 +87,11 @@ def mask_to_bits(mask):
         return None
 
 
-def in_subnet(ip, address, bits):
-    """True when `ip` lies in the IPv4 subnet `address`/`bits`; False for anything
-    malformed."""
+def in_subnet(ip, subnet_member, bits):
+    """True when `ip` lies in the IPv4 subnet `subnet_member`/`bits`; False for anything
+    malformed. `subnet_member` is any address in the subnet."""
     try:
-        return ipaddress.ip_address(ip) in ipaddress.ip_network(f"{address}/{bits}", strict=False)
+        return ipaddress.ip_address(ip) in ipaddress.ip_network(f"{subnet_member}/{bits}", strict=False)
     except ValueError:
         return False
 
@@ -100,7 +100,7 @@ def usable_gateway(router, address, bits):
     """True when `router` can be the gateway of `address`/`bits`: a sane host
     address that is not `address` itself, nor (below /31) the subnet's network or
     broadcast address. `bits` may be None (no mask known): then only the first two."""
-    if not sane_ipv4(router) or router == address:
+    if not plausible_host_ipv4(router) or router == address:
         return False
     if not bits or bits >= 31:
         return True
@@ -111,7 +111,7 @@ def usable_gateway(router, address, bits):
     return ipaddress.ip_address(router) not in (net.network_address, net.broadcast_address)
 
 
-def sane_ipv4(ip):
+def plausible_host_ipv4(ip):
     """True for a plausible host IPv4 lease address (rejects 0.0.0.0, multicast,
     reserved, loopback and link-local) -- used to avoid rewriting the CARP VIP
     from a malformed or rogue ACK."""
@@ -123,7 +123,7 @@ def sane_ipv4(ip):
             and not addr.is_reserved and not addr.is_loopback and not addr.is_link_local)
 
 
-def _is_localish(ip):
+def _is_non_public(ip):
     """True if the address is private (RFC 1918) or CGNAT (RFC 6598) -- i.e. not a
     globally routable public address (independent of the Python version's view of
     CGNAT)."""
@@ -131,12 +131,12 @@ def _is_localish(ip):
     return addr.is_private or addr in _CGNAT
 
 
-def same_address_scope(a, b):
+def same_routability_class(a, b):
     """True if a and b are in the same routability class (both local-ish or both
     public). A follow that crosses classes (e.g. CGNAT -> a public IP) is almost
     certainly a spoofed/rogue ACK, not a legitimate reassignment."""
     try:
-        return _is_localish(a) == _is_localish(b)
+        return _is_non_public(a) == _is_non_public(b)
     except ValueError:
         return False
 
@@ -164,9 +164,9 @@ def jittered(base):
     return base * random.uniform(0.75, 1.25)
 
 
-def mac_to_bytes(m):
+def mac_to_bytes(mac):
     """Colon/dash-separated MAC string -> 6 raw bytes (BOOTP chaddr)."""
-    return bytes.fromhex(m.replace(":", "").replace("-", ""))
+    return bytes.fromhex(mac.replace(":", "").replace("-", ""))
 
 
 def read_pid(path):

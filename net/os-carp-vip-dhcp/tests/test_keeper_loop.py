@@ -24,7 +24,7 @@ from keeper_helpers import (
 
 def test_redora_max_bounded(lk):
     # the re-DORA backoff cap stays bounded so worst-case re-acquire lag is small.
-    assert lk.REDORA_MIN <= lk.REDORA_MAX <= 60
+    assert lk.REDORA_BACKOFF_MIN <= lk.REDORA_BACKOFF_MAX <= 60
 
 
 def _link_keeper(lk):
@@ -119,7 +119,7 @@ def _failing_acquire_keeper(lk, monkeypatch, carrier=True):
     k.events = []
     rec = _RecordingReconciler()
     k._default_reconciler = rec
-    rec.reconcile = lambda is_master, bound, gateway: k.events.append(("route", is_master, bound))
+    rec.reconcile = lambda master, bound, gateway: k.events.append(("route", master, bound))
     k._probe_carp_master = lambda: None
     k._ensure_capture = lambda: None
     k._iface_link_up = lambda: carrier
@@ -136,21 +136,21 @@ def test_an_acquire_that_does_not_bind_withdraws_the_default_before_it_waits(lk,
     # (or is held for a dead link), not after the 10-45 s wait that follows it.
     k = _failing_acquire_keeper(lk, monkeypatch, carrier)
     k._maintain_step()
-    assert k.events == [("route", False, False), ("wait", lk.REDORA_MIN)]
+    assert k.events == [("route", False, False), ("wait", lk.REDORA_BACKOFF_MIN)]
 
 
 def test_the_reacquire_backoff_doubles_to_its_cap_through_the_loop(lk, monkeypatch):
-    # Each failed acquire waits, then doubles the wait up to REDORA_MAX; a bind resets it.
+    # Each failed acquire waits, then doubles the wait up to REDORA_BACKOFF_MAX; a bind resets it.
     k = _failing_acquire_keeper(lk, monkeypatch)
     for _ in range(6):
         k._maintain_step()
     waits = [e[1] for e in k.events if e[0] == "wait"]
 
-    expect, w = [], lk.REDORA_MIN
+    expect, w = [], lk.REDORA_BACKOFF_MIN
     for _ in range(6):
         expect.append(w)
-        w = min(w * 2, lk.REDORA_MAX)
-    assert waits == expect and waits[-1] == lk.REDORA_MAX > lk.REDORA_MIN
+        w = min(w * 2, lk.REDORA_BACKOFF_MAX)
+    assert waits == expect and waits[-1] == lk.REDORA_BACKOFF_MAX > lk.REDORA_BACKOFF_MIN
 
 
 def test_a_stop_during_the_acquire_is_no_failure_and_starts_no_backoff(lk, monkeypatch, caplog):
@@ -168,18 +168,18 @@ def test_a_demotion_during_the_acquire_is_no_failure_and_starts_no_backoff(lk, m
     # no backoff, and the next loop pass takes the passive backup path.
     k = _failing_acquire_keeper(lk, monkeypatch)
     del k._dhcp.acquire                                   # the real acquire again
-    k._dhcp._tried_reboot = True                          # straight to DORA
+    k._dhcp._acquire_started = True                       # straight to DORA
     k._dhcp._is_backup = lambda: True
     k._dhcp._ensure_capture = lambda: None
     sent = []
-    k._dhcp._send_dhcp = lambda *a, **kw: sent.append(a)
+    k._dhcp._send_expecting_reply = lambda *a, **kw: sent.append(a)
 
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()
     assert not sent
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
     assert not [e for e in k.events if e[0] == "wait"]
-    assert k.redora_backoff == lk.REDORA_MIN
+    assert k._redora_backoff == lk.REDORA_BACKOFF_MIN
 
 
 def test_a_later_acquire_the_server_leaves_unanswered_is_a_failure_again(lk, monkeypatch, caplog):
@@ -187,9 +187,9 @@ def test_a_later_acquire_the_server_leaves_unanswered_is_a_failure_again(lk, mon
     # unanswered DORA is a failure again, with its WARNING and backoff.
     k = _failing_acquire_keeper(lk, monkeypatch)
     del k._dhcp.acquire
-    k._dhcp._tried_reboot = True
+    k._dhcp._acquire_started = True
     k._dhcp._ensure_capture = lambda: None
-    k._dhcp._send_dhcp = lambda *a, **kw: None
+    k._dhcp._send_expecting_reply = lambda *a, **kw: None
     k._dhcp._wait_for_dhcp_reply = lambda *a, **kw: None     # the server stays silent
     no_pauses(monkeypatch, lk)                               # the DORA's own retry pauses
     k._dhcp._is_backup = lambda: True
@@ -199,7 +199,7 @@ def test_a_later_acquire_the_server_leaves_unanswered_is_a_failure_again(lk, mon
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()
     assert [r for r in caplog.records if "acquire (DISCOVER/REQUEST) failed" in r.getMessage()]
-    assert [e for e in k.events if e[0] == "wait"] == [("wait", lk.REDORA_MIN)]
+    assert [e for e in k.events if e[0] == "wait"] == [("wait", lk.REDORA_BACKOFF_MIN)]
 
 
 def test_bound_marks_carrier_up(lk):
@@ -214,7 +214,7 @@ def test_bound_marks_carrier_up(lk):
 
 def test_carrier_wait_resumes_via_link_return(lk, caplog):
     k = _gate_keeper(lk, carrier=False)
-    k.redora_backoff = 40
+    k._redora_backoff = 40
 
     def sleep_with_return(_secs):
         k._link.returned = True              # what the fast path sets on the edge
@@ -224,7 +224,7 @@ def test_carrier_wait_resumes_via_link_return(lk, caplog):
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()
     assert any("re-acquiring now" in r.getMessage() for r in caplog.records)
-    assert k.redora_backoff == lk.REDORA_MIN    # backoff reset for the immediate retry
+    assert k._redora_backoff == lk.REDORA_BACKOFF_MIN  # backoff reset for the immediate retry
 
 
 def test_take_link_return_debounce(lk, monkeypatch):
@@ -233,9 +233,9 @@ def test_take_link_return_debounce(lk, monkeypatch):
     k._iface_link_up = lambda: True
     k._link.up = False   # pretend we saw the link go down
 
-    assert k._take_link_return() is True   # first down->up fires (kick_at was 0.0)
+    assert k._take_link_return() is True   # first down->up fires (last_kick_at was 0.0)
     k._link.up = False   # another down at the same instant
-    assert k._take_link_return() is False  # debounced (now - kick_at = 0 < LINK_KICK_DEBOUNCE)
+    assert k._take_link_return() is False  # debounced (now - last_kick_at = 0 < LINK_KICK_DEBOUNCE)
 
 
 def test_on_dhcp_reply_captures_option56_message(lk):
@@ -333,7 +333,7 @@ def test_client_id_mac_on_the_wire(lk):
 
 
 def _release_options(keeper):
-    # A capture stand-in that keeps every DhcpSend, to inspect the options sent.
+    # A capture stand-in that keeps every OutboundDhcpMessage, to inspect the options sent.
     sent = []
     keeper._dhcp._capture = types.SimpleNamespace(send_dhcp=sent.append)
     keeper._dhcp.release("100.64.4.7", "100.64.4.1")
@@ -390,8 +390,8 @@ class _RecordingBackup:  # pylint: disable=too-few-public-methods
         self.enabled = enabled
         self.backup_egress_calls = []
 
-    def reconcile_backup_egress(self, is_master):
-        self.backup_egress_calls.append(is_master)
+    def reconcile_backup_egress(self, master):
+        self.backup_egress_calls.append(master)
 
 
 # ---- default-route ownership wiring (keeper <-> DefaultRouteReconciler) ----
@@ -405,7 +405,7 @@ def test_default_route_mode_off_is_inert(lk):
 
     k._default_reconciler = _RecordingReconciler(enabled=False)
     k._probe_carp_master = lambda: True
-    k._reconcile_default_route()
+    k._reconcile_routes()
     assert not k._default_reconciler.calls
 
 
@@ -418,7 +418,7 @@ def test_default_route_forwards_role_bound_gateway(lk):
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
 
-    k._reconcile_default_route(master=True)
+    k._reconcile_routes(master=True)
     assert rec.calls == [(True, True, "100.64.4.1")]
 
     # the same tick also drives the backup-egress reconcile with the CARP role.
@@ -436,7 +436,7 @@ def test_backup_egress_uses_real_role_on_unbound_path(lk, monkeypatch):
     k._backup_reconciler = brec
     monkeypatch.setattr(k, "_probe_carp_master", lambda: True)     # actually CARP master
 
-    k._reconcile_default_route(master=False, probe_for_backup=True)
+    k._reconcile_routes(master=False, reprobe_for_backup_egress=True)
     assert rec.calls[0][0] is False                                # 0/0 got the fiction
     assert brec.backup_egress_calls == [True]                      # backup egress got the true role
 
@@ -526,7 +526,7 @@ def test_default_route_bound_keyed_on_yiaddr_not_router(lk):
     k._dhcp.binding.yiaddr = None
     k._dhcp.binding.lease_router = "100.64.4.1"    # lingering gateway from the lost lease
 
-    k._reconcile_default_route(master=True)
+    k._reconcile_routes(master=True)
     assert rec.calls == [(True, False, "100.64.4.1")]
 
 
@@ -537,7 +537,7 @@ def test_default_route_needs_vhid(lk):
     k._default_reconciler = rec
     k._probe_carp_master = lambda: True
 
-    k._reconcile_default_route(master=True)
+    k._reconcile_routes(master=True)
     assert not rec.calls
 
 
@@ -666,18 +666,18 @@ def test_a_demotion_seen_by_an_exchange_outlives_a_failed_probe(lk, monkeypatch)
     # The keeper remembers the demotion the exchange saw. A probe that fails right after
     # it must not let INIT-REBOOT fall through to a DISCOVER.
     k = _keeper(lk, vhid=254)
-    k._hb = lambda: None
+    k._publish_heartbeat = lambda: None
     roles = iter([True, False])                         # then unreadable
     k._probe_carp_master = lambda: next(roles, None)
     sent = []
     monkeypatch.setattr(k._dhcp, "_ensure_capture", lambda: None)
-    monkeypatch.setattr(k._dhcp, "_send_dhcp", lambda mtype, *_a, **_kw: sent.append(mtype))
+    monkeypatch.setattr(k._dhcp, "_send_expecting_reply", lambda mtype, *_a, **_kw: sent.append(mtype))
     monkeypatch.setattr(k._dhcp, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
     no_pauses(monkeypatch, lk)
 
     assert k._dhcp.acquire("100.64.4.7") is False
     assert len(sent) == 1
-    assert k._role.was_master is False
+    assert k._role.last_known_master is False
 
 
 def test_lease_changes_reports_gateway_and_timers_not_lease(lk):
@@ -685,11 +685,11 @@ def test_lease_changes_reports_gateway_and_timers_not_lease(lk):
     # a lease-length change is deliberately not, so server option-51 jitter stays quiet.
     k = _keeper(lk)
     b = k._dhcp.binding
-    b.lease_secs, b.lease_router, b.server_t1, b.server_t2 = 300, "100.64.4.1", None, None
+    b.lease_time, b.lease_router, b.server_t1, b.server_t2 = 300, "100.64.4.1", None, None
     prior = k._lease_facts()
 
-    b.lease_secs, b.lease_router, b.server_t1 = 600, "100.64.4.9", 250   # all three move
-    changes = k._lease_changes(prior)
+    b.lease_time, b.lease_router, b.server_t1 = 600, "100.64.4.9", 250   # all three move
+    changes = k._lease_change_summary(prior)
     assert "gw 100.64.4.1->100.64.4.9" in changes and "renew timers changed" in changes
     assert "lease" not in changes    # the lease-length change is intentionally not reported
 
@@ -705,7 +705,7 @@ def test_keeper_passes_the_minimum_lease_time_to_its_client(lk):
 def test_keeper_takes_its_vmac_egress_and_defaults_to_an_inert_one(lk):
     given = lk.VmacEgress("eth0", CHADDR_STR, "254", enabled=True)
     assert _keeper(lk, vhid=254, vmac_egress=given)._vmac_egress is given
-    assert given._t.static_refusal is None                    # the CARP vMAC of vhid 254
+    assert given._target.static_refusal is None               # the CARP vMAC of vhid 254
 
     off = _keeper(lk, vhid=254)
     assert off._vmac_egress.enabled is False and off._vmac_egress.status() is None
@@ -715,13 +715,13 @@ def test_maintain_gate_reconciles_on_the_raw_probe_before_a_blocking_acquire(lk,
     # A probe glitch (None) substitutes the last known role for the transmit gate, but
     # the rewrite gets the RAW None: an unknown role must never build.
     keeper = _keeper(lk, vhid=254)
-    keeper._role.was_master = True
+    keeper._role.last_known_master = True
     keeper._dhcp.binding.yiaddr = None
     order = []
     keeper._vmac_egress = _RecordingVmac(order)
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: None)
     monkeypatch.setattr(keeper, "_acquire_step", lambda: order.append(("acquire",)))
-    monkeypatch.setattr(keeper, "_reconcile_default_route", lambda *a, **kw: None)
+    monkeypatch.setattr(keeper, "_reconcile_routes", lambda *a, **kw: None)
 
     keeper._maintain_step()
     assert order[0] == ("vmac", None) and ("acquire",) in order
@@ -749,13 +749,13 @@ def test_lease_changes_reports_a_changed_server(lk):
     k._dhcp.binding.server_id = "100.64.4.1"
     prior = k._lease_facts()
     k._dhcp.binding.server_id = "100.64.4.2"
-    assert "server 100.64.4.1->100.64.4.2" in k._lease_changes(prior)
+    assert "server 100.64.4.1->100.64.4.2" in k._lease_change_summary(prior)
 
 
 def test_wake_ups_do_not_shorten_an_interruptible_sleep(lk, monkeypatch):
     # Each wake-up (a peer-ACK observation, a signal) ends one select() early; a flood of
     # them must not count as seconds, or the hold loop's tick runs once per 30 wake-ups.
-    k = _nudge_keeper(lk, arp_nudge=30, vhid=254, default_route_mode="off")
+    k = _nudge_keeper(lk, arp_nudge_interval=30, vhid=254, default_route_mode="off")
     clock = _fake_clock(monkeypatch)
     keeper_mod = sys.modules["leasekeeper.keeper"]
 
@@ -791,7 +791,7 @@ def test_a_heartbeat_that_fails_after_a_main_loop_error_is_logged(lk, monkeypatc
             failing["hb"] = False
             raise TypeError("heartbeat bug")
     k._maintain_step = broken_step
-    k._hb = broken_hb
+    k._publish_heartbeat = broken_hb
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
         assert k.run() == 0

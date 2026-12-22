@@ -4,11 +4,11 @@ Lives in the same directory as its consumers (lease_keeper.py, status.py,
 logparse.py), which Python puts on sys.path when they run, so no packaging is
 needed.
 """
-from leasekeeper.constants import CLIENT_ID_MAC, DhcpOpt
+from leasekeeper.constants import CLIENT_ID_MAC, DhcpOptCode
 from leasekeeper.util import fs_safe
 
 
-CONFFILE = "/usr/local/etc/carpvipdhcp/keeper.conf"
+KEEPER_CONF = "/usr/local/etc/carpvipdhcp/keeper.conf"
 RUN_DIR = "/var/run"   # the keepers' run files (run_file)
 
 # The Client identifier choices (keeper.conf cidmode), in the model's order.
@@ -55,7 +55,7 @@ def client_id_mode_problem(mode, send_opts):
     this, as the model does on save."""
     if mode not in CLIENT_ID_MODES:
         return f"unknown Client identifier choice {mode!r}"
-    has_client_id = any(code == DhcpOpt.CLIENT_ID for code, _value in send_opts)
+    has_client_id = any(code == DhcpOptCode.CLIENT_ID for code, _value in send_opts)
     if mode == "options" and not has_client_id:
         return "Client identifier From Send Options, but no option 61 there"
     if mode == "none" and has_client_id:
@@ -63,7 +63,7 @@ def client_id_mode_problem(mode, send_opts):
     return None
 
 
-def identity_settings(cidmode, vendor_class, client_id, send_opts):
+def identity_settings(client_id_mode, vendor_class, client_id, send_opts):
     """(vendor class, client-id setting, configuration error or None) for one
     keeper: the daemon (from its options) and the status page (from the record)
     both resolve the DHCP identity here, so they agree. A record without a Client
@@ -73,10 +73,10 @@ def identity_settings(cidmode, vendor_class, client_id, send_opts):
     Otherwise the choice decides: default gives "mac", none and options none of
     its own (options sends the 61 in Send Options), and a choice that does not go
     with Send Options is a configuration error (see client_id_mode_problem)."""
-    if not cidmode or client_id:
+    if not client_id_mode or client_id:
         return vendor_class or None, client_id or None, None
-    problem = client_id_mode_problem(cidmode, send_opts)
-    if problem is None and cidmode == "default":
+    problem = client_id_mode_problem(client_id_mode, send_opts)
+    if problem is None and client_id_mode == "default":
         return vendor_class or None, CLIENT_ID_MAC, None
     return vendor_class or None, None, problem
 
@@ -92,7 +92,7 @@ def parse_request_codes(raw):
 
 def keeper_records_from_text(text):
     """Yield each active (non-comment) keeper.conf line in `text` as a {key: value}
-    dict -- the pure parser, with no file IO (keeper_records reads the file).
+    dict -- the pure parser, with no file IO (read_keeper_records reads the file).
 
     Each line is a pipe-separated list of KEY=VALUE fields in no fixed order (see
     the template); we dispatch by key, so a missing key is simply absent from the
@@ -111,7 +111,7 @@ def keeper_records_from_text(text):
             yield record
 
 
-def keeper_records(path):
+def read_keeper_records(path):
     """Yield each active keeper.conf record from the file at `path`. Yields nothing
     when the file is absent or unreadable; the parsing lives in keeper_records_from_text."""
     try:

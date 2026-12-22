@@ -39,7 +39,7 @@ def test_role_watcher_retries_a_failed_promotion_and_reports_changes():
     role.poll(False)                                  # first definite role
     with pytest.raises(RuntimeError):
         role.poll(True)
-    assert role.was_master is False                   # not committed, so retried
+    assert role.last_known_master is False            # not committed, so retried
     role.poll(True)
     role.poll(True)                                   # no transition, no hook
     role.poll(False)
@@ -52,15 +52,15 @@ def test_maintain_step_gate_commits_promotion_when_sigusr2_missed(lk, monkeypatc
     # than the node running the transmit path while _was_master stays False (which would
     # keep the heartbeat at master=0 and block the enforce-mode fail-stop).
     keeper = _keeper(lk, vhid=149)
-    keeper._role.was_master = False
+    keeper._role.last_known_master = False
     keeper._dhcp.binding.yiaddr = None
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: True)         # promoted, SIGUSR2 missed
     monkeypatch.setattr(keeper, "_acquire_step", lambda: None)              # don't actually DORA
-    monkeypatch.setattr(keeper, "_reconcile_default_route", lambda *a, **kw: None)
+    monkeypatch.setattr(keeper, "_reconcile_routes", lambda *a, **kw: None)
 
     keeper._maintain_step()
-    assert keeper._role.was_master is True
-    assert keeper._role._renew_asap is True
+    assert keeper._role.last_known_master is True
+    assert keeper._role._early_renew_armed is True
 
 
 def test_master_transition_renews_early_and_nudges(lk):
@@ -68,15 +68,15 @@ def test_master_transition_renews_early_and_nudges(lk):
     states = iter([True, False, True, True, True])
     keeper._probe_carp_master = lambda: next(states)
     keeper._role.poll()   # master from the start -> no transition
-    assert keeper._role._renew_asap is False
-    assert keeper._nudge.last_nudge == 0.0
+    assert keeper._role._early_renew_armed is False
+    assert keeper._nudge.last_nudge_at == 0.0
     keeper._role.poll()   # backup -> remembers the role
     keeper._role.poll()   # backup -> master (the forced nudge probes again)
-    assert keeper._role._renew_asap is True
-    first = keeper._nudge.last_nudge
+    assert keeper._role._early_renew_armed is True
+    first = keeper._nudge.last_nudge_at
     assert first > 0
     keeper._role.poll()   # still master -> nothing new
-    assert keeper._nudge.last_nudge == first
+    assert keeper._nudge.last_nudge_at == first
 
 
 def test_promotion_requests_default_route_resync(lk):
@@ -104,7 +104,7 @@ def test_losing_master_is_logged(lk, caplog):
         keeper._role.poll()         # master
         keeper._role.poll()         # master -> backup
     assert any("lost CARP master" in r.getMessage() for r in caplog.records)
-    assert keeper._role._renew_asap is False   # losing master triggers nothing else
+    assert keeper._role._early_renew_armed is False  # losing master triggers nothing else
 
 
 def test_sigusr2_flag_rechecks_carp_role_within_a_second(lk):
@@ -116,13 +116,13 @@ def test_sigusr2_flag_rechecks_carp_role_within_a_second(lk):
         return calls["n"] > 1
     keeper._probe_carp_master = probe
     keeper._role.poll()   # first observation: records backup
-    assert keeper._role._renew_asap is False
+    assert keeper._role._early_renew_armed is False
 
     keeper._signals.request_role_recheck()       # what the SIGUSR2 handler sets on a CARP event
     keeper._wait_and_serve(1)   # services the flag -> re-check -> transition
     assert keeper._signals.take_role_recheck() is False   # loop already drained it
-    assert keeper._role._renew_asap is True     # backup->master: renew early
-    assert keeper._nudge.last_nudge > 0         # and nudge immediately
+    assert keeper._role._early_renew_armed is True  # backup->master: renew early
+    assert keeper._nudge.last_nudge_at > 0      # and nudge immediately
 
 
 def test_probe_glitch_falls_back_to_last_known_role(lk, monkeypatch):
@@ -136,20 +136,20 @@ def test_probe_glitch_falls_back_to_last_known_role(lk, monkeypatch):
     monkeypatch.setattr(k, "_passive_backup_step", lambda: calls.append("passive"))
     k._dhcp.binding.yiaddr = None
 
-    k._role.was_master = False                          # last known: backup -> stay passive
+    k._role.last_known_master = False                   # last known: backup -> stay passive
     k._maintain_step()
     assert calls == ["passive"]
 
     calls.clear()
-    k._role.was_master = None                           # role never determined -> transmit (safe)
+    k._role.last_known_master = None                    # role never determined -> transmit (safe)
     k._maintain_step()
     assert calls == ["acquire"]
 
 
 def test_promotion_wakes_passive_sleep(lk, monkeypatch):
     # A CARP promotion during a sleep returns _wait_and_serve early (via the
-    # _renew_asap the role recheck sets), so a promoted passive backup starts its
-    # acquire/renew at once instead of waiting out HEARTBEAT_REFRESH.
+    # _early_renew_armed the role recheck sets), so a promoted passive backup starts its
+    # acquire/renew at once instead of waiting out HEARTBEAT_REFRESH_INTERVAL.
     k = _keeper(lk, vhid=254)
     k._signals.request_role_recheck()              # SIGUSR2 pending (CARP transition)
 
@@ -158,8 +158,8 @@ def test_promotion_wakes_passive_sleep(lk, monkeypatch):
         # the early-renew latch AND commits _was_master=True. Committing the role is
         # what makes _renew_pending() live via the role gate (rather than leaning on
         # the unknown-role fail-safe), so this exercises a real promotion.
-        k._role._renew_asap = True
-        k._role.was_master = True
+        k._role._early_renew_armed = True
+        k._role.last_known_master = True
         return True
 
     monkeypatch.setattr(k, "_role_tick", role_tick)
@@ -177,7 +177,7 @@ def test_default_route_probes_role_when_not_supplied(lk):
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
 
-    k._reconcile_default_route()             # no master arg -> probe it
+    k._reconcile_routes()                    # no master arg -> probe it
     assert rec.calls == [(False, True, "100.64.4.1")]
 
 
@@ -211,7 +211,7 @@ def test_carp_master_standalone_probes_via_ifconfig(lk, monkeypatch):
     assert lk.probe_carp_master("igb1", "149") is None
 
 
-@pytest.mark.parametrize("exchange", ["renew", "dora", "reboot"])
+@pytest.mark.parametrize("exchange", ["renew", "dora", "init_reboot"])
 def test_role_is_read_after_a_capture_restart(lk, monkeypatch, exchange):
     # Restarting a dead capture takes about a second, in which the role can change: the
     # role must be read after it, right before the send.
@@ -241,7 +241,7 @@ def test_stop_during_the_role_probe_sends_nothing(lk, monkeypatch):
 
 def test_an_unreadable_role_does_not_stop_the_keepers_exchange(lk):
     k = _keeper(lk, vhid=254)
-    k._hb = lambda: None
+    k._publish_heartbeat = lambda: None
     k._probe_carp_master = lambda: None
     assert k._dhcp._is_backup() is False                # unknown so far: fail-safe, send
     k._probe_carp_master = lambda: True
@@ -253,7 +253,7 @@ def test_seed_initial_role_announces_and_seeds(lk, caplog):
     k._probe_carp_master = lambda: True
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._role.seed_initial_role()
-    assert k._role.was_master is True    # seeded so the first poll does not log a spurious transition
+    assert k._role.last_known_master is True  # seeded so the first poll does not log a spurious transition
     assert any("initial CARP role for vhid 254: MASTER" in r.getMessage() for r in caplog.records)
 
 
@@ -272,15 +272,15 @@ def test_initial_unknown_carp_role_is_resolved_on_first_poll(lk, caplog):
     k._probe_carp_master = lambda: None
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._role.seed_initial_role()
-    assert k._role.was_master is None
+    assert k._role.last_known_master is None
     assert any("initial CARP role for vhid 254: unknown" in r.getMessage() for r in caplog.records)
 
     caplog.clear()
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._role.poll(master=True)          # role becomes definite -> announced, no failover action
-    assert k._role.was_master is True
+    assert k._role.last_known_master is True
     assert any("CARP role for vhid 254: MASTER" in r.getMessage() for r in caplog.records)
-    assert not k._role._renew_asap                     # initial determination, not a promotion
+    assert not k._role._early_renew_armed              # initial determination, not a promotion
 
 
 def test_role_tick_reconciles_the_rewrite_on_its_own_probe_only(lk):
@@ -290,7 +290,7 @@ def test_role_tick_reconciles_the_rewrite_on_its_own_probe_only(lk):
     probes = iter([True, None])
     keeper._probe_carp_master = lambda: next(probes)
     keeper._role.poll = lambda m=None: order.append(("poll", m))
-    keeper._reconcile_default_route = lambda *a, **k: order.append(("route",))
+    keeper._reconcile_routes = lambda *a, **k: order.append(("route",))
 
     keeper._role_tick()
     keeper._role_tick()
@@ -304,17 +304,17 @@ def test_role_tick_reconciles_the_rewrite_on_its_own_probe_only(lk):
 @pytest.mark.parametrize("step", ["config_error", "passive_backup"])
 def test_a_substituted_role_never_reaches_the_rewrite(lk, monkeypatch, step):
     # The config-error and passive-backup steps tick with the gate's SUBSTITUTED role
-    # (was_master). The rewrite must see only the raw None from the gate, or a master
+    # (last_known_master). The rewrite must see only the raw None from the gate, or a master
     # with a config error would build on an unknown role and never collect its strikes.
     keeper = _keeper(lk, vhid=254)
-    keeper._role.was_master = step == "config_error"
+    keeper._role.last_known_master = step == "config_error"
     if step == "config_error":
         keeper._config_error = "bad option"
     order = []
     keeper._vmac_egress = _RecordingVmac(order)
     monkeypatch.setattr(keeper, "_probe_carp_master", lambda: None)
     monkeypatch.setattr(keeper, "_wait_and_serve", lambda *a, **k: None)
-    monkeypatch.setattr(keeper, "_reconcile_default_route", lambda *a, **kw: None)
+    monkeypatch.setattr(keeper, "_reconcile_routes", lambda *a, **kw: None)
 
     keeper._maintain_step()
     assert order == [("vmac", None)]

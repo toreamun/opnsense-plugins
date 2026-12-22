@@ -5,7 +5,7 @@ wires up and runs the Keeper defined here. Modules, leaf-first:
 
   constants  -- protocol codes, timing tunables, phase/message-type tables
   util       -- pure helpers (MAC/IP/mask, jitter, atomic write, clock)
-  wire       -- neutral BootpFrame/ArpFrame, DhcpReply/DhcpSend, reply parse/format/build
+  wire       -- neutral BootpFrame/ArpFrame, DhcpReply/OutboundDhcpMessage, reply parse/format/build
   codec      -- raw wire encode/decode + the embedded BPF filter
   capture_bpf -- the raw /dev/bpf capture backend
   capture    -- the Capture protocol (the single-backend seam)

@@ -14,19 +14,19 @@ import json
 import os
 import re
 
-from keeperconf import CONFFILE, keeper_id, keeper_records
+from keeperconf import KEEPER_CONF, keeper_id, read_keeper_records
 
 
 LOG_GLOB = "/var/log/carpvipdhcp-*.log"
-MAX_PER_KEEPER = 500
+MAX_LINES_PER_KEEPER = 500
 _LOG_NAME_RE = re.compile(r"carpvipdhcp-(.+)\.log$")   # the keeper id in a log file name
 LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:,\d+)?\s+(\w+)\s+(.*)$")
 
 
-def keeper_meta():
+def keeper_info_by_id():
     """Map the filesystem-safe keeper id to {request, vhid} via keeper.conf."""
     meta = {}
-    for rec in keeper_records(CONFFILE):
+    for rec in read_keeper_records(KEEPER_CONF):
         request = rec.get("request", "")
         vhid = rec.get("vhid", "")
         meta[keeper_id(request)] = {"request": request, "vhid": vhid}
@@ -34,14 +34,14 @@ def keeper_meta():
 
 
 def keeper_lines(path):
-    """The newest MAX_PER_KEEPER lines of one keeper's log, oldest first: the current
+    """The newest MAX_LINES_PER_KEEPER lines of one keeper's log, oldest first: the current
     file, then the files the daemon's RotatingFileHandler moved out (path.1 newest,
     path.2, ... numbered without gaps), until the cap is reached or a number is
     missing, so a log that has just rotated still shows its recent history. An
     unreadable file is skipped."""
     lines = []
     name, number = path, 0
-    while len(lines) < MAX_PER_KEEPER and os.path.exists(name):
+    while len(lines) < MAX_LINES_PER_KEEPER and os.path.exists(name):
         try:
             with open(name, encoding="utf-8", errors="replace") as f:
                 lines = f.read().splitlines() + lines
@@ -49,12 +49,12 @@ def keeper_lines(path):
             pass
         number += 1
         name = f"{path}.{number}"
-    return lines[-MAX_PER_KEEPER:]
+    return lines[-MAX_LINES_PER_KEEPER:]
 
 
 def main():
     """Emit the merged, newest-first JSON array of parsed log records."""
-    meta = keeper_meta()
+    meta = keeper_info_by_id()
     records = []
     for path in sorted(glob.glob(LOG_GLOB)):
         match = _LOG_NAME_RE.match(os.path.basename(path))

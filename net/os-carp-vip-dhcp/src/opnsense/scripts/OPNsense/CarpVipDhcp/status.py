@@ -8,7 +8,7 @@ pidfile and heartbeat file. Output:
      "keepers": [ {per-keeper status}, ... ]}
 
 The heartbeat file is written by the keeper; its format is owned and documented
-by leasekeeper/heartbeat.py. _HB_TOKENS below lists the key=value tokens read
+by leasekeeper/heartbeat.py. _HEARTBEAT_TOKEN_PARSERS below lists the key=value tokens read
 here; a MISMATCH line is handled apart.
 """
 import json
@@ -16,17 +16,17 @@ import time
 import xml.etree.ElementTree as ET
 
 from keeperconf import (
-    CONFFILE,
+    KEEPER_CONF,
     RUN_DIR,
     identity_settings,
     keeper_id,
-    keeper_records,
     parse_request_codes,
     parse_send_options,
+    read_keeper_records,
     run_file,
 )
-from leasekeeper.codec import option_problem
-from leasekeeper.constants import DhcpOpt, DhcpOptName
+from leasekeeper.codec import outbound_option_problem
+from leasekeeper.constants import DhcpOptCode, DhcpOptName
 from leasekeeper.dhcpclient import fmt_client_id, fmt_send_option, identity_options
 from leasekeeper.ifparse import carp_roles
 from leasekeeper.syscmd import ifconfig, sysctl
@@ -38,7 +38,7 @@ CONFIG_XML = "/conf/config.xml"
 # A gateway ARP reply counts as reachability confirmation only while fresh: within
 # this many nudge intervals, but never less than the floor (guards very short
 # intervals). Older = stale -> the GUI shows it as unconfirmed.
-ARP_CONFIRM_INTERVALS = 3
+ARP_CONFIRM_NUDGE_INTERVALS = 3
 ARP_CONFIRM_FLOOR = 90
 
 
@@ -65,7 +65,7 @@ def _int_or_none(value):
         return None
 
 
-def _epoch_pair(value):
+def _epoch_and_age_or_nones(value):
     """(epoch, age) for the nudge=/arpok= tokens; a 0 epoch means 'never yet'
     and a garbled value parses to nothing -- age stays None either way."""
     try:
@@ -77,14 +77,14 @@ def _epoch_pair(value):
 # Heartbeat token dispatch: token -> (result fields, value parser). The parser
 # returns one value per field. Tokens are data, not logic -- adding one is a
 # table row, in lockstep with what leasekeeper/heartbeat.py writes.
-_HB_TOKENS = {
+_HEARTBEAT_TOKEN_PARSERS = {
     "bound": (("bound_ip",), lambda v: (None if v == "-" else v,)),
     "lease": (("lease_seconds",), lambda v: (_int_or_none(v),)),
     "t1": (("t1",), lambda v: (_int_or_none(v),)),
     "t2": (("t2",), lambda v: (_int_or_none(v),)),
     "src": (("timing_source",), lambda v: (v,)),
-    "nudge": (("nudge_epoch", "nudge_age"), _epoch_pair),
-    "arpok": (("arp_reply_epoch", "arp_reply_age"), _epoch_pair),
+    "nudge": (("nudge_epoch", "nudge_age"), _epoch_and_age_or_nones),
+    "arpok": (("arp_reply_epoch", "arp_reply_age"), _epoch_and_age_or_nones),
     "gw": (("nudge_gateway",), lambda v: (v,)),
     "pcperr": (("vlan_pcp_error",), lambda v: (v,)),
     "cfgerr": (("config_error",), lambda v: (v == "1",)),
@@ -98,7 +98,7 @@ _HB_TOKENS = {
 def parse_heartbeat_text(raw):
     """Parse heartbeat text into the per-keeper status fields (all None / False
     when the text is empty or malformed) -- the pure parser, no file IO
-    (parse_heartbeat reads the file)."""
+    (parse_heartbeat_file reads the file)."""
     result = {"bound_ip": None, "lease_seconds": None, "t1": None, "t2": None, "timing_source": None,
               "mismatch": False, "mismatch_got": None, "mismatch_want": None,
               "hb_epoch": None, "hb_age": None, "nudge_epoch": None, "nudge_age": None, "nudge_gateway": None,
@@ -118,14 +118,14 @@ def parse_heartbeat_text(raw):
             result["mismatch"] = True
             continue
         token, sep, value = part.partition("=")
-        spec = _HB_TOKENS.get(token) if sep else None
+        spec = _HEARTBEAT_TOKEN_PARSERS.get(token) if sep else None
         if spec:
             fields, parse = spec
             result.update(zip(fields, parse(value), strict=True))   # each parser returns one value per field
     return result
 
 
-def parse_heartbeat(path):
+def parse_heartbeat_file(path):
     """Parse one heartbeat file into the per-keeper status fields (all None /
     False when the file is absent or unreadable); parsing lives in
     parse_heartbeat_text."""
@@ -137,14 +137,14 @@ def parse_heartbeat(path):
     return parse_heartbeat_text(raw)
 
 
-def carp_states():
+def live_carp_roles():
     """Map vhid -> live CARP role token (MASTER/BACKUP/INIT) from ifconfig, for
     the status JSON. Shares the CARP-line parser with the keeper (ifparse); the
     token is passed through verbatim (any unrecognised state stays visible)."""
     return carp_roles(ifconfig())
 
 
-def iface_names():
+def iface_descriptions():
     """Map a device (e.g. igb0_vlan100) to its friendly OPNsense interface name (e.g. WAN)."""
     names = {}
     try:
@@ -174,11 +174,11 @@ def _client_id_and_send_options(rec):
     if problem is not None:
         raise ValueError(problem)
     id_opts = identity_options(vendor_class, client_id, rec.get("hostname", ""), rec.get("chaddr", ""))
-    if option_problem(id_opts, send_opts) is not None:
+    if outbound_option_problem(id_opts, send_opts) is not None:
         raise ValueError("unusable DHCP options")
 
     sources = [v for n, v in id_opts if n == DhcpOptName.CLIENT_ID]
-    sources += [v for code, v in send_opts if code == DhcpOpt.CLIENT_ID]
+    sources += [v for code, v in send_opts if code == DhcpOptCode.CLIENT_ID]
     return next(iter(sources), None), send_opts
 
 
@@ -231,32 +231,32 @@ def vlan_pcp_value(setting):
     return pcp if pcp in range(8) else None
 
 
-def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
+def read_keeper_statuses(roles_by_vhid, descriptions_by_device, keeper_conf=KEEPER_CONF, run_dir=RUN_DIR):
     """One status entry per keeper.conf line: config, process, CARP role and
-    heartbeat fields, plus the derived arp_confirmed freshness flag. conffile /
+    heartbeat fields, plus the derived arp_confirmed freshness flag. keeper_conf /
     run_dir default to the production paths and are parameters so a caller (a
     test) can point them at a fixture directory without mutating module state."""
     keepers = []
-    for rec in keeper_records(conffile):
-        # Fields are keyed by name (see keeperconf.keeper_records); a missing key
+    for rec in read_keeper_records(keeper_conf):
+        # Fields are keyed by name (see keeperconf.read_keeper_records); a missing key
         # falls back to its default here.
         request = rec.get("request", "")
         iface = rec.get("iface", "")
         chaddr = rec.get("chaddr", "")
         vhid = rec.get("vhid", "")
-        arp_nudge = _int_or_none(rec.get("arpnudge", "")) or 0
+        arp_nudge_interval = _int_or_none(rec.get("arpnudge", "")) or 0
         kid = keeper_id(request)
         pid = live_pid(run_file(kid, "pid", run_dir))
         entry = {
             "request": request,
             "iface": iface,
-            "iface_name": names.get(iface, iface),
+            "iface_name": descriptions_by_device.get(iface, iface),
             "chaddr": chaddr,
             "client_id_label": client_id_label(rec),
             "vhid": vhid,
-            "carp_state": states.get(vhid) if vhid else None,
+            "carp_state": roles_by_vhid.get(vhid) if vhid else None,
             "lease_policy": lease_policy(rec),
-            "arp_nudge_interval": arp_nudge,
+            "arp_nudge_interval": arp_nudge_interval,
             "vlan_pcp": vlan_pcp_value(rec.get("vlanpcp", "")),
             "send_options": send_options_label(rec),
             "request_options": request_options_label(rec.get("reqopts", "")),
@@ -267,10 +267,10 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
             "pid": pid,
         }
 
-        entry.update(parse_heartbeat(run_file(kid, "hb", run_dir)))
+        entry.update(parse_heartbeat_file(run_file(kid, "hb", run_dir)))
         age = entry.get("arp_reply_age")
         entry["arp_confirmed"] = (
-            age is not None and age <= max(ARP_CONFIRM_FLOOR, arp_nudge * ARP_CONFIRM_INTERVALS))
+            age is not None and age <= max(ARP_CONFIRM_FLOOR, arp_nudge_interval * ARP_CONFIRM_NUDGE_INTERVALS))
         keepers.append(entry)
     return keepers
 
@@ -299,7 +299,7 @@ def main():
     print(json.dumps({
         "carp_demotion": carp_demotion(),
         "vlan_mtag_pcp": vlan_mtag_pcp(),
-        "keepers": read_keepers(carp_states(), iface_names()),
+        "keepers": read_keeper_statuses(live_carp_roles(), iface_descriptions()),
     }))
 
 

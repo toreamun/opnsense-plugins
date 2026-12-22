@@ -66,7 +66,7 @@ CLIENT_ID_MAC = "mac"
 HTYPE_ETHERNET = 1    # RFC 1700 hardware type, the first byte of a type-1 client-id
 
 
-class DhcpOpt(IntEnum):
+class DhcpOptCode(IntEnum):
     """DHCP option codes (RFC 2132) for exactly the options the keeper sends or
     reads, plus the two options-field markers (PAD/END). Names the wire numbers
     that would otherwise be magic literals in the codec's encoder/decoder tables
@@ -90,7 +90,7 @@ class DhcpOpt(IntEnum):
 
 class DhcpOptName(StrEnum):
     """The keeper's option-name vocabulary: the (name, value) keys in
-    BootpFrame.options, built by dhcp_options and read by parse_reply. These
+    BootpFrame.options, built by build_outbound_options and read by parse_reply. These
     are internal identifiers (not on the wire -- codec maps them to numeric DHCP
     option codes); a StrEnum (each member IS the string) gives one typo-proof
     source instead of the literals repeated across the codec tables, parse_reply
@@ -122,15 +122,15 @@ def mtype_name(code):
 
 # Bound for joining the capture backend's reader thread on stop: a stuck
 # reader/capture is left to exit on its own rather than hang the main thread.
-THREAD_JOIN_TIMEOUT = 2
+CAPTURE_THREAD_JOIN_TIMEOUT = 2
 
 # Options we ask the server to include on every DISCOVER/REQUEST (RFC 2132 option
 # 55, Parameter Request List). Subnet mask + router drive follow mode's
 # cross-subnet decision; lease/server-id/T1/T2 drive renew timing. Many servers
 # return ONLY options named in the PRL, so without this the keeper can silently
 # miss the mask/router it needs to follow a cross-subnet renumber.
-OWN_REQUEST_CODES = [DhcpOpt.SUBNET_MASK, DhcpOpt.ROUTER, DhcpOpt.LEASE_TIME,
-                     DhcpOpt.SERVER_ID, DhcpOpt.RENEWAL_TIME, DhcpOpt.REBINDING_TIME]
+OWN_REQUEST_CODES = [DhcpOptCode.SUBNET_MASK, DhcpOptCode.ROUTER, DhcpOptCode.LEASE_TIME,
+                     DhcpOptCode.SERVER_ID, DhcpOptCode.RENEWAL_TIME, DhcpOptCode.REBINDING_TIME]
 
 # Option codes the operator's Send Options must not carry: pad/end, the
 # protocol fields the keeper sets itself (50 requested address, 51 lease time,
@@ -147,34 +147,34 @@ MAX_REQUEST_BYTES = 1500
 RFC2131_SAFE_REQUEST_BYTES = 576
 
 # Timing / retry tunables (seconds unless noted).
-HEARTBEAT_REFRESH = 30            # rewrite the heartbeat at least this often while holding a lease
-DEFAULT_LEASE = 3600       # fallback lease time if the server sends none
+HEARTBEAT_REFRESH_INTERVAL = 30   # rewrite the heartbeat at least this often while holding a lease
+FALLBACK_LEASE_TIME = 3600  # fallback lease time if the server sends none
 DORA_ATTEMPTS_PER_STEP = 5          # DISCOVER and REQUEST attempts per acquire
-REBOOT_ATTEMPTS = 2        # INIT-REBOOT REQUEST attempts before falling back to a full DISCOVER
+INIT_REBOOT_ATTEMPTS = 2   # INIT-REBOOT REQUEST attempts before falling back to a full DISCOVER
 RENEW_ATTEMPTS = 3         # REQUEST attempts per renew
-REPLY_TIMEOUT = 4          # wait for an OFFER/ACK during acquire
-RENEW_TIMEOUT = 3          # wait for an ACK during renew
-ATTEMPT_BACKOFF_CAP = 8    # max wait between acquire attempts
+ACQUIRE_REPLY_TIMEOUT = 4  # wait for an OFFER/ACK during acquire
+RENEW_REPLY_TIMEOUT = 3    # wait for an ACK during renew
+ACQUIRE_BACKOFF_MAX = 8    # max wait between acquire attempts
 SEND_RETRY_DELAY = 2       # wait after a failed packet send before retrying
-REBIND_POLL_STEP = 10      # pause (jittered) between two REBIND exchanges in the REBIND window
-REBIND_PROGRESS_INTERVAL = 900   # at most one INFO line per this many seconds while REBIND goes unanswered
+REBIND_RETRY_INTERVAL = 10  # pause (jittered) between two REBIND exchanges in the REBIND window
+REBIND_PROGRESS_LOG_INTERVAL = 900  # at most one INFO line per this many seconds while REBIND goes unanswered
 REPLY_LOG_INTERVAL = 600   # at most one INFO line per this many seconds about an out-of-turn reply
-REDORA_MIN = 10            # initial wait after a failed acquire; also the hold-poll cadence while no carrier
+REDORA_BACKOFF_MIN = 10    # initial wait after a failed acquire; also the hold-poll cadence while no carrier
 
 # Caps worst-case re-acquire lag at ~45s even if the link-return fast path (below)
 # is missed; the backoff doubles 10 -> 20 -> 40 -> 45.
-REDORA_MAX = 45            # max exponential-backoff wait after a failed acquire
-LINK_POLL_STEP = 3         # while UNBOUND, poll interface carrier this often (s) for the link-return fast path
+REDORA_BACKOFF_MAX = 45    # max exponential-backoff wait after a failed acquire
+LINK_POLL_INTERVAL = 3     # while UNBOUND, poll interface carrier this often (s) for the link-return fast path
 LINK_KICK_DEBOUNCE = 8     # min seconds between link-return re-DORA kicks (damps a flapping link)
 
 # How long a CARP master may be lease-less before the keeper judges it demote-worthy
 # (demote_now heartbeat token, honoured by the CARP eligibility hook when demote=1). Long
 # enough to cover a normal promotion acquire (INIT-REBOOT sub-1s, a DORA plus one backoff
-# retry: REPLY_TIMEOUT 4s + REDORA_MIN 10s .. REDORA_MAX 45s), so a just-promoted master is
+# retry: ACQUIRE_REPLY_TIMEOUT 4s + REDORA_BACKOFF_MIN 10s .. REDORA_BACKOFF_MAX 45s), so a just-promoted master is
 # never demoted mid-acquire; far below the operator-facing STALE/MAX_AGE thresholds.
 DEMOTE_GRACE = 45
 
-CAPTURE_RETRY = 5          # wait before retrying a failed packet-capture start
+CAPTURE_RETRY_DELAY = 5    # wait before retrying a failed packet-capture start
 CAPTURE_WARMUP = 0.5       # let the capture thread attach before the first send
 LOOP_ERROR_BACKOFF = 10    # wait after an unexpected main-loop error before retrying
 
@@ -182,12 +182,12 @@ LOOP_ERROR_BACKOFF = 10    # wait after an unexpected main-loop error before ret
 # Min gap between two "bpf frame decode error" warnings: an error the decoders let
 # escape may hit every frame, or be triggered by crafted WAN frames, and must not
 # churn the log rotation.
-PARSE_ERROR_LOG_INTERVAL = 10
+DECODE_ERROR_LOG_INTERVAL = 10
 
 # Min gap between two tracebacks of a bug in a DHCP send, per client: every failed
 # send still logs its line, only the traceback is held back (a bug in the encoder
 # fails the same way on each attempt).
-BUG_TRACE_INTERVAL = 300
+BUG_TRACEBACK_LOG_INTERVAL = 300
 
 # Min gap between two "follow_update request failed" lines (a request is asked again on
 # each lease or peer ACK that shows the change), and between two "retry failed" lines.
@@ -206,9 +206,9 @@ RECONCILE_LOG_INTERVAL = 300
 # A CARP promotion re-asserts at once and covers the common case (a real WAN flap
 # demotes the CARP role, so recovery rides the promotion); this only bounds the
 # residual case -- a desync that never moved the CARP role -- to at most one
-# interval of stale advertising. Checked every HEARTBEAT_REFRESH tick, and idempotent (no
+# interval of stale advertising. Checked every HEARTBEAT_REFRESH_INTERVAL tick, and idempotent (no
 # redistribute flap when already in sync), so a short interval is nearly free.
-DEFAULT_RESYNC_INTERVAL = 60
+DEFAULT_ROUTE_RESYNC_INTERVAL = 60
 
 # Follow (VIP-rewrite) throttle + apply-retry.
 MIN_FOLLOW_INTERVAL = 60   # min seconds between follow (VIP rewrite) events -- damps flap/spoof storms
@@ -226,7 +226,7 @@ LEASE_TIME_FLOOR = 2 * MIN_T1     # floor for an accepted lease time, so a tiny 
 MIN_LEASE_TIME_DEFAULT = 60
 MIN_LEASE_TIME_MAX = 3600
 
-REBIND_MARGIN = 15         # ensure T2 is at least this far past T1
+T1_T2_MIN_GAP = 15         # ensure T2 is at least this far past T1
 
 # Wire constants (BOOTP flags, Ethernet/IPv4 broadcast, DHCP ports).
 BROADCAST_FLAG = 0x8000    # BOOTP flags: ask the server to broadcast OFFER/ACK
@@ -236,8 +236,8 @@ IPV4_BROADCAST = "255.255.255.255"   # limited broadcast (never routed off-link)
 DHCP_SERVER_PORT = 67
 DHCP_CLIENT_PORT = 68
 
-ARP_NUDGE_MIN = 30         # floor for --arp-nudge so a typo cannot flood the segment
-NUDGE_FAIL_LOG_INTERVAL = 300   # min seconds between "ARP nudge failed" warnings on a persistent send failure
+ARP_NUDGE_INTERVAL_MIN = 30  # floor for --arp-nudge so a typo cannot flood the segment
+POLICY_PROBLEM_LOG_INTERVAL = 300  # min seconds between "ARP nudge failed" warnings on a persistent send failure
 
 
 class ExitCode(IntEnum):
@@ -247,11 +247,11 @@ class ExitCode(IntEnum):
     expected now and then: configd truncates keeper.conf while it rewrites it, and the
     restart finds the record."""
     OK = 0
-    FAILED = 1            # --once: the claim did not bind
-    CONFIG = 2            # the arguments or the configuration cannot start a keeper
-    BACKEND = 3           # the raw /dev/bpf capture cannot run on this host
+    NOT_BOUND = 1         # --once: the claim did not bind
+    CONFIG_ERROR = 2      # the arguments or the configuration cannot start a keeper
+    CAPTURE_UNAVAILABLE = 3  # the raw /dev/bpf capture cannot run on this host
     ALREADY_RUNNING = 4   # a live process holds the pidfile
-    PIDFILE = 5           # the pidfile cannot be written, or a stale one removed
+    PIDFILE_ERROR = 5     # the pidfile cannot be written, or a stale one removed
     NO_RECORD = 6         # --keeper-id has no record in --conf
 
 

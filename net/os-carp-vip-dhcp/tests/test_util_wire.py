@@ -4,18 +4,18 @@ from keeper_helpers import _reply
 
 
 def test_sane_ipv4(lk):
-    assert lk.sane_ipv4("100.64.4.7")
-    assert lk.sane_ipv4("8.8.8.8")
+    assert lk.plausible_host_ipv4("100.64.4.7")
+    assert lk.plausible_host_ipv4("8.8.8.8")
     for bad in ("0.0.0.0", "127.0.0.1", "169.254.1.1", "224.0.0.1", "nonsense"):
-        assert not lk.sane_ipv4(bad)
+        assert not lk.plausible_host_ipv4(bad)
 
 
 def test_localish_and_class(lk):
-    assert lk._is_localish("100.64.4.7")      # CGNAT (RFC 6598)
-    assert lk._is_localish("192.168.1.1")     # RFC 1918
-    assert not lk._is_localish("8.8.8.8")     # public
-    assert lk.same_address_scope("100.64.4.7", "100.64.4.60")
-    assert not lk.same_address_scope("100.64.4.7", "8.8.8.8")
+    assert lk._is_non_public("100.64.4.7")    # CGNAT (RFC 6598)
+    assert lk._is_non_public("192.168.1.1")   # RFC 1918
+    assert not lk._is_non_public("8.8.8.8")   # public
+    assert lk.same_routability_class("100.64.4.7", "100.64.4.60")
+    assert not lk.same_routability_class("100.64.4.7", "8.8.8.8")
 
 
 def test_fs_safe(lk):
@@ -26,10 +26,10 @@ def test_fs_safe(lk):
 def test_msg_text_scrubs_control_chars(lk):
     # Option-56 text is attacker-controlled and hits the log: newlines and
     # escape sequences are neutralized, printable content is kept.
-    assert lk.msg_text(b"no leases") == "no leases"
-    assert lk.msg_text(b"line1\nJul 1 forged") == "line1?Jul 1 forged"
-    assert lk.msg_text(b"\x1b[2Jwipe") == "?[2Jwipe"
-    assert lk.msg_text(b"") == ""
+    assert lk.sanitize_message(b"no leases") == "no leases"
+    assert lk.sanitize_message(b"line1\nJul 1 forged") == "line1?Jul 1 forged"
+    assert lk.sanitize_message(b"\x1b[2Jwipe") == "?[2Jwipe"
+    assert lk.sanitize_message(b"") == ""
 
 
 def test_fmt_reply_readable(lk):

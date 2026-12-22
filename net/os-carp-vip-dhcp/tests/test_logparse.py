@@ -38,15 +38,15 @@ def test_line_re_rejects_garbage():
 
 
 def test_keeper_meta_reads_name_keyed_conf(tmp_path, monkeypatch):
-    # keeper_meta was converted from positional (parts[0]/parts[4]) to name-keyed
+    # keeper_info_by_id was converted from positional (parts[0]/parts[4]) to name-keyed
     # dict access; confirm it maps keeper id -> {request, vhid} from the new format.
     conf = tmp_path / "keeper.conf"
     conf.write_text(
         "request=100.64.4.7|iface=eth0|chaddr=aa|vhid=254\n"
         "request=100.64.4.8|iface=eth0|chaddr=bb|vhid=253\n")
-    monkeypatch.setattr(logparse, "CONFFILE", str(conf))
+    monkeypatch.setattr(logparse, "KEEPER_CONF", str(conf))
 
-    meta = logparse.keeper_meta()
+    meta = logparse.keeper_info_by_id()
     assert meta["100_64_4_7"] == {"request": "100.64.4.7", "vhid": "254"}
     assert meta["100_64_4_8"] == {"request": "100.64.4.8", "vhid": "253"}
 
@@ -59,7 +59,7 @@ def test_main_parses_tags_and_orders(tmp_path, monkeypatch, capsys):
         "2026-07-06 12:34:56,789 WARNING newer line\n"
         "a bare continuation line with no timestamp\n")
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
-    monkeypatch.setattr(logparse, "keeper_meta",
+    monkeypatch.setattr(logparse, "keeper_info_by_id",
                         lambda: {"100_64_4_7": {"request": "100.64.4.7", "vhid": "254"}})
 
     logparse.main()
@@ -75,7 +75,7 @@ def test_main_parses_tags_and_orders(tmp_path, monkeypatch, capsys):
 def _parsed(tmp_path, monkeypatch, capsys, text):
     (tmp_path / "carpvipdhcp-100_64_4_7.log").write_text(text)
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
-    monkeypatch.setattr(logparse, "keeper_meta", dict)
+    monkeypatch.setattr(logparse, "keeper_info_by_id", dict)
     logparse.main()
     return [(r["timestamp"][-8:], r["level"], r["message"]) for r in json.loads(capsys.readouterr().out)]
 
@@ -114,7 +114,7 @@ def test_main_unknown_keeper_falls_back_to_id(tmp_path, monkeypatch, capsys):
     # empty -- the viewer still shows the lines.
     (tmp_path / "carpvipdhcp-1_2_3_4.log").write_text("2026-07-06 12:00:00 INFO x\n")
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
-    monkeypatch.setattr(logparse, "keeper_meta", dict)
+    monkeypatch.setattr(logparse, "keeper_info_by_id", dict)
     logparse.main()
     records = json.loads(capsys.readouterr().out)
     assert records[0]["keeper"] == "1_2_3_4" and records[0]["vhid"] == ""
@@ -124,7 +124,7 @@ def test_main_skips_unreadable_file(tmp_path, monkeypatch, capsys):
     # An unreadable path matching the glob (here a directory) is skipped, not fatal.
     (tmp_path / "carpvipdhcp-dir.log").mkdir()
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
-    monkeypatch.setattr(logparse, "keeper_meta", dict)
+    monkeypatch.setattr(logparse, "keeper_info_by_id", dict)
     logparse.main()
     assert not json.loads(capsys.readouterr().out)
 
@@ -136,7 +136,7 @@ def test_keeper_lines_spans_rotated_files_newest_first(tmp_path, monkeypatch):
     log.write_text("c1\nc2\n")
     (tmp_path / "carpvipdhcp-1_2_3_4.log.1").write_text("r1a\nr1b\n")
     (tmp_path / "carpvipdhcp-1_2_3_4.log.2").write_text("r2a\nr2b\n")
-    monkeypatch.setattr(logparse, "MAX_PER_KEEPER", 5)
+    monkeypatch.setattr(logparse, "MAX_LINES_PER_KEEPER", 5)
     assert logparse.keeper_lines(str(log)) == ["r2b", "r1a", "r1b", "c1", "c2"]
 
 
@@ -154,7 +154,7 @@ def test_main_shows_rotated_lines_once_per_keeper(tmp_path, monkeypatch, capsys)
     (tmp_path / "carpvipdhcp-100_64_4_7.log").write_text("2026-07-06 12:00:00,100 INFO current\n")
     (tmp_path / "carpvipdhcp-100_64_4_7.log.1").write_text("2026-07-06 11:00:00,100 INFO rotated\n")
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
-    monkeypatch.setattr(logparse, "keeper_meta",
+    monkeypatch.setattr(logparse, "keeper_info_by_id",
                         lambda: {"100_64_4_7": {"request": "100.64.4.7", "vhid": "254"}})
 
     logparse.main()
@@ -202,7 +202,7 @@ def _rc_d_log_file(keeper):
 
 def _log_backups():
     source = _read(os.path.join(_SCRIPTS, "lease_keeper.py"))
-    return int(_captured(r"^LOG_BACKUPS = (\d+)", source, re.MULTILINE))
+    return int(_captured(r"^LOG_BACKUP_COUNT = (\d+)", source, re.MULTILINE))
 
 
 def test_the_log_page_finds_the_file_rc_d_names_and_reads_its_keeper_from_it():
@@ -237,7 +237,7 @@ def test_a_traceback_continues_across_a_rotation_but_not_into_another_keeper(tmp
     (tmp_path / "carpvipdhcp-a.log").write_text("TypeError: boom\n")
     (tmp_path / "carpvipdhcp-b.log").write_text("ValueError: cut off\n2026-07-06 11:00:00,000 INFO b\n")
     monkeypatch.setattr(logparse, "LOG_GLOB", str(tmp_path / "carpvipdhcp-*.log"))
-    monkeypatch.setattr(logparse, "keeper_meta", dict)
+    monkeypatch.setattr(logparse, "keeper_info_by_id", dict)
     logparse.main()
 
     records = [(r["keeper"], r["level"], r["message"]) for r in json.loads(capsys.readouterr().out)]

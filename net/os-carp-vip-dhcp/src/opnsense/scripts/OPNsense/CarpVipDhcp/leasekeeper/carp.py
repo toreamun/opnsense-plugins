@@ -22,10 +22,10 @@ LOG = logging.getLogger(LOGGER_NAME)
 
 
 class RoleWatcher:
-    """Owns this keeper's CARP-role state: `was_master` (True/False, or None until the
+    """Owns this keeper's CARP-role state: `last_known_master` (True/False, or None until the
     first definite probe), the early-renew latch (`renew_pending`/`take_renew`/
     `request_renew`/`cancel_renew`), and the unbound-as-master grace clock
-    (`should_demote`). Transitions are driven by `poll()`."""
+    (`update_demote_due`). Transitions are driven by `poll()`."""
 
     def __init__(self, vhid, probe: "Callable[[], bool | None]",
                  on_promote: "Callable[[], None]", on_change: "Callable[[], None]"):
@@ -33,7 +33,7 @@ class RoleWatcher:
         self._probe = probe            # the keeper's CARP-master probe (late-bound; None = probe failed)
 
         # Promotion side effects (force ARP nudge + request default-route resync). poll()
-        # calls it BEFORE committing was_master, so a promotion whose side effects raise
+        # calls it BEFORE committing last_known_master, so a promotion whose side effects raise
         # is seen (and retried) on the next poll. on_change runs after either transition,
         # once the role is committed (the keeper publishes its heartbeat with it).
         self._on_promote = on_promote
@@ -41,12 +41,12 @@ class RoleWatcher:
 
         # None until the first definite probe (a vhid keeper is unknown until then); a
         # no-vhid keeper has no CARP role to watch and is the permanent sole master.
-        self.was_master: bool | None = None if vhid else True
+        self.last_known_master: bool | None = None if vhid else True
 
         # Raw latch / grace fields, managed through the methods below (renew_pending /
-        # take_renew / cancel_renew / should_demote); private so a caller cannot bypass the
+        # take_renew / cancel_renew / update_demote_due); private so a caller cannot bypass the
         # role gate or shift the grace epoch by writing them directly.
-        self._renew_asap = False
+        self._early_renew_armed = False
         self._unbound_master_since = None
 
     def poll(self, master=UNSET):
@@ -63,19 +63,19 @@ class RoleWatcher:
             master = self._probe()
         if master is None:
             return
-        prev = self.was_master
+        prev = self.last_known_master
         if prev is None:
             # First definite role after an unknown initial probe (a transient ifconfig
             # failure at startup): announce it so the log does not stay stuck at
             # "unknown", but take no failover action -- this is the initial
             # determination, not a promotion or demotion.
             LOG.info("CARP role for vhid %s: %s", self._vhid, CarpRole.MASTER if master else CarpRole.BACKUP)
-            self.was_master = bool(master)
+            self.last_known_master = bool(master)
             return
         if master and prev is False:
             LOG.info("became CARP master for vhid %s -- immediate ARP nudge and early lease renew",
                      self._vhid)
-            self._renew_asap = True
+            self._early_renew_armed = True
             self._on_promote()
         elif not master and prev:
             # The symmetric event: without it, "why did the nudges stop?" needs ifconfig
@@ -85,8 +85,8 @@ class RoleWatcher:
             # re-arms it -- no by-hand clear here to drift out of sync.
             LOG.info("lost CARP master for vhid %s -- ARP nudges pause on this node", self._vhid)
 
-        self.was_master = bool(master)   # a definite role here: UNSET was probed, None returned above
-        if self.was_master != prev:
+        self.last_known_master = bool(master)  # a definite role here: UNSET was probed, None returned above
+        if self.last_known_master != prev:
             self._on_change()
 
     def poll_is_backup(self):
@@ -95,10 +95,10 @@ class RoleWatcher:
         demotion. It is not the keeper's _role_tick: mid-DORA the binding holds an address
         that is only offered, and the route reconcile would take it for a lease."""
         self.poll()
-        return self.was_master is False
+        return self.last_known_master is False
 
     def seed_initial_role(self):
-        """Announce the CARP role once at startup and seed was_master, so the role is in
+        """Announce the CARP role once at startup and seed last_known_master, so the role is in
         the log immediately instead of only on the next transition (a keeper that starts
         master and stays master would otherwise never state it). Seed only a DEFINITE
         result: an unknown (a transient startup ifconfig failure) is left unseeded so
@@ -109,21 +109,21 @@ class RoleWatcher:
         role = "unknown" if master is None else (CarpRole.MASTER if master else CarpRole.BACKUP)
         LOG.info("initial CARP role for vhid %s: %s", self._vhid, role)
         if master is not None:
-            self.was_master = master
+            self.last_known_master = master
 
     def renew_pending(self):
         """Whether the early-renew latch is live: armed by a promotion AND this node is
         not a confirmed backup. Role-gating the read makes the latch inert on a backup
         with no by-hand clear, so a demotion that never consumed it cannot later fire a
         renew from the shared vMAC; an unknown role stays live (the transmit fail-safe)."""
-        return self._renew_asap and self.was_master is not False
+        return self._early_renew_armed and self.last_known_master is not False
 
     def take_renew(self):
         """Consume the early-renew latch once: the hold loop renews immediately instead
         of waiting out T1. A no-op (and no clear) on a confirmed backup -- see
         renew_pending()."""
         if self.renew_pending():
-            self._renew_asap = False
+            self._early_renew_armed = False
             return True
         return False
 
@@ -131,14 +131,14 @@ class RoleWatcher:
         """Arm the early renew (as a promotion does): the hold loop renews at once, e.g.
         to confirm a lease whose network differs from the configuration. Inert on a
         confirmed backup, like the promotion latch (see renew_pending())."""
-        self._renew_asap = True
+        self._early_renew_armed = True
 
     def cancel_renew(self):
         """Drop a pending early renew: a fresh DORA supersedes it (the node just bound,
         so it need not also renew immediately)."""
-        self._renew_asap = False
+        self._early_renew_armed = False
 
-    def should_demote(self, now, bound):
+    def update_demote_due(self, now, bound):
         """Whether a demote=1 keeper should now be demoted: it is the CARP master but has
         been unable to hold the requested lease (`bound` is False) for longer than
         DEMOTE_GRACE. A just-promoted master's normal acquire DORA falls inside the grace,
@@ -146,10 +146,10 @@ class RoleWatcher:
         bound master never qualify. Level-based: the unbound-as-master epoch is set on the
         first master-and-lease-less tick and cleared the moment the node binds or leaves
         master (so a promote->demote flap resets the clock, and a probe glitch does not,
-        since was_master keeps its last definite role). Published unconditionally -- the
+        since last_known_master keeps its last definite role). Published unconditionally -- the
         daemon does not know the demote flag (it lives only in keeperconf for the hook),
         so the hook's own demote=1 gate decides which keepers act on this token."""
-        if self.was_master is True and not bound:
+        if self.last_known_master is True and not bound:
             if self._unbound_master_since is None:
                 self._unbound_master_since = now
             return now - self._unbound_master_since > DEMOTE_GRACE

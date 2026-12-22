@@ -14,7 +14,7 @@ def test_arp_reply_ignores_unrelated(lk):
     keeper._on_arp_reply(lk.ArpFrame(2, "100.64.4.9", "100.64.4.7"))     # wrong sender
     keeper._on_arp_reply(lk.ArpFrame(2, "100.64.4.254", "100.64.4.99"))  # wrong target IP
     keeper._on_arp_reply(lk.ArpFrame(1, "100.64.4.254", "100.64.4.7"))   # a request, not a reply
-    assert keeper._nudge.last_reply == 0.0
+    assert keeper._nudge.last_reply_at == 0.0
 
 
 def test_arp_reply_stamps_reachability_and_logs(lk, caplog):
@@ -24,7 +24,7 @@ def test_arp_reply_stamps_reachability_and_logs(lk, caplog):
     keeper._dhcp.binding.last_router = "100.64.4.1"
     with caplog.at_level("DEBUG", logger="lease-keeper"):
         keeper._on_arp_reply(lk.ArpFrame(2, "100.64.4.1", "100.64.4.7"))
-    assert keeper._nudge.last_reply > 0
+    assert keeper._nudge.last_reply_at > 0
     assert any("ARP reply from 100.64.4.1" in r.getMessage() for r in caplog.records)
 
 
@@ -38,7 +38,7 @@ def test_capture_filter_is_static(lk):
 
 def test_promisc_honoured_when_nudge_enabled(lk):
     # With the ARP nudge enabled, the opt-in promiscuous flag reaches the capture backend.
-    keeper = _keeper(lk, arp_listen_promisc=True, arp_nudge=240)
+    keeper = _keeper(lk, arp_listen_promisc=True, arp_nudge_interval=240)
     assert keeper._capture.promisc is True
 
 
@@ -47,7 +47,7 @@ def test_promisc_ignored_when_nudge_disabled(lk, caplog):
     # ignored rather than needlessly receiving all segment traffic, so a stale promisc flag
     # (hidden in the GUI when the nudge is 0) has no runtime effect.
     with caplog.at_level("INFO", logger="lease-keeper"):
-        keeper = _keeper(lk, arp_listen_promisc=True, arp_nudge=0)
+        keeper = _keeper(lk, arp_listen_promisc=True, arp_nudge_interval=0)
     assert keeper._capture.promisc is False
     assert any("ARP nudge is disabled" in r.getMessage() for r in caplog.records)
 
@@ -56,7 +56,7 @@ def test_ensure_capture_logs_when_restart_fails(lk, monkeypatch, caplog):
     # A restart that does not take must not read as success (the "(re)starting"
     # warning precedes it): the persistent-failure ERROR makes it explicit.
     keeper = _keeper(lk)
-    keeper._capture = types.SimpleNamespace(alive=lambda: False, start=lambda: False)
+    keeper._capture = types.SimpleNamespace(is_alive=lambda: False, start=lambda: False)
     monkeypatch.setattr(lk.time, "sleep", lambda *_a: None)
     with caplog.at_level("ERROR", logger="lease-keeper"):
         keeper._ensure_capture()

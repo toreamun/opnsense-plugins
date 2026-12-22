@@ -84,7 +84,7 @@ def test_request_options_label(value, expected):
 def test_read_keepers_dhcp_options(tmp_path):
     conf = tmp_path / "keeper.conf"
     conf.write_text("request=100.64.4.7|iface=igb0|chaddr=aa|sendopts=60:7361676d|reqopts=119,6\n")
-    entry = status.read_keepers({}, {}, str(conf), str(tmp_path))[0]
+    entry = status.read_keeper_statuses({}, {}, str(conf), str(tmp_path))[0]
     assert entry["send_options"] == "60 (4 bytes)"
     assert entry["request_options"] == "119, 6"
     assert "7361676d" not in str(entry)          # the value never reaches the status JSON
@@ -105,7 +105,7 @@ def test_parse_heartbeat_mismatch():
 
 def test_parse_heartbeat_missing(tmp_path):
     # the file-reading wrapper: an absent file parses to the empty result.
-    assert status.parse_heartbeat(str(tmp_path / "absent"))["bound_ip"] is None
+    assert status.parse_heartbeat_file(str(tmp_path / "absent"))["bound_ip"] is None
 
 
 def test_parse_heartbeat_nudge_and_arpok():
@@ -142,7 +142,7 @@ def test_read_keepers_arp_nudge_interval_field(tmp_path):
     conf.write_text(
         "request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|demote=0|vhid=254|follow=1|arpnudge=240\n"
         "request=100.64.4.8|iface=eth0|chaddr=00:00:5e:00:01:fd|demote=0|vhid=253|follow=1\n")  # no arpnudge key
-    keepers = status.read_keepers({}, {}, conffile=str(conf), run_dir=str(tmp_path))
+    keepers = status.read_keeper_statuses({}, {}, keeper_conf=str(conf), run_dir=str(tmp_path))
     assert keepers[0]["arp_nudge_interval"] == 240
     assert keepers[1]["arp_nudge_interval"] == 0
 
@@ -157,7 +157,7 @@ def test_read_keepers_reports_the_lease_policy_the_model_stores(tmp_path, follow
     conf = tmp_path / "keeper.conf"
     conf.write_text(f"request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|demote={demote}|vhid=254"
                     f"|follow={follow}\n")
-    keepers = status.read_keepers({}, {}, conffile=str(conf), run_dir=str(tmp_path))
+    keepers = status.read_keeper_statuses({}, {}, keeper_conf=str(conf), run_dir=str(tmp_path))
     assert keepers[0]["lease_policy"] == policy
     assert "follow_ip" not in keepers[0] and "demote_on_lease_loss" not in keepers[0]
 
@@ -186,7 +186,7 @@ def test_read_keepers_client_id_label_field(tmp_path):
     conf.write_text(
         "request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|vhid=254|cidmode=default\n"
         "request=100.64.4.8|iface=eth0|chaddr=00:00:5e:00:01:fd|vhid=253|cidmode=none\n")
-    keepers = status.read_keepers({}, {}, conffile=str(conf), run_dir=str(tmp_path))
+    keepers = status.read_keeper_statuses({}, {}, keeper_conf=str(conf), run_dir=str(tmp_path))
     assert keepers[0]["client_id_label"] == "type 1 + 00:00:5e:00:01:fe"
     assert keepers[1]["client_id_label"] == "none"
 
@@ -212,13 +212,13 @@ def test_read_keepers_arp_confirmed_fresh_and_stale(tmp_path):
         f" nudge={now - 5} arpok=0 gw=100.64.4.1\n")   # arpok=0 -> never
 
     by_ip = {k["request"]: k
-             for k in status.read_keepers({}, {}, conffile=str(conf), run_dir=str(tmp_path))}
+             for k in status.read_keeper_statuses({}, {}, keeper_conf=str(conf), run_dir=str(tmp_path))}
     assert by_ip["100.64.4.7"]["arp_confirmed"] is True
     assert by_ip["100.64.4.8"]["arp_confirmed"] is False
     assert by_ip["100.64.4.9"]["arp_confirmed"] is False
 
 
-# ---- carp_states / carp_demotion: the two functions that shell out via syscmd.
+# ---- live_carp_roles / carp_demotion: the two functions that shell out via syscmd.
 # Stub subprocess.run (what syscmd calls) so the real syscmd layer is exercised.
 
 def test_carp_states_maps_vhid_to_role(monkeypatch):
@@ -226,7 +226,7 @@ def test_carp_states_maps_vhid_to_role(monkeypatch):
             "em1: flags=8843\n\tcarp: BACKUP vhid 20 advbase 1 advskew 100\n")
     monkeypatch.setattr(syscmd.subprocess, "run",
                         lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=text))
-    assert status.carp_states() == {"149": "MASTER", "20": "BACKUP"}
+    assert status.live_carp_roles() == {"149": "MASTER", "20": "BACKUP"}
 
 
 def test_carp_states_empty_when_ifconfig_unavailable(monkeypatch):
@@ -234,7 +234,7 @@ def test_carp_states_empty_when_ifconfig_unavailable(monkeypatch):
     def boom(*_a, **_k):
         raise OSError("no ifconfig")
     monkeypatch.setattr(syscmd.subprocess, "run", boom)
-    assert not status.carp_states()
+    assert not status.live_carp_roles()
 
 
 def test_carp_demotion_parses_counter(monkeypatch):
@@ -270,7 +270,7 @@ def test_carp_states_includes_init_and_ignores_non_carp(monkeypatch):
             "em1: flags\n\tstatus: active\n")
     monkeypatch.setattr(syscmd.subprocess, "run",
                         lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=text))
-    assert status.carp_states() == {"30": "INIT"}
+    assert status.live_carp_roles() == {"30": "INIT"}
 
 
 def test_carp_states_empty_when_no_carp_interfaces(monkeypatch):
@@ -278,10 +278,10 @@ def test_carp_states_empty_when_no_carp_interfaces(monkeypatch):
     # ifconfig-unavailable case), never a crash.
     monkeypatch.setattr(syscmd.subprocess, "run",
                         lambda *a, **k: types.SimpleNamespace(returncode=0, stdout="em0: flags\n\tstatus: active\n"))
-    assert not status.carp_states()
+    assert not status.live_carp_roles()
 
 
-# ---- iface_names: device -> friendly OPNsense name, parsed from config.xml.
+# ---- iface_descriptions: device -> friendly OPNsense name, parsed from config.xml.
 
 def test_iface_names_maps_device_to_descr(tmp_path, monkeypatch):
     xml = tmp_path / "config.xml"
@@ -292,26 +292,26 @@ def test_iface_names_maps_device_to_descr(tmp_path, monkeypatch):
         "<opt1><descr>no if element</descr></opt1>"    # no <if> -> skipped
         "</interfaces></opnsense>")
     monkeypatch.setattr(status, "CONFIG_XML", str(xml))
-    assert status.iface_names() == {"igb0": "WAN", "igb1": "LAN"}
+    assert status.iface_descriptions() == {"igb0": "WAN", "igb1": "LAN"}
 
 
 def test_iface_names_empty_on_malformed_xml(tmp_path, monkeypatch):
     bad = tmp_path / "config.xml"
     bad.write_text("<opnsense><interfaces>")           # unclosed -> ParseError
     monkeypatch.setattr(status, "CONFIG_XML", str(bad))
-    assert not status.iface_names()
+    assert not status.iface_descriptions()
 
 
 def test_iface_names_empty_when_file_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(status, "CONFIG_XML", str(tmp_path / "nope.xml"))   # OSError
-    assert not status.iface_names()
+    assert not status.iface_descriptions()
 
 
 def test_iface_names_empty_without_interfaces_section(tmp_path, monkeypatch):
     xml = tmp_path / "config.xml"
     xml.write_text("<opnsense></opnsense>")            # find('interfaces') -> None
     monkeypatch.setattr(status, "CONFIG_XML", str(xml))
-    assert not status.iface_names()
+    assert not status.iface_descriptions()
 
 
 # ---- live_pid: the live pid in a pidfile, or None. os.kill(pid, 0) is stubbed
@@ -344,17 +344,17 @@ def test_live_pid_none_on_garbled_pidfile(tmp_path):
     assert status.live_pid(str(bad)) is None                       # int() -> ValueError
 
 
-# ---- main(): wire carp_states()/iface_names() into read_keepers, in that order.
+# ---- main(): wire live_carp_roles()/iface_descriptions() into read_keeper_statuses, in that order.
 
 def test_main_maps_carp_state_and_iface_name_onto_keeper(monkeypatch, capsys):
-    # main() must pass carp_states() and iface_names() to read_keepers in THAT
-    # order, and read_keepers must key them onto the keeper by vhid / iface. A
+    # main() must pass live_carp_roles() and iface_descriptions() to read_keeper_statuses in THAT
+    # order, and read_keeper_statuses must key them onto the keeper by vhid / iface. A
     # swapped arg order or a broken .get would misassign the GUI feed.
     rec = {"request": "100.64.4.7", "iface": "igb0", "chaddr": "aa",
            "vhid": "149", "follow": "1", "arpnudge": "240", "vlanpcp": "6"}
-    monkeypatch.setattr(status, "keeper_records", lambda conffile: [rec])
-    monkeypatch.setattr(status, "carp_states", lambda: {"149": "MASTER"})
-    monkeypatch.setattr(status, "iface_names", lambda: {"igb0": "WAN"})
+    monkeypatch.setattr(status, "read_keeper_records", lambda conffile: [rec])
+    monkeypatch.setattr(status, "live_carp_roles", lambda: {"149": "MASTER"})
+    monkeypatch.setattr(status, "iface_descriptions", lambda: {"igb0": "WAN"})
     monkeypatch.setattr(status, "carp_demotion", lambda: 0)
     monkeypatch.setattr(status, "vlan_mtag_pcp", lambda: 0)
 
@@ -365,8 +365,8 @@ def test_main_maps_carp_state_and_iface_name_onto_keeper(monkeypatch, capsys):
 
     keeper = doc["keepers"][0]
     assert keeper["request"] == "100.64.4.7" and keeper["vhid"] == "149"
-    assert keeper["carp_state"] == "MASTER"    # from carp_states(), keyed by vhid
-    assert keeper["iface_name"] == "WAN"       # from iface_names(), keyed by iface
+    assert keeper["carp_state"] == "MASTER"    # from live_carp_roles(), keyed by vhid
+    assert keeper["iface_name"] == "WAN"       # from iface_descriptions(), keyed by iface
     assert keeper["vlan_pcp"] == 6
 
 
@@ -376,7 +376,7 @@ def test_read_keepers_vlan_priority(tmp_path, value, expected):
     # keeper drops (outside 0-7) is shown as it runs: none.
     conf = tmp_path / "keeper.conf"
     conf.write_text(f"request=100.64.4.7|iface=igb0|chaddr=aa|vlanpcp={value}\n")
-    assert status.read_keepers({}, {}, str(conf), str(tmp_path))[0]["vlan_pcp"] == expected
+    assert status.read_keeper_statuses({}, {}, str(conf), str(tmp_path))[0]["vlan_pcp"] == expected
 
 
 def test_vlan_mtag_pcp_reads_the_sysctl(monkeypatch):
@@ -397,4 +397,4 @@ def test_read_keepers_vmac_egress(tmp_path, field, expected):
     # keeper.conf from before 1.19.0) is off.
     conf = tmp_path / "keeper.conf"
     conf.write_text(f"request=100.64.4.7|iface=igb0|chaddr=aa{field}\n")
-    assert status.read_keepers({}, {}, str(conf), str(tmp_path))[0]["vmac_egress"] is expected
+    assert status.read_keeper_statuses({}, {}, str(conf), str(tmp_path))[0]["vmac_egress"] is expected

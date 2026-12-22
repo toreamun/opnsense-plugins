@@ -33,7 +33,7 @@ def _timed_client(lk, lease, t1=None, t2=None):
 ])
 def test_timing_keeps_t1_before_t2_before_expiry(lk, lease, t1, t2, expected):
     c = _timed_client(lk, lease, t1, t2)
-    got_t1, got_t2, src = c.timing()
+    got_t1, got_t2, src = c.renewal_times()
     assert 0 < got_t1 < got_t2 < lease
     assert (got_t1, got_t2, str(src)) == expected
 
@@ -45,7 +45,7 @@ def test_timing_is_ordered_for_every_lease_and_server_timer(lk):
                   lease, lease + 1, 2 * lease)
         for t1 in values:
             for t2 in values:
-                got_t1, got_t2, _src = _timed_client(lk, lease, t1, t2).timing()
+                got_t1, got_t2, _src = _timed_client(lk, lease, t1, t2).renewal_times()
                 if not 0 < got_t1 < got_t2 < lease:
                     unordered.append((lease, t1, t2, got_t1, got_t2))
 
@@ -61,21 +61,21 @@ def test_unordered_server_timers_are_reported_once(lk, caplog):
     with caplog.at_level("INFO", logger="lease-keeper"):
         ordered = _timed_client(lk, 3600, 600, 1200)
         for _ in range(3):
-            ordered.timing()
+            ordered.renewal_times()
         assert not rejected()                  # a usable pair is not reported
 
         c = _timed_client(lk, 3600, 3600, 3600)
         for _ in range(3):
-            c.timing()
+            c.renewal_times()
     assert len(rejected()) == 1
 
 
 def test_short_server_t1_is_floored_at_30_seconds(lk):
     # guard: passes today. The premise of the kept floors: an ordered pair with a tiny
-    # T1 is raised to MIN_T1, and T2 keeps REBIND_MARGIN behind it, so a server (or a
+    # T1 is raised to MIN_T1, and T2 keeps T1_T2_MIN_GAP behind it, so a server (or a
     # spoofed ACK) cannot drive the renewals into a tight broadcast loop.
-    want = (lk.MIN_T1, lk.MIN_T1 + lk.REBIND_MARGIN, lk.TimingSource.SERVER)
-    assert _timed_client(lk, 600, 10, 20).timing() == want
+    want = (lk.MIN_T1, lk.MIN_T1 + lk.T1_T2_MIN_GAP, lk.TimingSource.SERVER)
+    assert _timed_client(lk, 600, 10, 20).renewal_times() == want
 
 
 # ---- The lease runs from the REQUEST that obtained it ----
@@ -119,7 +119,7 @@ def test_the_lease_is_given_up_at_t2_counted_from_the_request(lk, monkeypatch):
     # T2 - T1 after whenever the T1 wait happened to end.
     k, clock = _clock_keeper(lk, monkeypatch)
     k._maintain_step()
-    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT
+    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT
     assert len(k.exchanges) > 1                                  # it did REBIND
     assert all(at < k.t0 + 525 for at in k.exchanges)            # never after T2
     assert k._dhcp.binding.yiaddr is None                        # and gave the lease up
@@ -208,7 +208,7 @@ def test_an_unanswered_early_renew_keeps_todays_retry_window(lk, monkeypatch):
     early = clock["now"]
 
     k._maintain_step()
-    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT
+    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT
     assert k.exchanges[0] == early
     assert len(k.exchanges) > 1
     assert all(at < early + 225 for at in k.exchanges)
@@ -238,7 +238,7 @@ def test_a_backup_spell_makes_the_lease_age_unknown(lk, monkeypatch):
     # past the T2 of the lease it bound itself (525 s), not cut off there.
     k, clock = _clock_keeper(lk, monkeypatch)
     promoted = _backup_until(k, clock, k.t0 + 400)
-    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT
+    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT
     assert k.exchanges[0] == promoted
     assert k.exchanges[-1] > k.t0 + 525
     assert promoted + 225 <= clock["now"] <= promoted + 225 + exchange + _TICK
@@ -262,7 +262,7 @@ def test_an_infinite_lease_has_a_usable_clock(lk, monkeypatch):
     # guard: passes today. RFC 2131 3.3 (matrix row TMR-15): a lease time of 0xffffffff
     # is infinity. Its timers are ordered and the T1 wait starts without raising.
     k, _clock = _clock_keeper(lk, monkeypatch, lease=0xffffffff)
-    t1, t2, _src = k._dhcp.timing()
+    t1, t2, _src = k._dhcp.renewal_times()
     assert 0 < t1 < t2 < 0xffffffff
 
     k.on_sleep = k._signals.request_stop

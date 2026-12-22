@@ -73,10 +73,10 @@ def test_carrier_up():
 def test_iface_ipv4():
     # `ifconfig -f inet:cidr` prints the prefix inline; /24 plus /30 and /31 (the
     # backup-egress peer-derivation cases) all parse.
-    assert ifparse.iface_ipv4(
+    assert ifparse.iface_ipv4_cidr(
         "\tinet 100.64.4.7/24 broadcast 100.64.4.255\n") == ("100.64.4.7", 24)
-    assert ifparse.iface_ipv4("\tinet 10.0.0.2/30\n") == ("10.0.0.2", 30)
-    assert ifparse.iface_ipv4("\tinet 10.0.0.2/31\n") == ("10.0.0.2", 31)
+    assert ifparse.iface_ipv4_cidr("\tinet 10.0.0.2/30\n") == ("10.0.0.2", 30)
+    assert ifparse.iface_ipv4_cidr("\tinet 10.0.0.2/31\n") == ("10.0.0.2", 31)
 
 
 def test_iface_ipv4_takes_the_node_address_before_a_carp_address():
@@ -87,18 +87,18 @@ def test_iface_ipv4_takes_the_node_address_before_a_carp_address():
             "\toptions=80000<LINKSTATE>\n"
             "\tinet 198.51.100.3/24 broadcast 198.51.100.255\n"
             "\tinet 198.51.100.1/24 broadcast 198.51.100.255 vhid 144\n")
-    assert ifparse.iface_ipv4(text) == ("198.51.100.3", 24)
+    assert ifparse.iface_ipv4_cidr(text) == ("198.51.100.3", 24)
 
 
 def test_iface_ipv4_none_cases():
-    assert ifparse.iface_ipv4(None) is None
-    assert ifparse.iface_ipv4("") is None
-    assert ifparse.iface_ipv4("igc0: flags\n\tstatus: active\n") is None       # no inet
-    assert ifparse.iface_ipv4("\tinet 100.64.4.7\n") is None                   # no /NN (not -f cidr)
-    assert ifparse.iface_ipv4("\tinet nope/24\n") is None                      # bad address
-    assert ifparse.iface_ipv4("\tinet 100.64.4.7/33\n") is None                # prefix out of range
-    assert ifparse.iface_ipv4("\tinet 100.64.4.7/xx\n") is None                # bad prefix
-    assert ifparse.iface_ipv4("\tinet 2001:db8::1/32\n") is None               # IPv6 rejected
+    assert ifparse.iface_ipv4_cidr(None) is None
+    assert ifparse.iface_ipv4_cidr("") is None
+    assert ifparse.iface_ipv4_cidr("igc0: flags\n\tstatus: active\n") is None  # no inet
+    assert ifparse.iface_ipv4_cidr("\tinet 100.64.4.7\n") is None              # no /NN (not -f cidr)
+    assert ifparse.iface_ipv4_cidr("\tinet nope/24\n") is None                 # bad address
+    assert ifparse.iface_ipv4_cidr("\tinet 100.64.4.7/33\n") is None           # prefix out of range
+    assert ifparse.iface_ipv4_cidr("\tinet 100.64.4.7/xx\n") is None           # bad prefix
+    assert ifparse.iface_ipv4_cidr("\tinet 2001:db8::1/32\n") is None          # IPv6 rejected
 
 
 def test_carp_role_values_are_the_ifconfig_tokens():

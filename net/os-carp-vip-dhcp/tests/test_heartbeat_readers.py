@@ -26,7 +26,7 @@ NOW = 1_797_000_000
 def _hb(**kw):
     fields = {"written_at": NOW, "bound_ip": VIP, "lease": 1800, "t1": 900, "t2": 1575, "src": "server",
               "master": True, "demote_now": False, "nudge": (NOW - 10, NOW - 20, "192.0.2.1"),
-              "vlan_pcp_error": "EPERM", "config_error": True, "vmac": "refused:hooks-taken"}
+              "vlan_pcp_error": "EPERM", "has_config_error": True, "vmac": "refused:hooks-taken"}
     return Heartbeat(**{**fields, **kw})
 
 
@@ -78,7 +78,7 @@ def test_each_former_token_has_a_current_one_the_writer_writes():
 
 
 @pytest.mark.parametrize("reader, tokens", [
-    ("status.py", lambda: set(status._HB_TOKENS) | {"MISMATCH"}),   # pylint: disable=protected-access
+    ("status.py", lambda: set(status._HEARTBEAT_TOKEN_PARSERS) | {"MISMATCH"}),  # pylint: disable=protected-access
     ("CarpVipDhcpStatus.php", _php_tokens),
     ("rc.carp_service_status.d", _hook_tokens),
 ])
@@ -92,7 +92,7 @@ def test_every_token_a_reader_looks_for_is_one_the_writer_writes(reader, tokens)
 def test_status_reads_every_token_but_the_role():
     # The role and the demotion request are the CARP hook's: status.py takes the live
     # role from ifconfig (heartbeat_line's docstring).
-    read = set(status._HB_TOKENS) | {"MISMATCH"}   # pylint: disable=protected-access
+    read = set(status._HEARTBEAT_TOKEN_PARSERS) | {"MISMATCH"}  # pylint: disable=protected-access
     assert WRITTEN - read == {"master", "demote_now"}
 
 
@@ -106,7 +106,7 @@ def test_status_reads_the_line_the_writer_writes():
     assert (got["vmac_state"], got["vmac_reason"]) == ("refused", "hooks-taken")
     assert got["mismatch"] is False
 
-    bare = _hb(bound_ip=None, nudge=None, vlan_pcp_error=None, config_error=False, vmac=None)
+    bare = _hb(bound_ip=None, nudge=None, vlan_pcp_error=None, has_config_error=False, vmac=None)
     unbound = status.parse_heartbeat_text(heartbeat_line(bare))
     assert unbound["bound_ip"] is None and unbound["config_error"] is False and unbound["vmac_state"] is None
 
@@ -116,10 +116,10 @@ def test_status_reads_the_line_the_writer_writes():
 
 @pytest.mark.skipif(not shutil.which("sh") and os.environ.get("CI") != "true", reason="needs a POSIX sh")
 @pytest.mark.parametrize("line, code", [
-    (heartbeat_line(_hb(config_error=False)), 0),                       # master holding its lease
-    (heartbeat_line(_hb(config_error=False, demote_now=True)), 1),       # asks for the demotion
-    (heartbeat_line(_hb(config_error=False, master=False, bound_ip=None)), 0),   # a backup
-    (heartbeat_line(_hb()), 1),                                         # a configuration error
+    (heartbeat_line(_hb(has_config_error=False)), 0),    # master holding its lease
+    (heartbeat_line(_hb(has_config_error=False, demote_now=True)), 1),  # asks for the demotion
+    (heartbeat_line(_hb(has_config_error=False, master=False, bound_ip=None)), 0),  # a backup
+    (heartbeat_line(_hb()), 1),                          # a configuration error
     (mismatch_line(NOW, "192.0.2.9", VIP), 1),
 ], ids=["held", "demote", "backup", "cfgerr", "mismatch"])
 def test_the_carp_hook_judges_the_lines_the_writer_writes(tmp_path, line, code):

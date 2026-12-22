@@ -10,8 +10,8 @@ import lease_keeper
 import pytest
 import status
 from conftest import CHADDR_STR
-from leasekeeper.codec import option_problem
-from leasekeeper.constants import ARP_NUDGE_MIN, MIN_LEASE_TIME_DEFAULT, DhcpOpt, DhcpOptName, ExitCode
+from leasekeeper.codec import outbound_option_problem
+from leasekeeper.constants import ARP_NUDGE_INTERVAL_MIN, MIN_LEASE_TIME_DEFAULT, DhcpOptCode, DhcpOptName, ExitCode
 from leasekeeper.dhcpclient import fmt_client_id, identity_options
 
 
@@ -148,11 +148,12 @@ def test_main_reads_its_settings_from_keeper_conf(monkeypatch, tmp_path):
     assert rc == 0
     assert built["args"][:3] == ("vtnet0", "00:00:5e:00:01:fe", "100.64.4.7")
     k = built["kwargs"]
-    assert (k["vhid"], k["follow_enabled"], k["arp_nudge"], k["arp_listen_promisc"]) == ("254", True, 120, False)
+    assert (k["vhid"], k["follow_enabled"], k["arp_nudge_interval"], k["arp_listen_promisc"]) == (
+        "254", True, 120, False)
     assert (k["vendor_class"], k["client_id"], k["hostname"]) == (None, "mac", "fw1")
     assert k["default_route_mode"] == "enforce"
     assert k["backup_egress_config"].enabled and k["backup_egress_config"].gateway == "10.0.0.1"
-    assert k["backup_egress_config"].interface is None and k["backup_egress_config"].prefixes == ()
+    assert k["backup_egress_config"].peer_iface is None and k["backup_egress_config"].prefixes == ()
     assert k["vlan_pcp"] == 6
 
 
@@ -215,7 +216,7 @@ def test_main_command_line_wins_over_keeper_conf(monkeypatch, tmp_path):
     rc, built = _conf_main(monkeypatch, tmp_path, _CONF_LINE, "--keeper-id", "100_64_4_7",
                            "--client-id=other", "--arp-nudge", "30", "--vlan-pcp", "3")
     assert rc == 0
-    assert built["kwargs"]["client_id"] == "other" and built["kwargs"]["arp_nudge"] == 30
+    assert built["kwargs"]["client_id"] == "other" and built["kwargs"]["arp_nudge_interval"] == 30
     assert built["kwargs"]["vlan_pcp"] == 3
     assert built["kwargs"]["hostname"] == "fw1"   # the rest still from the record
 
@@ -227,7 +228,7 @@ def test_main_empty_and_zero_fields_mean_not_set(monkeypatch, tmp_path):
     rc, built = _conf_main(monkeypatch, tmp_path, line, "--keeper-id", "100_64_4_7")
     assert rc == 0
     k = built["kwargs"]
-    assert (k["follow_enabled"], k["client_id"], k["arp_nudge"]) == (False, None, 0)
+    assert (k["follow_enabled"], k["client_id"], k["arp_nudge_interval"]) == (False, None, 0)
     assert k["default_route_mode"] == "off" and not k["backup_egress_config"].enabled
 
 
@@ -253,14 +254,15 @@ def test_daemon_reads_every_keeper_conf_key():
     with open(template, encoding="utf-8") as f:
         emitted = set(re.findall(r"(\w+)=\{\{", f.read()))
     assert {"request", "cidmode", "demote"} <= emitted      # the regex itself still matches
-    assert set(lease_keeper._CONF_VALUES) | set(lease_keeper._CONF_FLAGS) | {"demote"} == emitted
+    assert set(lease_keeper._CONF_VALUE_DESTS) | set(lease_keeper._CONF_FLAG_DESTS) | {"demote"} == emitted
 
 
 def test_the_exit_codes_keep_their_numbers():
     # The numbers show in daemon(8)'s log and to whoever starts a keeper by hand;
     # daemon(8) -r restarts the child whatever the status (etc/rc.d/carpvipdhcp).
     assert {code.name: int(code) for code in ExitCode} == {
-        "OK": 0, "FAILED": 1, "CONFIG": 2, "BACKEND": 3, "ALREADY_RUNNING": 4, "PIDFILE": 5, "NO_RECORD": 6}
+        "OK": 0, "NOT_BOUND": 1, "CONFIG_ERROR": 2, "CAPTURE_UNAVAILABLE": 3,
+        "ALREADY_RUNNING": 4, "PIDFILE_ERROR": 5, "NO_RECORD": 6}
 
 
 @pytest.mark.parametrize("conf_text", ["", "# only a comment\n",
@@ -284,7 +286,7 @@ def test_main_conf_and_keeper_id_go_together(monkeypatch, argv):
     built = _spy_main(monkeypatch, *argv)
     with pytest.raises(SystemExit) as exc:
         lease_keeper.main()
-    assert exc.value.code == ExitCode.CONFIG and not built
+    assert exc.value.code == ExitCode.CONFIG_ERROR and not built
 
 
 def test_main_invalid_mode_in_conf_falls_back_with_a_warning(monkeypatch, tmp_path, caplog):
@@ -309,7 +311,7 @@ def test_main_runs_with_an_older_supervisors_full_command_line(monkeypatch):
         "--capture-backend", "bpf", iface_args=True)
     assert lease_keeper.main() == 0
     k = built["kwargs"]
-    assert (k["vhid"], k["follow_enabled"], k["client_id"], k["arp_nudge"]) == ("254", True, "user@isp", 120)
+    assert (k["vhid"], k["follow_enabled"], k["client_id"], k["arp_nudge_interval"]) == ("254", True, "user@isp", 120)
     assert k["default_route_mode"] == "enforce"
     assert k["backup_egress_config"].form == "prefixes" and k["backup_egress_config"].prefixes == ("1.0.0.0/8",)
 
@@ -319,7 +321,7 @@ def test_main_invalid_arp_nudge_in_conf_turns_the_nudge_off(monkeypatch, tmp_pat
     # rather than crash-loop the supervised daemon.
     line = _CONF_LINE.replace("arpnudge=120", "arpnudge=soon")
     rc, built = _conf_main(monkeypatch, tmp_path, line, "--keeper-id", "100_64_4_7")
-    assert rc == 0 and built["kwargs"]["arp_nudge"] == 0
+    assert rc == 0 and built["kwargs"]["arp_nudge_interval"] == 0
     assert "invalid ARP nudge interval" in caplog.text
 
 
@@ -369,7 +371,7 @@ def test_model_minimum_lease_time_matches_the_daemon():
     # daemon's own default.
     field = _model_field("minLeaseTime")
     allowed = range(int(_model_text(field, "MinimumValue")), int(_model_text(field, "MaximumValue")) + 1)
-    assert allowed == lease_keeper._CONF_INTS["min_lease_time"][1]
+    assert allowed == lease_keeper._CONF_INT_RULES["min_lease_time"][1]
     assert int(_model_text(field, "Default")) == MIN_LEASE_TIME_DEFAULT
 
 
@@ -377,7 +379,7 @@ def test_model_arp_nudge_floor_is_the_daemons():
     # The page tells the operator what the daemon raises a short interval to.
     message = _model_text(_model_field("arpNudgeInterval"), "ValidationMessage")
     raised_to = re.search(r"raised to (\d+)", message)
-    assert raised_to is not None and raised_to.group(1) == str(ARP_NUDGE_MIN)
+    assert raised_to is not None and raised_to.group(1) == str(ARP_NUDGE_INTERVAL_MIN)
 
 
 def test_model_vlan_priorities_are_the_daemons():
@@ -434,9 +436,9 @@ def _daemon_identity(kwargs):
     the identity field's, else the one in Send Options)."""
     id_opts = identity_options(kwargs["vendor_class"], kwargs["client_id"], kwargs["hostname"],
                                "00:00:5e:00:01:fe")
-    problem = kwargs["config_error"] or option_problem(id_opts, kwargs["send_opts"])
+    problem = kwargs["config_error"] or outbound_option_problem(id_opts, kwargs["send_opts"])
     sent = next((v for n, v in id_opts if n == DhcpOptName.CLIENT_ID), None) or next(
-        (v for code, v in kwargs["send_opts"] if code == DhcpOpt.CLIENT_ID), None)
+        (v for code, v in kwargs["send_opts"] if code == DhcpOptCode.CLIENT_ID), None)
     return problem, sent
 
 
@@ -553,7 +555,7 @@ def test_main_vmac_egress_from_keeper_conf_and_the_startup_sweep(monkeypatch, tm
     assert built["vmac"]["kwargs"] == {"enabled": enabled, "shared_iface": False}
     assert built["kwargs"]["vmac_egress"] is built["vmac"]["self"]
     _probe, kw = built["vmac"]["teardown"]
-    assert kw == {"leftover": True}
+    assert kw == {"remove_leftover": True}
 
 
 def test_main_sees_another_keeper_on_the_same_interface(monkeypatch, tmp_path):
@@ -569,4 +571,4 @@ def test_main_runs_the_vmac_startup_sweep_without_a_vhid(monkeypatch, tmp_path):
     # be there). Not for --once.
     rc, built = _conf_main(monkeypatch, tmp_path, _CONF_LINE.replace("vhid=254", "vhid="),
                            "--keeper-id", "100_64_4_7")
-    assert rc == 0 and built["vmac"]["teardown"][1] == {"leftover": True}
+    assert rc == 0 and built["vmac"]["teardown"][1] == {"remove_leftover": True}

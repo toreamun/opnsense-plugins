@@ -1,4 +1,4 @@
-"""keeperconf.keeper_records: the name-keyed keeper.conf reader.
+"""keeperconf.read_keeper_records: the name-keyed keeper.conf reader.
 
 The format is one line per keeper, pipe-separated KEY=VALUE fields in no fixed
 order. These tests pin the robustness that motivated the name-keyed format:
@@ -71,7 +71,7 @@ def test_lines_without_request_and_comments_are_skipped():
 
 def test_missing_file_yields_nothing(tmp_path):
     # the file-reading wrapper: an absent/unreadable file yields nothing.
-    assert not list(keeperconf.keeper_records(str(tmp_path / "absent.conf")))
+    assert not list(keeperconf.read_keeper_records(str(tmp_path / "absent.conf")))
 
 
 @pytest.mark.parametrize("raw", ["300:73656372657431", "73656372657431", "60:zz73656372657431",
@@ -97,7 +97,7 @@ _CID = [(61, bytes.fromhex("0100005e000108"))]
 
 @pytest.mark.parametrize("mode, send_opts, want", [
     ("default", [], None),
-    ("default", _CID, None),          # the duplicate is option_problem's to refuse
+    ("default", _CID, None),          # the duplicate is outbound_option_problem's to refuse
     ("none", [], None),
     ("none", _CID, "option 61 in Send Options"),
     ("options", _CID, None),

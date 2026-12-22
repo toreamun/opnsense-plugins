@@ -1,9 +1,9 @@
 """The heartbeat file: one status line the keeper rewrites about every
-HEARTBEAT_REFRESH seconds (plus the tick's own work) while it holds a lease or
+HEARTBEAT_REFRESH_INTERVAL seconds (plus the tick's own work) while it holds a lease or
 holds as a passive backup, and at each attempt while it acquires (a gap of up to
 an acquire plus its backoff, well inside the CARP hook's MAX_AGE of 600 s).
 
-This module owns its format; the readers are status.py (_HB_TOKENS), the system
+This module owns its format; the readers are status.py (_HEARTBEAT_TOKEN_PARSERS), the system
 status banner (CarpVipDhcpStatus.php) and the CARP eligibility hook
 (rc.carp_service_status.d), so a token added or changed here
 must be added or changed there too; tests/test_heartbeat_readers.py feeds them what
@@ -36,7 +36,7 @@ class Heartbeat(NamedTuple):
     demote_now: bool
     nudge: tuple[float, float, str | None] | None  # (last nudge, last ARP reply, gateway) when on
     vlan_pcp_error: str | None   # why the VLAN priority could not be set
-    config_error: bool
+    has_config_error: bool
     vmac: str | None = None  # the source-MAC rewrite state, None when that option is off
 
 
@@ -62,13 +62,13 @@ def heartbeat_line(hb: Heartbeat) -> str:
         line += f" master={1 if hb.master else 0}"
     line += f" demote_now={1 if hb.demote_now else 0}"
     if hb.nudge is not None:
-        last_nudge, last_reply, gw = hb.nudge
-        line += f" nudge={int(last_nudge)} arpok={int(last_reply)}"
+        last_nudge_at, last_reply_at, gw = hb.nudge
+        line += f" nudge={int(last_nudge_at)} arpok={int(last_reply_at)}"
         if gw:
             line += f" gw={gw}"
     if hb.vlan_pcp_error:
         line += f" pcperr={hb.vlan_pcp_error}"
-    if hb.config_error:
+    if hb.has_config_error:
         line += " cfgerr=1"
     if hb.vmac:
         line += f" vmac={hb.vmac}"

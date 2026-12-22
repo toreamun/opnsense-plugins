@@ -1,5 +1,5 @@
 """A DHCP send that fails: every attempt keeps its line, a bug in the keeper shows
-its traceback (once per BUG_TRACE_INTERVAL), an OSError from the network does not."""
+its traceback (once per BUG_TRACEBACK_LOG_INTERVAL), an OSError from the network does not."""
 # pylint: disable=protected-access, missing-function-docstring
 
 import pytest
@@ -10,14 +10,14 @@ from keeper_helpers import _reply, _wire_client
 # Every exchange goes on past a send that fails, so a bug in the encoder would
 # otherwise read like a socket error, attempt after attempt, with nothing to find
 # it by. An OSError is what a refused write raises; anything else is a bug. The
-# traceback is shown once per BUG_TRACE_INTERVAL: the attempts repeat it.
+# traceback is shown once per BUG_TRACEBACK_LOG_INTERVAL: the attempts repeat it.
 
 def _discover(_lk, c):
     c.acquire(None)
 
 
 def _init_reboot(_lk, c):
-    c.reboot("100.64.4.7")
+    c.init_reboot("100.64.4.7")
 
 
 def _selecting_request(lk, c):
@@ -72,7 +72,7 @@ def test_a_bug_in_the_sends_shows_its_traceback_again_after_the_window(lk, monke
     with caplog.at_level("WARNING", logger="lease-keeper"):
         c.renew()
         c.renew()                                     # inside the window: no second traceback
-        clock["now"] += lk.BUG_TRACE_INTERVAL + 1
+        clock["now"] += lk.BUG_TRACEBACK_LOG_INTERVAL + 1
         c.renew()
 
     failed = [r for r in caplog.records if "send failed" in r.getMessage()]

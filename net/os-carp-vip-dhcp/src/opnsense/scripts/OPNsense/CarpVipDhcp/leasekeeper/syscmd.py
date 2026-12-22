@@ -1,7 +1,7 @@
 """One place the lease keeper runs system commands.
 
 The rest of the plugin asks for named operations (route_get, inet_routes,
-iface_inet, route_command, ngctl, sysctl, kmod_load, configctl_follow_update, ...)
+iface_ipv4, route_command, ngctl, sysctl, kldload_module, configctl_follow_update, ...)
 and never builds a command line: the program paths, their flags and, for the reads,
 the parsing of their output (via ifparse and routeparse) live here. The tests'
 command recorder and real-command guard sit at this seam, and a test keeps every
@@ -30,7 +30,7 @@ from .constants import LOGGER_NAME
 
 
 LOG = logging.getLogger(LOGGER_NAME)
-SUBPROC_TIMEOUT = 5
+COMMAND_TIMEOUT = 5
 
 # The programs the plugin runs, by absolute path (FreeBSD base and OPNsense): the one
 # list of them, so a path is written once and a reader sees every external command here.
@@ -48,7 +48,7 @@ _ROUTE_NUMERIC = "-n"   # numeric output, no name resolution
 _ROUTE_INET = "-inet"   # IPv4 address family modifier; the v6 twin: -inet6
 
 
-def run(cmd, *, timeout=SUBPROC_TIMEOUT, quiet=False, stdin=None):
+def run(cmd, *, timeout=COMMAND_TIMEOUT, quiet=False, stdin=None):
     """Run argv `cmd`, capturing output, bounded by `timeout`; return the
     CompletedProcess, or None if it could not be executed at all. A launch
     failure is logged at WARNING unless `quiet` -- the per-tick ifconfig probes
@@ -89,14 +89,14 @@ def ifconfig(iface=None, *, quiet=True):
     return res.stdout if res is not None and res.returncode == 0 else None
 
 
-def iface_inet(iface):
+def iface_ipv4(iface):
     """(address, bits) of the first IPv4 address on `iface`, or None if ifconfig
     could not run, exited non-zero or shows no such address. Runs `ifconfig -f
     inet:cidr <iface> inet`, so the address prints as A.B.C.D/NN (a direct prefix
-    length) instead of the default hex netmask, and ifparse.iface_ipv4 reads it. Not
+    length) instead of the default hex netmask, and ifparse.iface_ipv4_cidr reads it. Not
     quiet: a launch failure is logged here."""
     res = run([IFCONFIG, "-f", "inet:cidr", iface, "inet"])
-    return ifparse.iface_ipv4(res.stdout) if res is not None and res.returncode == 0 else None
+    return ifparse.iface_ipv4_cidr(res.stdout) if res is not None and res.returncode == 0 else None
 
 
 def inet_routes():
@@ -138,12 +138,12 @@ def sysctl(name):
     return run([SYSCTL, "-n", name], quiet=True)
 
 
-def configctl_follow_update(old_ip, new_ip, gw_args):
+def configctl_follow_update(old_ip, new_ip, net_args):
     """Start the configd action that moves the CARP VIP to the lease's address:
     `configctl -d carpvipdhcp follow_update <old> <new> [gw args]`, detached (spawn).
     The action restarts the service, replacing this daemon, so nothing waits for it;
     a launch failure RAISES (spawn's contract), for the follow policy to retry."""
-    spawn([CONFIGCTL, "-d", "carpvipdhcp", "follow_update", old_ip, new_ip, *gw_args])
+    spawn([CONFIGCTL, "-d", "carpvipdhcp", "follow_update", old_ip, new_ip, *net_args])
 
 
 def kldstat_module(name):
@@ -152,7 +152,7 @@ def kldstat_module(name):
     return run([KLDSTAT, "-q", "-m", name], quiet=True)
 
 
-def kmod_load(name):
+def kldload_module(name):
     """`kldload -n <name>` (no error when already loaded): the CompletedProcess, or None
     if it could not run. Quiet: the caller reports a module that will not load itself."""
     return run([KLDLOAD, "-n", name], quiet=True)

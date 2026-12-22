@@ -9,12 +9,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .constants import (
-    ARP_NUDGE_MIN,
+    ARP_NUDGE_INTERVAL_MIN,
     FOLLOW_FAIL_LOG_INTERVAL,
     FOLLOW_RETRY_DEADLINE,
     LOGGER_NAME,
     MIN_FOLLOW_INTERVAL,
-    NUDGE_FAIL_LOG_INTERVAL,
+    POLICY_PROBLEM_LOG_INTERVAL,
     ArpOp,
     Phase,
 )
@@ -26,8 +26,8 @@ from .util import (
     in_subnet,
     is_bug,
     mask_to_bits,
-    same_address_scope,
-    sane_ipv4,
+    plausible_host_ipv4,
+    same_routability_class,
     usable_gateway,
 )
 
@@ -54,22 +54,22 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
         self.chaddr = chaddr
 
         # Interval floor so a typo cannot flood the segment; 0 = disabled.
-        self.interval = max(ARP_NUDGE_MIN, interval) if interval else 0
+        self.interval = max(ARP_NUDGE_INTERVAL_MIN, interval) if interval else 0
         self._probe_master = probe_master   # callable -> True/False/None (None = probe failed)
 
-        self.last_nudge = 0.0          # epoch of the last sent nudge (0 = never)
+        self.last_nudge_at = 0.0       # epoch of the last sent nudge (0 = never)
 
-        # Reachability: the capture thread stamps last_reply when the gateway answers
+        # Reachability: the capture thread stamps last_reply_at when the gateway answers
         # a nudge (a lone atomic float write); the status page surfaces its age.
-        self.last_reply = 0.0          # epoch of the gateway's last ARP reply (0 = none)
-        self._logged_gw = None                # last nudge target we logged (log again on change)
-        self._warned = False           # warned once about a missing nudge target
+        self.last_reply_at = 0.0       # epoch of the gateway's last ARP reply (0 = none)
+        self._last_logged_target = None       # last nudge target we logged (log again on change)
+        self._warned_no_target = False  # warned once about a missing nudge target
 
         # Throttle a failing send so a persistent fault stays periodically visible
         # (with a suppressed count) instead of spamming or latching fully silent.
-        self._nudge_fail_log = RateLimit(NUDGE_FAIL_LOG_INTERVAL)
+        self._nudge_fail_log = RateLimit(POLICY_PROBLEM_LOG_INTERVAL)
 
-    def maybe_nudge(self, yiaddr, gateway, force=False, master=UNSET):
+    def maybe_nudge(self, yiaddr, nudge_target, force=False, master=UNSET):
         """Refresh the gateway's ARP entry for yiaddr by broadcasting an ARP
         request from (yiaddr, chaddr). No-op unless enabled, bound, due (or
         forced) and CARP master. `master` lets a caller that already probed the
@@ -77,20 +77,20 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
         the nudge probes via its own hook."""
         if not self.interval or not yiaddr:
             return
-        if not force and time.time() - self.last_nudge < self.interval:
+        if not force and time.time() - self.last_nudge_at < self.interval:
             return
         if master is UNSET:
             master = self._probe_master()
         if master is not True:
             return
 
-        if not gateway:
+        if not nudge_target:
             # Enabled but no target: without this warning the nudge would be a
             # silent no-op and the operator would believe they are protected.
-            if not self._warned:
+            if not self._warned_no_target:
                 LOG.warning("ARP nudge enabled but no gateway known "
                             "(no DHCP router option or server-id) -- cannot nudge")
-                self._warned = True
+                self._warned_no_target = True
             return
 
         try:
@@ -104,27 +104,27 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
             #   * sending it at all exists for gateways that never re-ARP an
             #     expired entry ("secured ARP") and would otherwise blackhole the
             #     VIP. Only the CARP master sends it (gated above).
-            self._capture.send_arp_request(self.chaddr, yiaddr, gateway)
-            self.last_nudge = time.time()
+            self._capture.send_arp_request(self.chaddr, yiaddr, nudge_target)
+            self.last_nudge_at = time.time()
 
             # Log the first nudge (and any target change) at INFO so the default log
             # shows the nudge is active; routine repeats at DEBUG (they fire oftener
             # than DHCP renews). Whether the gateway actually answered is surfaced by
-            # age on the status page (via last_reply -> the heartbeat's arpok=).
-            if gateway != self._logged_gw:
+            # age on the status page (via last_reply_at -> the heartbeat's arpok=).
+            if nudge_target != self._last_logged_target:
                 LOG.info("ARP nudge active: who-has %s tell %s (src %s) every %ds",
-                         gateway, yiaddr, self.chaddr, self.interval)
-                self._logged_gw = gateway
+                         nudge_target, yiaddr, self.chaddr, self.interval)
+                self._last_logged_target = nudge_target
             else:
-                LOG.debug("ARP nudge sent: who-has %s tell %s", gateway, yiaddr)
+                LOG.debug("ARP nudge sent: who-has %s tell %s", nudge_target, yiaddr)
         except Exception as e:  # pylint: disable=broad-exception-caught
             # A persistently failing send stays periodically visible (throttled with
             # a suppressed count), not spammed every interval nor latched silent.
-            self._nudge_fail_log.emit(LOG.warning, "ARP nudge failed (target %s): %s", gateway, e,
+            self._nudge_fail_log.emit(LOG.warning, "ARP nudge failed (target %s): %s", nudge_target, e,
                                       exc_info=is_bug(e))
 
-    def on_arp_reply(self, frame, yiaddr, gateway):
-        """Stamp last_reply when the gateway answers our nudge -- a reachability
+    def on_arp_reply(self, frame, yiaddr, nudge_target):
+        """Stamp last_reply_at when the nudge target answers our nudge -- a reachability
         signal the status page surfaces by age. Only the reply to OUR who-has
         counts: op=2 (is-at), sender = the nudge target gateway, target = our
         leased IP. Runs on the capture thread; the stamp is a lone atomic write.
@@ -132,11 +132,11 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
         nothing here feeds lease/CARP/follow decisions."""
         if frame.op != ArpOp.REPLY:            # is-at reply; requests are filtered out in BPF
             return
-        if not gateway or not yiaddr:
+        if not nudge_target or not yiaddr:
             return
-        if frame.sender_ip == gateway and frame.target_ip == yiaddr:
-            self.last_reply = time.time()
-            LOG.debug("ARP reply from %s (is-at) for %s", gateway, yiaddr)
+        if frame.sender_ip == nudge_target and frame.target_ip == yiaddr:
+            self.last_reply_at = time.time()
+            LOG.debug("ARP reply from %s (is-at) for %s", nudge_target, yiaddr)
 
 
 @dataclass
@@ -144,10 +144,10 @@ class _FollowAttempt:
     """The in-flight follow (the current VIP rewrite the watchdog may re-drive):
     the address we asked configd to move TO, the address we moved FROM, when we
     last dispatched it (the retry deadline), and any gateway/prefix args."""
-    follow_to: str | None = None   # last address we asked configd to follow to
-    follow_from: str | None = None   # address we followed FROM (for the retry watchdog)
-    fired_at: float = 0.0            # when we last dispatched follow_update (retry deadline)
-    gw_args: list[str] = field(default_factory=list)  # [old_gw, new_gw, bits] ("-" = NO_CHANGE), or []
+    new_ip: str | None = None      # last address we asked configd to follow to
+    old_ip: str | None = None        # address we followed FROM (for the retry watchdog)
+    last_dispatch_attempt_at: float = 0.0  # when we last dispatched follow_update (retry deadline)
+    net_args: list[str] = field(default_factory=list)  # [old_gw, new_gw, bits] ("-" = NO_CHANGE), or []
     redrives: int = 0                # watchdog re-drives of a network-only update
 
 
@@ -179,12 +179,12 @@ class FollowHooks:
     """FollowPolicy's injected side-effect seams, grouped so the system coupling
     stays out of this decision module: on_refused_address(got, want) records an address the
     server granted that is not the target (the heartbeat's MISMATCH line),
-    dispatch(old, new, gw_args) drives the configd CARP-VIP rewrite, and renew()
+    dispatch(old, new, net_args) drives the configd CARP-VIP rewrite, and renew()
     asks for an early renew (to confirm a changed network). Their return values
     are ignored (fire-and-forget)."""
     on_refused_address: Callable[[str, str], None]
-    dispatch: Callable[[str, str, list[str]], None]
-    renew: Callable[[], None]
+    dispatch_follow_update: Callable[[str, str, list[str]], None]
+    request_renew: Callable[[], None]
 
 
 class FollowPolicy:  # pylint: disable=too-many-instance-attributes
@@ -207,8 +207,8 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         # A refused change repeats (a network update's on every renew, a follow's on every
         # DORA or peer ACK): log each rate-limited, at the nudge-failure cadence, separately
         # so one cannot silence the other.
-        self._net_problem_log = RateLimit(NUDGE_FAIL_LOG_INTERVAL)
-        self._follow_problem_log = RateLimit(NUDGE_FAIL_LOG_INTERVAL)
+        self._net_problem_log = RateLimit(POLICY_PROBLEM_LOG_INTERVAL)
+        self._follow_problem_log = RateLimit(POLICY_PROBLEM_LOG_INTERVAL)
 
         # (address, bits, router) of a lease whose network differs from the configuration, waiting
         # for a second lease (an early renew) to confirm it before anything changes.
@@ -221,8 +221,8 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
         self._dhcp = dhcp
         self._publish_mismatch = hooks.on_refused_address
-        self._dispatch = hooks.dispatch    # configd CARP-VIP rewrite; see FollowHooks
-        self._renew = hooks.renew          # early renew, to confirm a changed network
+        self._dispatch_follow_update = hooks.dispatch_follow_update  # configd CARP-VIP rewrite; see FollowHooks
+        self._request_renew = hooks.request_renew  # early renew, to confirm a changed network
 
         self._attempt = _FollowAttempt()   # the in-flight follow (watchdog re-drive state)
 
@@ -234,19 +234,19 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
         # Throttle state, keyed by chaddr so it survives the follow-induced
         # restart (the target-keyed runtime paths change on every follow).
-        self._state_file = f"/var/run/carpvipdhcp-follow-{fs_safe(dhcp.chaddr)}"
+        self._follow_time_file = f"/var/run/carpvipdhcp-follow-{fs_safe(dhcp.chaddr)}"
 
         # A changed ISP address first seen in the PEER's ACK (both HA nodes run
         # an identical keeper on the same shared chaddr). The capture thread
         # records it via observe() -- a lone atomic ref-assign -- and the main
-        # thread consumes it in process_observed().
-        self._observed = None
+        # thread consumes it in process_peer_ack().
+        self._observed_peer_ack = None
 
-    def _last_follow_time(self):
+    def _read_last_follow_time(self):
         """Epoch of this chaddr's last follow (persisted so the throttle survives
         the follow-induced restart). 0 if never / unreadable."""
         try:
-            with open(self._state_file, encoding="utf-8") as f:
+            with open(self._follow_time_file, encoding="utf-8") as f:
                 return float(f.read().strip())
         except FileNotFoundError:
             return 0.0          # never followed yet -- the normal first-run case
@@ -256,12 +256,12 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             # changed-address ACK -- a security-relevant fail-open, so warn (it is
             # rare: only a corrupt state file, only on a changed-address ACK).
             LOG.warning("follow-throttle state %s unreadable (%s) -- treating as never "
-                        "followed (throttle disarmed until the next follow)", self._state_file, e)
+                        "followed (throttle disarmed until the next follow)", self._follow_time_file, e)
             return 0.0
 
-    def _record_follow(self):
+    def _record_follow_time(self):
         try:
-            atomic_write(self._state_file, str(int(time.time())))
+            atomic_write(self._follow_time_file, str(int(time.time())))
         except OSError as e:
             LOG.warning("could not persist follow timestamp: %s", e)
 
@@ -281,17 +281,17 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         what = f"follow {self.target} -> {got}"
         return self._followable(got, rx, phase, what) and self._follow_to(got, rx, phase, what)
 
-    def _followable(self, got, rx, phase, what):
+    def _followable(self, got, rx, phase, log_label):
         """True if an ACK for `got` may move the VIP: a plausible address of the
         target's routability class, not from another server than the one that
         leased it (checked when both are known, and not at REBIND, where any server
         may answer), and not inside the follow throttle. Each refusal is logged."""
-        if not sane_ipv4(got):
+        if not plausible_host_ipv4(got):
             LOG.error("%s: ACK yiaddr %r from server %s implausible -- not following",
                       phase, got, rx.server_id)
             return False
 
-        if not same_address_scope(self.target, got):
+        if not same_routability_class(self.target, got):
             LOG.error("%s: refusing to follow %s -> %s across the private/public boundary "
                       "(possible spoofed ACK from %s)", phase, self.target, got,
                       rx.server_id)
@@ -303,9 +303,9 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                       phase, rx.server_id, leased_from)
             return False
 
-        return not self._throttled(phase, what)
+        return not self._throttled(phase, log_label)
 
-    def _follow_to(self, got, rx, phase, what):
+    def _follow_to(self, got, rx, phase, log_label):
         """Dispatch the follow to `got` and adopt it. True once dispatched (or
         already asked for); False when the dispatch could not be launched, with the
         target, the binding and the throttle left as they were, so the next ACK for
@@ -315,12 +315,12 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
         # Follow the lease's prefix and gateway too, so outbound keeps working --
         # parity with what a plain DHCP interface does.
-        self._attempt.gw_args = self._net_args(what, got, mask_to_bits(rx.subnet_mask), rx.router,
-                                               old_router=self._dhcp.binding.last_router)
+        self._attempt.net_args = self._net_args(log_label, got, mask_to_bits(rx.subnet_mask), rx.router,
+                                                old_router=self._dhcp.binding.last_router)
 
         # _request_follow reads target as the old address, so remember it
         # (for the retry watchdog) and fire before overwriting target.
-        self._attempt.follow_from = self.target
+        self._attempt.old_ip = self.target
         if not self._request_follow(got):
             # The dispatch could not even be launched (e.g. fork/exec failure).
             # Do NOT advance the target, adopt the binding, or arm the throttle
@@ -336,7 +336,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         # on success -- arming before the dispatch would make a failed launch
         # throttle its own retry). Persisted so it survives the follow-induced
         # restart.
-        self._record_follow()
+        self._record_follow_time()
         self.target = got
         self._net_candidate = None     # the follow carries the network args itself
         self._dhcp.adopt(rx)
@@ -375,7 +375,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         addresses), so its prefix is never changed and its gateway may move without
         a mask."""
         host_vip = self._net.bits == 32
-        ref_gw = self._net.gateway if sane_ipv4(self._net.gateway) else old_router
+        ref_gw = self._net.gateway if plausible_host_ipv4(self._net.gateway) else old_router
         move_gw = bool(router and ref_gw and router != ref_gw)
         lease_bits = None if host_vip else bits
         move_bits = bool(lease_bits) and self._net.bits is not None and lease_bits != self._net.bits
@@ -396,7 +396,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             return ref_gw, False, lease_bits, False, problem
         return ref_gw, move_gw, lease_bits, move_bits, None
 
-    def _net_args(self, what, address, bits, router, old_router=None):
+    def _net_args(self, log_label, address, bits, router, old_router=None):
         """follow_update's [old_gw, new_gw, bits] tail for a lease whose subnet mask or
         router differs from the VIP's network (see _net_change), or [] when nothing
         needs to change or the change is refused. A refusal is logged, rate-limited
@@ -407,30 +407,30 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             limit = self._net_problem_log if address == self.target else self._follow_problem_log
             limit.emit(
                 LOG.error, "%s: the lease's network (/%s via %s) is not applied: %s -- the gateway and the "
-                "prefix stay; fix the interface prefix + System->Gateways by hand", what, bits, router, problem)
+                "prefix stay; fix the interface prefix + System->Gateways by hand", log_label, bits, router, problem)
             return []
         if move_gw:
             subnet = f", subnet /{lease_bits}" if lease_bits else ""
             LOG.warning("%s also moves the gateway (%s -> %s)%s -- following across the subnet",
-                        what, ref_gw, router, subnet)
+                        log_label, ref_gw, router, subnet)
             return [ref_gw, router, str(lease_bits) if lease_bits else NO_CHANGE]
         if move_bits:
             LOG.warning("%s also changes the VIP prefix /%d -> /%d (the lease's subnet mask)",
-                        what, self._net.bits, lease_bits)
+                        log_label, self._net.bits, lease_bits)
             return [NO_CHANGE, NO_CHANGE, str(lease_bits)]
         return []
 
-    def _throttled(self, phase, what):
+    def _throttled(self, phase, log_label):
         """True (and say so) while the last follow is under MIN_FOLLOW_INTERVAL old:
         the spoof/flap-storm damper shared by a follow and a network update."""
-        waited = time.time() - self._last_follow_time()
+        waited = time.time() - self._read_last_follow_time()
 
         # The stamp is wall-clock time (it must survive the restart a follow causes). A
         # stamp in the future means the clock was set back since: read it as the interval
         # having passed, or every follow would wait until the clock caught up with it.
         # That lets one follow through, and the follow stamps the file again.
         if 0 <= waited < MIN_FOLLOW_INTERVAL:
-            LOG.warning("%s: %s throttled (%.0fs < %ds) -- deferring", phase, what, waited, MIN_FOLLOW_INTERVAL)
+            LOG.warning("%s: %s throttled (%.0fs < %ds) -- deferring", phase, log_label, waited, MIN_FOLLOW_INTERVAL)
             return True
         return False
 
@@ -452,7 +452,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         disturb CARP)."""
         if not self.follow_enabled or not self.target:
             return
-        if self._attempt.follow_to:
+        if self._attempt.new_ip:
             # A follow (or this check) already asked follow_update, which carries the
             # same network args; the watchdog owns its retry. Overwriting the attempt
             # here would point that retry at the wrong old address.
@@ -472,7 +472,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             if self._net_candidate is None:
                 LOG.info("%s: lease %s has /%s via %s, unlike the configuration -- renewing "
                          "at once to confirm", phase, self.target, bits, router)
-                self._renew()
+                self._request_renew()
             self._net_candidate = seen
             return
 
@@ -480,10 +480,10 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         if self._throttled(phase, f"network update for {self.target}"):
             return
         self._net_candidate = None
-        self._attempt.gw_args = self._net_args(what, self.target, bits, router)
-        self._attempt.follow_from = self.target
+        self._attempt.net_args = self._net_args(what, self.target, bits, router)
+        self._attempt.old_ip = self.target
         if self._request_follow(self.target):
-            self._record_follow()
+            self._record_follow_time()
 
     def _request_follow(self, new_ip):
         """Ask configd to rewrite the CARP VIP (and this keeper's reference) from
@@ -495,14 +495,14 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         False if the dispatch failed -- launch failure or any other exception from
         the dispatch hook -- in which case the caller defers without advancing the
         target, so the next renewal re-drives (see on_changed_address)."""
-        if new_ip == self._attempt.follow_to:
+        if new_ip == self._attempt.new_ip:
             return True   # already asked for this address
         try:
             self._dispatch_and_arm_retry(self.target, new_ip)
 
             # Only mark as handled once the request was actually dispatched, so a
             # dispatch that could not be launched is retried, not latched.
-            self._attempt.follow_to = new_ip
+            self._attempt.new_ip = new_ip
             LOG.info("requested CARP VIP update %s -> %s", self.target, new_ip)
             return True
         except Exception as e:  # pylint: disable=broad-exception-caught
@@ -514,59 +514,59 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         """Dispatch the follow_update side effect (old -> new, plus any
         gateway/prefix args) through the injected hook and stamp the retry
         deadline. Separate from _request_follow so the watchdog can re-drive a
-        stalled follow without tripping the follow_to equality guard."""
-        # gw_args: see _FollowAttempt and NO_CHANGE.
-        self._dispatch(old_ip, new_ip, self._attempt.gw_args)
-        self._attempt.fired_at = time.monotonic()   # a wall-clock step is no time passing
+        stalled follow without tripping the new_ip equality guard."""
+        # net_args: see _FollowAttempt and NO_CHANGE.
+        self._dispatch_follow_update(old_ip, new_ip, self._attempt.net_args)
+        self._attempt.last_dispatch_attempt_at = time.monotonic()  # a wall-clock step is no time passing
 
-    def watchdog(self):
+    def redrive_stalled_follow(self):
         """Re-drive a follow that never took effect. After a successful follow,
         follow_update restarts this daemon within a few seconds; if we are still
         alive well past FOLLOW_RETRY_DEADLINE, its apply failed or stalled, so
         re-dispatch it (idempotent: it reconverges whether the config already
         moved or not, and its rc.d stop <old-id> / start <new-id> eventually replaces us)."""
         att = self._attempt
-        if not (self.follow_enabled and att.follow_to and att.follow_from):
+        if not (self.follow_enabled and att.new_ip and att.old_ip):
             return
-        if time.monotonic() - att.fired_at < FOLLOW_RETRY_DEADLINE:
+        if time.monotonic() - att.last_dispatch_attempt_at < FOLLOW_RETRY_DEADLINE:
             return
-        if att.follow_from == att.follow_to:
+        if att.old_ip == att.new_ip:
             # A network-only update that keeps failing (e.g. the gateway is not in
             # the config) would otherwise be re-driven forever: give up after a few
             # tries, and let a later lease ask again.
             att.redrives += 1
-            tail = " ".join(att.gw_args)
+            tail = " ".join(att.net_args)
             if att.redrives > NET_REDRIVE_LIMIT:
                 LOG.error("network update for %s (%s) not applied after %d tries -- giving up "
-                          "until the next lease; see the configd log for why", att.follow_to,
+                          "until the next lease; see the configd log for why", att.new_ip,
                           tail, NET_REDRIVE_LIMIT + 1)
                 self._attempt = _FollowAttempt()
                 return
             LOG.warning("network update for %s (%s) not applied within %ds -- re-driving",
-                        att.follow_to, tail, FOLLOW_RETRY_DEADLINE)
+                        att.new_ip, tail, FOLLOW_RETRY_DEADLINE)
         else:
             LOG.warning("follow %s -> %s not applied within %ds -- re-driving",
-                        att.follow_from, att.follow_to, FOLLOW_RETRY_DEADLINE)
+                        att.old_ip, att.new_ip, FOLLOW_RETRY_DEADLINE)
 
         try:
-            self._dispatch_and_arm_retry(att.follow_from, att.follow_to)
+            self._dispatch_and_arm_retry(att.old_ip, att.new_ip)
         except Exception as e:  # pylint: disable=broad-exception-caught
             # A launch that failed is a retry too: the next one waits out the deadline,
             # or a network update would spend its re-drives tick by tick.
-            att.fired_at = time.monotonic()
+            att.last_dispatch_attempt_at = time.monotonic()
             self._retry_fail_log.emit(LOG.error, "follow_update retry failed: %s", e, exc_info=is_bug(e))
 
-    def observe(self, rx):
+    def observe_peer_ack(self, rx):
         """Record a peer-ACK observation (capture thread; a lone ref-assign);
-        the main loop consumes it in process_observed().
+        the main loop consumes it in process_peer_ack().
 
-        The read-then-clear in process_observed is not atomic against this store,
+        The read-then-clear in process_peer_ack is not atomic against this store,
         so a peer ACK landing in that narrow window can be dropped. Accepted:
         the next peer ACK or our own renewal re-detects the change, and the 1s
         maintain tick keeps polling -- convergence is delayed, never lost."""
-        self._observed = rx
+        self._observed_peer_ack = rx
 
-    def process_observed(self):
+    def process_peer_ack(self):
         """Adopt an address change first seen in the PEER's DHCP ACK (same shared
         chaddr) without waiting for our own renewal timer. The capture thread only
         records the observation; the follow itself runs here on the main thread,
@@ -574,10 +574,10 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         the follow window that would otherwise leave the two nodes advertising
         different VIP addresses long enough for the backup to promote (transient
         dual-master; see docs/single-ip-wan-carp.md section 3)."""
-        rx = self._observed
+        rx = self._observed_peer_ack
         if rx is None:
             return
-        self._observed = None
+        self._observed_peer_ack = None
 
         # The same address is not acted on: a backup corrects its network from its own
         # lease when it is promoted (a sniffed ACK for the address we hold does not

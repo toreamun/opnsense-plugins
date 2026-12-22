@@ -27,7 +27,7 @@ def _confirmed(keeper, phase, bits, router):
 def test_network_change_is_confirmed_by_an_early_renew_first(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
     renews = []
-    keeper._follow_policy._renew = lambda: renews.append(1)
+    keeper._follow_policy._request_renew = lambda: renews.append(1)
     keeper._follow_policy.reconcile_network("RENEW", 21, "100.64.4.1")
     assert keeper.fired == [] and renews == [1]          # nothing changed yet; renew asked
     keeper._follow_policy.reconcile_network("RENEW", 21, "100.64.4.1")
@@ -40,7 +40,7 @@ def test_alternating_server_answers_never_confirm(lk, tmp_path):
     # the first sighting asks for an early renew.
     keeper = _net_keeper(lk, tmp_path)
     renews = []
-    keeper._follow_policy._renew = lambda: renews.append(1)
+    keeper._follow_policy._request_renew = lambda: renews.append(1)
     for bits in (21, 22, 21, 22, 21):
         keeper._follow_policy.reconcile_network("RENEW", bits, "100.64.4.1")
     assert keeper.fired == [] and renews == [1]
@@ -51,12 +51,12 @@ def test_a_throttled_confirmation_is_applied_by_the_next_lease(lk, tmp_path):
     # candidate, so the next lease applies it without asking for another renew.
     keeper = _net_keeper(lk, tmp_path)
     renews = []
-    keeper._follow_policy._renew = lambda: renews.append(1)
-    keeper._follow_policy._record_follow()
+    keeper._follow_policy._request_renew = lambda: renews.append(1)
+    keeper._follow_policy._record_follow_time()
     _confirmed(keeper, "RENEW", 21, "100.64.4.1")              # confirmed, but throttled
     assert keeper.fired == [] and renews == [1]
 
-    with open(keeper._follow_policy._state_file, "w", encoding="utf-8") as f:
+    with open(keeper._follow_policy._follow_time_file, "w", encoding="utf-8") as f:
         f.write(str(int(time.time()) - lk.MIN_FOLLOW_INTERVAL - 1))
     keeper._follow_policy.reconcile_network("RENEW", 21, "100.64.4.1")   # the next lease
     assert keeper.fired == ["100.64.4.7"] and renews == [1]
@@ -72,8 +72,8 @@ def test_a_clean_lease_drops_the_candidate(lk, tmp_path):
 
 def test_keeper_wires_the_confirm_renew_to_the_role_watcher(lk):
     keeper = _keeper(lk, follow_enabled=True)
-    keeper._follow_policy._renew()
-    assert keeper._role._renew_asap is True
+    keeper._follow_policy._request_renew()
+    assert keeper._role._early_renew_armed is True
 
 
 def test_follow_new_address_same_router_new_mask_moves_the_prefix(lk, tmp_path):
@@ -84,7 +84,7 @@ def test_follow_new_address_same_router_new_mask_moves_the_prefix(lk, tmp_path):
     assert keeper._follow_policy.on_changed_address(
         "100.64.4.60", _ack_gw(lk, "100.64.4.60", "100.64.4.1", mask="255.255.248.0"),
         "DORA", True) is True
-    assert keeper._follow_policy._attempt.gw_args == ["-", "-", "21"]
+    assert keeper._follow_policy._attempt.net_args == ["-", "-", "21"]
 
 
 def test_follow_without_old_router_uses_the_configured_gateway(lk, tmp_path):
@@ -95,7 +95,7 @@ def test_follow_without_old_router_uses_the_configured_gateway(lk, tmp_path):
     keeper._follow_policy.on_changed_address(
         "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1", mask="255.255.255.0"),
         "DORA", True)
-    assert keeper._follow_policy._attempt.gw_args == ["100.64.4.1", "100.64.5.1", "24"]
+    assert keeper._follow_policy._attempt.net_args == ["100.64.4.1", "100.64.5.1", "24"]
 
 
 def test_follow_configured_gateway_wins_over_the_old_router(lk, tmp_path):
@@ -105,7 +105,7 @@ def test_follow_configured_gateway_wins_over_the_old_router(lk, tmp_path):
     keeper._follow_policy.on_changed_address(
         "100.64.4.60", _ack_gw(lk, "100.64.4.60", "100.64.4.1", mask="255.255.255.0"),
         "DORA", True)
-    assert keeper._follow_policy._attempt.gw_args == ["100.64.4.254", "100.64.4.1", "24"]
+    assert keeper._follow_policy._attempt.net_args == ["100.64.4.254", "100.64.4.1", "24"]
 
 
 def test_follow_without_configured_network_keeps_the_old_rule(lk, tmp_path):
@@ -116,7 +116,7 @@ def test_follow_without_configured_network_keeps_the_old_rule(lk, tmp_path):
     keeper._follow_policy.on_changed_address(
         "100.64.4.60", _ack_gw(lk, "100.64.4.60", "100.64.4.1", mask="255.255.248.0"),
         "DORA", True)
-    assert keeper._follow_policy._attempt.gw_args == []
+    assert keeper._follow_policy._attempt.net_args == []
 
 
 def test_reconcile_network_renew_with_a_new_mask_corrects_the_prefix(lk, tmp_path, caplog):
@@ -126,15 +126,15 @@ def test_reconcile_network_renew_with_a_new_mask_corrects_the_prefix(lk, tmp_pat
     with caplog.at_level("WARNING", logger="lease-keeper"):
         _confirmed(keeper, "RENEW", 21, "100.64.4.1")
     assert keeper.fired == ["100.64.4.7"]
-    assert keeper._follow_policy._attempt.gw_args == ["-", "-", "21"]
-    assert keeper._follow_policy._attempt.follow_from == "100.64.4.7"
+    assert keeper._follow_policy._attempt.net_args == ["-", "-", "21"]
+    assert keeper._follow_policy._attempt.old_ip == "100.64.4.7"
     assert any("VIP prefix /24 -> /21" in r.getMessage() for r in caplog.records)
 
 
 def test_reconcile_network_renew_with_a_new_router_moves_the_gateway(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
     _confirmed(keeper, "RENEW", 24, "100.64.4.254")
-    assert keeper._follow_policy._attempt.gw_args == ["100.64.4.1", "100.64.4.254", "24"]
+    assert keeper._follow_policy._attempt.net_args == ["100.64.4.1", "100.64.4.254", "24"]
 
 
 def test_reconcile_network_steady_lease_does_nothing(lk, tmp_path):
@@ -164,16 +164,16 @@ def test_reconcile_network_leaves_an_in_flight_follow_alone(lk, tmp_path):
     # follow already carries the network args, so the check must not overwrite the
     # attempt (its watchdog retry needs the original old address).
     keeper = _net_keeper(lk, tmp_path)
-    keeper._follow_policy._attempt.follow_to = "100.64.4.60"
-    keeper._follow_policy._attempt.follow_from = "100.64.4.7"
+    keeper._follow_policy._attempt.new_ip = "100.64.4.60"
+    keeper._follow_policy._attempt.old_ip = "100.64.4.7"
     _confirmed(keeper, "DORA", 21, "100.64.4.1")
     assert keeper.fired == []
-    assert keeper._follow_policy._attempt.follow_from == "100.64.4.7"
+    assert keeper._follow_policy._attempt.old_ip == "100.64.4.7"
 
 
 def test_reconcile_network_is_throttled_like_a_follow(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
-    keeper._follow_policy._record_follow()            # a follow just happened
+    keeper._follow_policy._record_follow_time()       # a follow just happened
     _confirmed(keeper, "RENEW", 21, "100.64.4.1")
     assert keeper.fired == []
 
@@ -189,7 +189,7 @@ def test_host_vip_prefix_is_never_changed(lk, tmp_path):
 def test_host_vip_gateway_still_moves_without_touching_the_prefix(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path, vip_bits=32)
     _confirmed(keeper, "RENEW", None, "100.64.4.254")   # no mask needed for /32
-    assert keeper._follow_policy._attempt.gw_args == ["100.64.4.1", "100.64.4.254", "-"]
+    assert keeper._follow_policy._attempt.net_args == ["100.64.4.1", "100.64.4.254", "-"]
 
 
 def _peer_ack_net(lk, yiaddr, mask, router, server="100.64.4.1"):
@@ -203,7 +203,7 @@ def _dispatch_keeper(lk, tmp_path, fail=False):
     """A network keeper with the real _request_follow; the configd dispatch is recorded
     (or raises), so the once-per-change latch and the throttle are exercised."""
     keeper = _keeper(lk, follow_enabled=True)
-    keeper._follow_policy._state_file = str(tmp_path / "follow_state")
+    keeper._follow_policy._follow_time_file = str(tmp_path / "follow_state")
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     keeper._follow_policy._net = lk.NetConfig(24, "100.64.4.1")
@@ -213,7 +213,7 @@ def _dispatch_keeper(lk, tmp_path, fail=False):
         keeper.calls.append((old, new, list(args)))
         if fail:
             raise OSError("no configctl")
-    keeper._follow_policy._dispatch = _dispatch
+    keeper._follow_policy._dispatch_follow_update = _dispatch
     return keeper
 
 
@@ -222,15 +222,15 @@ def test_network_update_is_dispatched_once_and_arms_the_throttle(lk, tmp_path):
     _confirmed(keeper, "RENEW", 21, "100.64.4.1")
     _confirmed(keeper, "RENEW", 21, "100.64.4.1")             # the next renews, same change
     assert keeper.calls == [("100.64.4.7", "100.64.4.7", ["-", "-", "21"])]
-    assert time.time() - keeper._follow_policy._last_follow_time() < 5
+    assert time.time() - keeper._follow_policy._read_last_follow_time() < 5
 
 
 def test_failed_network_dispatch_does_not_arm_the_throttle(lk, tmp_path):
     keeper = _dispatch_keeper(lk, tmp_path, fail=True)
     _confirmed(keeper, "RENEW", 21, "100.64.4.1")
     assert len(keeper.calls) == 1                          # the dispatch was attempted...
-    assert keeper._follow_policy._attempt.follow_to is None    # ...and not latched
-    assert keeper._follow_policy._last_follow_time() == 0.0      # the next lease may try again
+    assert keeper._follow_policy._attempt.new_ip is None       # ...and not latched
+    assert keeper._follow_policy._read_last_follow_time() == 0.0  # the next lease may try again
 
 
 def test_network_update_redrives_are_capped(lk, tmp_path, caplog):
@@ -240,10 +240,10 @@ def test_network_update_redrives_are_capped(lk, tmp_path, caplog):
     _confirmed(keeper, "RENEW", 21, "100.64.4.1")
     with caplog.at_level("WARNING", logger="lease-keeper"):
         for _ in range(lk.NET_REDRIVE_LIMIT + 1):
-            keeper._follow_policy._attempt.fired_at -= lk.FOLLOW_RETRY_DEADLINE + 1
-            keeper._follow_policy.watchdog()
+            keeper._follow_policy._attempt.last_dispatch_attempt_at -= lk.FOLLOW_RETRY_DEADLINE + 1
+            keeper._follow_policy.redrive_stalled_follow()
     assert len(keeper.calls) == 1 + lk.NET_REDRIVE_LIMIT
-    assert keeper._follow_policy._attempt.follow_to is None
+    assert keeper._follow_policy._attempt.new_ip is None
     assert any("giving up" in r.getMessage() for r in caplog.records)
 
 
@@ -266,25 +266,25 @@ def test_follow_with_a_refused_gateway_still_moves_the_address(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
     assert keeper._follow_policy.on_changed_address(
         "100.64.5.60", _ack_gw(lk, "100.64.5.60", "192.0.2.1", mask="255.255.255.0"), "DORA", True)
-    assert keeper.fired == ["100.64.5.60"] and keeper._follow_policy._attempt.gw_args == []
+    assert keeper.fired == ["100.64.5.60"] and keeper._follow_policy._attempt.net_args == []
 
 
 def test_an_ack_without_the_options_cannot_confirm(lk, tmp_path):
     # The binding keeps the last mask and router when an ACK omits them; the check uses
     # the current ACK's own options, so an ACK without them confirms nothing.
     k = _keeper(lk, vhid=254, follow_enabled=True, vip_bits=24, wan_gateway="100.64.4.1")
-    k._follow_policy._state_file = str(tmp_path / "follow_state")
+    k._follow_policy._follow_time_file = str(tmp_path / "follow_state")
     calls = []
-    k._follow_policy._dispatch = lambda old, new, args: calls.append((old, new, list(args)))
-    k._arp_nudge = lambda *a, **kw: None
+    k._follow_policy._dispatch_follow_update = lambda old, new, args: calls.append((old, new, list(args)))
+    k._maybe_arp_nudge = lambda *a, **kw: None
 
     rx = _reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1", mask="255.255.248.0")
-    k._dhcp._absorb_reply(rx, 1800, fresh_bind=True)
+    k._dhcp._absorb_ack(rx, 1800, fresh_bind=True)
     k._dhcp.binding.yiaddr = "100.64.4.7"
 
     k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())   # /21: a candidate
-    k._dhcp._absorb_reply(_reply(lk, lk.ACK, "100.64.4.7"), 1800)   # no opt 1 or 3
-    assert k._dhcp.binding.mask_bits == 21                   # retained...
+    k._dhcp._absorb_ack(_reply(lk, lk.ACK, "100.64.4.7"), 1800)     # no opt 1 or 3
+    assert k._dhcp.binding.last_mask_bits == 21              # retained...
     k._on_lease_extended(lk.Phase.RENEW, k._lease_facts())
     assert not calls                                           # ...but it confirms nothing
 
@@ -304,10 +304,10 @@ def test_a_same_address_peer_ack_never_changes_the_network(lk, tmp_path):
     keeper = _net_keeper(lk, tmp_path)
     keeper._dhcp.xid = 0x11111111
     keeper._on_dhcp_reply(_peer_ack_net(lk, "100.64.4.7", "255.255.248.0", "100.64.4.1"))
-    assert keeper._follow_policy._observed is None and not _woken(keeper)
+    assert keeper._follow_policy._observed_peer_ack is None and not _woken(keeper)
 
-    keeper._follow_policy.observe(_ack_gw(lk, "100.64.4.7", "100.64.4.254", mask="255.255.248.0"))
-    keeper._follow_policy.process_observed()
+    keeper._follow_policy.observe_peer_ack(_ack_gw(lk, "100.64.4.7", "100.64.4.254", mask="255.255.248.0"))
+    keeper._follow_policy.process_peer_ack()
     assert keeper.fired == []
 
 
@@ -344,10 +344,10 @@ def test_renew_with_new_mask_logs_it_and_checks_the_network(lk, tmp_path, caplog
     seen = []
     keeper._follow_policy.reconcile_network = lambda phase, bits, router: seen.append((phase, bits, router))
     keeper._dhcp.binding.lease_router = "100.64.4.1"
-    keeper._dhcp.binding.mask_bits = 24
+    keeper._dhcp.binding.last_mask_bits = 24
     prior = keeper._lease_facts()
 
-    keeper._dhcp.binding.mask_bits = keeper._dhcp.binding.ack_bits = 21
+    keeper._dhcp.binding.last_mask_bits = keeper._dhcp.binding.ack_mask_bits = 21
     keeper._dhcp.binding.ack_router = "100.64.4.1"
 
     with caplog.at_level("INFO", logger="lease-keeper"):
@@ -385,7 +385,7 @@ def test_follow_update_fires_newwanip_hooks():
 def test_follow_update_action_arity():
     """The configd [follow_update] action must accept as many params as the
     daemon can send: _dispatch_follow_update passes old_ip + new_ip plus
-    _attempt.gw_args ([old_gw, new_gw, bits] on a cross-subnet move) = 5. configd
+    _attempt.net_args ([old_gw, new_gw, bits] on a cross-subnet move) = 5. configd
     raises "Parameter mismatch" when more args than %s tokens are passed, so a
     narrower template would silently break every cross-subnet follow via
     configctl (a boundary the direct-call tests above never cross)."""

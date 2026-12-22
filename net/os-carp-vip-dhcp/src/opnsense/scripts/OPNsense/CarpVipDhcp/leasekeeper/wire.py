@@ -27,16 +27,16 @@ LOG = logging.getLogger(LOGGER_NAME)
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 # A decoded reply option value: an address (str), a number (int) or raw bytes.
-type ReplyOptionValue = int | str | bytes
+type ReceivedOptionValue = int | str | bytes
 
 # A received option entry: (name, value), or a bare marker such as "end".
-type FrameOption = tuple[str, ReplyOptionValue] | str
+type ReceivedOption = tuple[str, ReceivedOptionValue] | str
 
 # An outbound option value: an address, text, raw bytes, a code list (PRL), or None (not sent).
-type SendOptionValue = str | bytes | Sequence[int] | None
+type OutboundOptionValue = str | bytes | Sequence[int] | None
 
 # An outbound option entry: (name, value), a raw (code, bytes) Send Option, or the "end" marker.
-type SendOption = tuple[str, SendOptionValue] | tuple[int, bytes] | str
+type OutboundOption = tuple[str, OutboundOptionValue] | tuple[int, bytes] | str
 
 
 class DhcpReply(NamedTuple):
@@ -69,7 +69,7 @@ class BootpFrame(NamedTuple):
     yiaddr: str
     chaddr: bytes
     giaddr: str | None
-    options: list[FrameOption]
+    options: list[ReceivedOption]
 
 
 class ArpFrame(NamedTuple):
@@ -80,7 +80,7 @@ class ArpFrame(NamedTuple):
     target_ip: str
 
 
-class DhcpSend(NamedTuple):
+class OutboundDhcpMessage(NamedTuple):
     """One outbound DHCP client message in backend-neutral shape: the fields
     that go on the wire (Ethernet source, IP src/dst, the BOOTP
     chaddr/xid/ciaddr/flags, and the option list). DhcpClient builds it; the
@@ -93,7 +93,7 @@ class DhcpSend(NamedTuple):
     xid: int
     ciaddr: str
     flags: int
-    options: list[SendOption]
+    options: list[OutboundOption]
     secs: int = 0      # BOOTP 'secs': seconds since the exchange began (0 in a RELEASE)
 
 
@@ -103,13 +103,13 @@ class DhcpSend(NamedTuple):
 _DHCP_ARP_CLAUSE = f"(udp and (port {DHCP_SERVER_PORT} or port {DHCP_CLIENT_PORT})) or (arp and arp[6:2] = 2)"
 
 # The same clauses are repeated under `vlan 0` so an 802.1Q priority-tagged frame
-# (VID 0, see codec.ether_payload) is accepted like its untagged twin. libpcap's
+# (VID 0, see codec.decode_ether) is accepted like its untagged twin. libpcap's
 # `vlan` keyword shifts the offsets of everything after it by the 4-byte tag, so
 # the untagged clauses must come first.
 CAPTURE_FILTER = f"{_DHCP_ARP_CLAUSE} or (vlan 0 and ({_DHCP_ARP_CLAUSE}))"
 
 
-def msg_text(msg: bytes | str | None) -> str:
+def sanitize_message(msg: bytes | str | None) -> str:
     """DHCP option-56 server text (usually a NAK reason) as a sanitized str, or
     "" when absent. Option 56 may arrive as bytes or str depending on the server.
 
@@ -128,7 +128,7 @@ def fmt_reply(rx: DhcpReply) -> str:
     """One readable line decoding a received first-party DHCP reply. Logged at
     DEBUG (the keeper's default level), so every reply's fields (type, addresses,
     timers, gateway, mask, relay, server text) show in the log without a capture."""
-    txt = msg_text(rx.message)
+    txt = sanitize_message(rx.message)
     mtype = mtype_name(rx.mtype)
     msg = f" msg={txt!r}" if txt else ""
     return (f"{mtype} yiaddr={rx.yiaddr or '-'} server={rx.server_id or '-'} "
@@ -169,7 +169,7 @@ def parse_reply(frame: BootpFrame) -> DhcpReply:
         subnet_mask=opts.get(DhcpOptName.SUBNET_MASK), giaddr=gi)
 
 
-def request_list(request_codes: Iterable[int] = ()) -> list[int]:
+def build_param_req_list(request_codes: Iterable[int] = ()) -> list[int]:
     """The Parameter Request List (option 55): the operator's Request Options in
     their order, then the codes the keeper itself needs (OWN_REQUEST_CODES) that
     are not already there, so the server always returns the mask/router/timers
@@ -177,15 +177,16 @@ def request_list(request_codes: Iterable[int] = ()) -> list[int]:
     return list(dict.fromkeys([*request_codes, *OWN_REQUEST_CODES]))
 
 
-def dhcp_options(mtype: str, extra: Iterable[SendOption], id_opts: Iterable[tuple[str, str | bytes]],
-                 send_opts: Iterable[tuple[int, bytes]] = (), prl: Sequence[int] | None = None) -> list[SendOption]:
+def build_outbound_options(mtype: str, extra_opts: Iterable[OutboundOption], id_opts: Iterable[tuple[str, str | bytes]],
+                           send_opts: Iterable[tuple[int, bytes]] = (),
+                           param_req_list: Sequence[int] | None = None) -> list[OutboundOption]:
     """The DHCP option list for a message: type, the Parameter Request List
-    (see request_list; None is the keeper's own), the identity options, the
+    (see build_param_req_list; None is the keeper's own), the identity options, the
     operator's Send Options as raw (code, bytes) tuples, then the per-message
     extras."""
-    prl = OWN_REQUEST_CODES if prl is None else prl
-    return [(DhcpOptName.MESSAGE_TYPE, mtype), (DhcpOptName.PARAM_REQ_LIST, prl),
-            *id_opts, *send_opts, *extra, "end"]
+    param_req_list = OWN_REQUEST_CODES if param_req_list is None else param_req_list
+    return [(DhcpOptName.MESSAGE_TYPE, mtype), (DhcpOptName.PARAM_REQ_LIST, param_req_list),
+            *id_opts, *send_opts, *extra_opts, "end"]
 
 
 def deliver_guarded(handler: Callable[[Any], object] | None, frame: ArpFrame | BootpFrame | None) -> None:

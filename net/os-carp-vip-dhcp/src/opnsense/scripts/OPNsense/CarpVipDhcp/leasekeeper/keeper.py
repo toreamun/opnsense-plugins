@@ -19,16 +19,16 @@ from .carp import RoleWatcher, carp_master_from_text
 from .codec import request_options_report
 from .constants import (
     ACK,
-    CAPTURE_RETRY,
+    CAPTURE_RETRY_DELAY,
     CAPTURE_WARMUP,
-    HEARTBEAT_REFRESH,
+    HEARTBEAT_REFRESH_INTERVAL,
     LEASE_PULSE_INTERVAL,
     LINK_KICK_DEBOUNCE,
-    LINK_POLL_STEP,
+    LINK_POLL_INTERVAL,
     LOGGER_NAME,
     LOOP_ERROR_BACKOFF,
-    REDORA_MAX,
-    REDORA_MIN,
+    REDORA_BACKOFF_MAX,
+    REDORA_BACKOFF_MIN,
     RFC2131_SAFE_REQUEST_BYTES,
     BootpOp,
     ExitCode,
@@ -42,7 +42,7 @@ from .renewal import BoundLeasePass, RenewalHooks
 from .route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
 from .signals import SignalFlags
 from .syscmd import configctl_follow_update, ifconfig
-from .util import UNSET, RateLimit, clock_at, jittered, sane_ipv4
+from .util import UNSET, RateLimit, clock_at, jittered, plausible_host_ipv4
 from .vmac import VmacEgress
 from .wire import parse_reply
 
@@ -53,7 +53,7 @@ LOG = logging.getLogger(LOGGER_NAME)
 class _UnboundWait(Enum):
     """What _acquire_step asks _maintain_step to wait for after an attempt that did not
     bind (None: no wait). A plain Enum: it never meets a string."""
-    HOLD = "hold"          # no carrier: wait for the link, no backoff growth
+    CARRIER_WAIT = "hold"  # no carrier: wait for the link, no backoff growth
     BACKOFF = "backoff"    # the acquire failed: jittered, doubling re-DORA backoff
 
 
@@ -69,7 +69,7 @@ class _Config:
     iface: str
     chaddr: str
     eth_src: str
-    hbfile: "str | None"
+    heartbeat_path: "str | None"
     release_on_exit: bool
     vhid: "str | None"
     vlan_pcp: int
@@ -79,12 +79,12 @@ class _Config:
 class _LinkState:
     """WAN-carrier state for the unbound link-return fast path (main-loop only).
     up: last carrier seen (None = not probed). ifconfig_failed: gate to log an
-    ifconfig probe failure once per episode. kick_at: epoch of the last
+    ifconfig probe failure once per episode. last_kick_at: epoch of the last
     link-return kick (debounce). returned: set by _wait_and_serve on a
     carrier return while unbound."""
     up: "bool | None" = None
     ifconfig_failed: bool = False
-    kick_at: float = 0.0
+    last_kick_at: float = 0.0
     returned: bool = False
 
 
@@ -94,7 +94,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     observations to FollowPolicy), the heartbeat, the acquire pacing (backoff +
     link-return fast path) and the signal-driven operator actions. The lease lives
     in DhcpClient; the changed-address decision and target address in FollowPolicy;
-    the CARP-role state machine (was_master, the early-renew latch, the demote grace)
+    the CARP-role state machine (last_known_master, the early-renew latch, the demote grace)
     in RoleWatcher."""
 
     # Composition root: where the parsed CLI/config surface becomes live
@@ -103,9 +103,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     # FollowHooks already group them downstream), so the count is inherent here.
     def __init__(self, iface, chaddr, request_ip=None,  # pylint: disable=too-many-arguments,too-many-locals
                  eth_src=None, *,
-                 hbfile=None, release_on_exit=False, vhid=None,
+                 heartbeat_path=None, release_on_exit=False, vhid=None,
                  follow_enabled=False, vendor_class=None, client_id=None, hostname=None,
-                 arp_nudge=0, arp_listen_promisc=False, vlan_pcp=0,
+                 arp_nudge_interval=0, arp_listen_promisc=False, vlan_pcp=0,
                  send_opts=(), request_codes=(), config_error=None,
                  default_route_mode=DefaultRouteMode.OFF, backup_egress_config=None, vip_bits=None, wan_gateway=None,
                  min_lease_time=0, vmac_egress=None):
@@ -114,7 +114,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             iface=iface,
             chaddr=chaddr.lower(),
             eth_src=(eth_src or chaddr).lower(),
-            hbfile=hbfile,
+            heartbeat_path=heartbeat_path,
             release_on_exit=release_on_exit,
             vhid=str(vhid) if vhid else None,
             vlan_pcp=vlan_pcp)
@@ -128,7 +128,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # DHCP replies are forced broadcast, so they are caught without it. With the nudge
         # disabled (interval 0) there is nothing for it to catch, so a stale promisc flag is
         # ignored rather than needlessly receiving all segment traffic.
-        effective_promisc = bool(arp_listen_promisc and arp_nudge > 0)
+        effective_promisc = bool(arp_listen_promisc and arp_nudge_interval > 0)
         if arp_listen_promisc and not effective_promisc:
             LOG.info("ARP listen promiscuous is set but the ARP nudge is disabled (interval "
                      "0) -- ignoring it; promiscuous capture only serves the nudge reply")
@@ -136,25 +136,25 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             iface, effective_promisc, self._on_dhcp_reply, self._on_arp_reply, vlan_pcp)
 
         # ARP nudge component: owns the pacing and reachability state; the
-        # keeper supplies the lease binding per nudge (_arp_nudge) and the
-        # CARP-role probe (via the _probe_is_master shim).
-        self._nudge = ArpNudge(self._capture, self._cfg.chaddr, arp_nudge, self._probe_is_master)
+        # keeper supplies the lease binding per nudge (_maybe_arp_nudge) and the
+        # CARP-role probe (via the _master_probe_hook shim).
+        self._nudge = ArpNudge(self._capture, self._cfg.chaddr, arp_nudge_interval, self._master_probe_hook)
 
         # The only shared state a signal handler may write (invariant on the type).
         self._signals = SignalFlags()
 
-        # CARP-role state machine: owns was_master, the early-renew latch and the
+        # CARP-role state machine: owns last_known_master, the early-renew latch and the
         # demote-on-lease-loss grace. The raw probe, the promotion side effects
         # (nudge + route resync) and the role-change hook (publish the heartbeat at
         # once) are injected late-bound, so a test can still stub
         # _probe_carp_master and the route/nudge collaborators need not exist yet.
         self._role = RoleWatcher(self._cfg.vhid,
-                                 probe=self._probe_is_master,
+                                 probe=self._master_probe_hook,
                                  on_promote=self._on_carp_promote,
-                                 on_change=self._hb)
+                                 on_change=self._publish_heartbeat)
 
         # Main-loop-only state (set by the loop itself, never by a handler):
-        self._pulse = RateLimit(LEASE_PULSE_INTERVAL)   # throttles the "lease healthy" INFO
+        self._pulse_log = RateLimit(LEASE_PULSE_INTERVAL)  # throttles the "lease healthy" INFO
 
         # DHCP client component: owns the lease state and the protocol sequences;
         # the keeper owns the capture (feeding it xid-matched replies) and the
@@ -174,7 +174,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         problem, size = request_options_report(id_opts, send_opts, request_codes)
         self._config_error = config_error or problem
 
-        # (got, want, acks_taken) of a refused address, kept in the heartbeat (_publish_mismatch).
+        # (got, want, acks_accepted) of a refused address, kept in the heartbeat (_publish_mismatch).
         self._mismatch = None
 
         if self._config_error is not None:
@@ -188,15 +188,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # follow bookkeeping; drives the client via adopt()/release()/forget_binding().
         self._follow_policy = FollowPolicy(
             request_ip, follow_enabled, self._dhcp,
-            hooks=FollowHooks(on_refused_address=self._publish_mismatch, dispatch=self._dispatch_follow_update,
-                              renew=self._role.request_renew),
+            hooks=FollowHooks(on_refused_address=self._publish_mismatch,
+                              dispatch_follow_update=self._dispatch_follow_update,
+                              request_renew=self._role.request_renew),
             net=NetConfig(vip_bits, wan_gateway or None))
 
         # Default-route ownership component (opt-in via defaultRouteMode): owns
         # the IPv4 default route as a function of (CARP role, lease-held, lease
         # gateway) -- off/observe/enforce, where off and observe never touch the
         # FIB. Driven from the main loop only, on the CARP-role cadence
-        # (_reconcile_default_route). liveness_probe is left unset for now: the
+        # (_reconcile_routes). liveness_probe is left unset for now: the
         # split-brain install-gate is a deliberate follow-up that needs a
         # debounced carrier signal (a single transient ifconfig miss must not
         # flap the default); see docs/single-ip-wan-carp.md.
@@ -210,7 +211,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         self._vmac_egress = (vmac_egress if vmac_egress is not None
                              else VmacEgress(iface, self._cfg.chaddr, self._cfg.vhid))
 
-        self.redora_backoff = REDORA_MIN
+        self._redora_backoff = REDORA_BACKOFF_MIN
 
         # Link-return fast path (only while UNBOUND): a carrier down->up edge
         # resets the backoff and re-DORAs at once, like dhclient's link-up ->
@@ -231,7 +232,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     # ---- capture (resilient) ----
     def _ensure_capture(self):
-        if not self._capture.alive():
+        if not self._capture.is_alive():
             LOG.warning("DHCP-reply capture down on %s -- (re)starting", self._cfg.iface)
             if not self._capture.start():
                 # The backend already logged why at ERROR; make the persistent
@@ -277,8 +278,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
         # A reply to our MAC with another xid is not ours to use, but one that comes
         # during a renewal that fails is a clue: the failure lines count it.
-        if self._dhcp.round.active and self._chaddr_matches(frame):
-            self._dhcp.round.other_xid += 1
+        if self._dhcp.renewal_round.active and self._chaddr_matches(frame):
+            self._dhcp.renewal_round.other_xid_replies += 1
 
         # Not our xid. In follow mode, still watch for the PEER's ACK: both HA
         # nodes run an identical keeper on the SAME chaddr (the CARP virtual
@@ -296,53 +297,54 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return
         rx = parse_reply(frame)
 
-        # sane_ipv4 here is only a cheap pre-filter to suppress a spurious
+        # plausible_host_ipv4 here is only a cheap pre-filter to suppress a spurious
         # main-loop wake for an obviously-bogus peer ACK; it is NOT the
         # authoritative check. FollowPolicy re-validates plausibility (plus
         # class / expected-server / throttle) when it consumes the observation.
         # A temporary lease (a cable modem's own, see DhcpClient.is_temporary) is no
         # observation, as it is no answer to our own exchanges.
         if (rx.mtype == ACK and rx.yiaddr and rx.yiaddr != self._dhcp.binding.yiaddr
-                and sane_ipv4(rx.yiaddr) and not self._dhcp.is_temporary(rx)):
-            self._follow_policy.observe(rx)
+                and plausible_host_ipv4(rx.yiaddr) and not self._dhcp.is_temporary(rx)):
+            self._follow_policy.observe_peer_ack(rx)
             self._wake_loop()   # wake the maintain-loop sleep now, don't wait for the tick
 
     # ---- heartbeat / status file ----
 
-    def _hb(self):
+    def _publish_heartbeat(self):
         """Rewrite the heartbeat file from the current state (format: heartbeat.py).
         A refused address (enforce reservation) stays as the MISMATCH line until a later ACK is
         adopted or the node is a confirmed backup; see _publish_mismatch."""
         if self._mismatch is not None:
             got, want, acks = self._mismatch
-            if self._dhcp.acks_taken == acks and self._role.was_master is not False:
-                write_heartbeat(self._cfg.hbfile, mismatch_line(time.time(), got, want))
+            if self._dhcp.acks_accepted == acks and self._role.last_known_master is not False:
+                write_heartbeat(self._cfg.heartbeat_path, mismatch_line(time.time(), got, want))
                 return
             self._mismatch = None
 
-        t1, t2, src = self._dhcp.timing()
+        t1, t2, src = self._dhcp.renewal_times()
         now = time.time()
         nudge = None
         if self._nudge.interval:
-            nudge = (self._nudge.last_nudge, self._nudge.last_reply, self._nudge_target())
-        write_heartbeat(self._cfg.hbfile, heartbeat_line(Heartbeat(
-            written_at=now, bound_ip=self._held_address(), lease=self._dhcp.binding.lease_secs,
-            t1=t1, t2=t2, src=src, master=self._role.was_master, demote_now=self._should_demote(time.monotonic()),
+            nudge = (self._nudge.last_nudge_at, self._nudge.last_reply_at, self._nudge_target())
+        write_heartbeat(self._cfg.heartbeat_path, heartbeat_line(Heartbeat(
+            written_at=now, bound_ip=self._held_address(), lease=self._dhcp.binding.lease_time,
+            t1=t1, t2=t2, src=src, master=self._role.last_known_master,
+            demote_now=self._update_demote_due(time.monotonic()),
             nudge=nudge, vlan_pcp_error=self._capture.vlan_pcp_error,
-            config_error=self._config_error is not None, vmac=self._vmac_egress.status())))
+            has_config_error=self._config_error is not None, vmac=self._vmac_egress.status())))
 
-    def _should_demote(self, now):
+    def _update_demote_due(self, now):
         """The demote_now heartbeat token: bridges the current binding (a lease is held)
         to the RoleWatcher, which owns the master-and-lease-less grace. `now` is the
         monotonic clock: a step of the wall clock neither ends nor extends the grace."""
-        return self._role.should_demote(now, self._dhcp.binding.yiaddr is not None)
+        return self._role.update_demote_due(now, self._dhcp.binding.yiaddr is not None)
 
     def _on_carp_promote(self):
         """Promotion side effects, injected into RoleWatcher: re-teach the gateway's ARP
         entry at once and have the next owned reconcile re-assert the default route (the
         interface flap that drove the promotion desyncs a redistributing router's kernel
         default -- see route.DefaultRouteReconciler)."""
-        self._arp_nudge(force=True, master=True)
+        self._maybe_arp_nudge(force=True, master=True)
         self._default_reconciler.request_resync()
 
     def _held_address(self):
@@ -350,7 +352,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         CARP backup. A backup sends no DHCP and does not learn the master's renewals,
         so a binding kept from an earlier spell as master only ages: it stays as the
         takeover hint (routes, nudge and renew on promotion), never reported as held."""
-        if self._role.was_master is False:
+        if self._role.last_known_master is False:
             return None
         return self._dhcp.binding.yiaddr
 
@@ -364,26 +366,26 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the node is a confirmed backup: a backup sends no DHCP and could never replace
         it, so it would stay ineligible until the keeper restarts, and the demotion the
         mismatch asked for has happened."""
-        self._mismatch = (got, want, self._dhcp.acks_taken)
-        write_heartbeat(self._cfg.hbfile, mismatch_line(time.time(), got, want))
+        self._mismatch = (got, want, self._dhcp.acks_accepted)
+        write_heartbeat(self._cfg.heartbeat_path, mismatch_line(time.time(), got, want))
 
     def _on_changed_address(self, got, rx, phase, release_on_enforce):
         """DhcpClient's changed-address hook -> the FollowPolicy decision. A
         shim because the client is constructed before the policy exists."""
         return self._follow_policy.on_changed_address(got, rx, phase, release_on_enforce)
 
-    def _dispatch_follow_update(self, old_ip, new_ip, gw_args):
+    def _dispatch_follow_update(self, old_ip, new_ip, net_args):
         """FollowPolicy's injected side-effect seam: dispatch the configd
         follow_update action (the CARP-VIP rewrite). The one place the follow
         path touches a system binary lives here in the orchestration layer, not
         in the decision module. Fire-and-forget: the resulting service restart
         replaces this daemon with one bound to the new address."""
-        # gw_args: [old_gw, new_gw, bits], "-" = unchanged part; empty = address only.
+        # net_args: [old_gw, new_gw, bits], "-" = unchanged part; empty = address only.
         # Fire-and-forget: this configctl triggers a service restart that replaces this
         # very daemon, so we must not wait on it. A launch failure is NOT swallowed -- it
         # raises, so FollowPolicy catches it, leaves the target unadvanced, and defers
         # the follow to the next renewal.
-        configctl_follow_update(old_ip, new_ip, gw_args)
+        configctl_follow_update(old_ip, new_ip, net_args)
 
     # ---- CARP role (master probe, transitions) ----
 
@@ -416,7 +418,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         Uses the warn-once _read_ifconfig(), unlike the standalone probe_carp_master()."""
         return carp_master_from_text(self._read_ifconfig(), self._cfg.vhid)
 
-    def _probe_is_master(self) -> "bool | None":
+    def _master_probe_hook(self) -> "bool | None":
         """The CARP-role probe as a callable hook, late-bound through the attribute so a
         test can stub _probe_carp_master. Shared by ArpNudge's probe_master hook and the
         RoleWatcher probe injection."""
@@ -444,13 +446,13 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         self._link.up = up
         if up and prev is False:
             now = time.time()
-            if now - self._link.kick_at < LINK_KICK_DEBOUNCE:
+            if now - self._link.last_kick_at < LINK_KICK_DEBOUNCE:
                 return False
-            self._link.kick_at = now
+            self._link.last_kick_at = now
             return True
         return False
 
-    def _reconcile_default_route(self, master=UNSET, *, probe_for_backup=False):
+    def _reconcile_routes(self, master=UNSET, *, reprobe_for_backup_egress=False):
         """Drive the IPv4 default route toward its CARP-role-owned desired state
         (install 0/0 via the lease gateway only while master AND holding a lease;
         withdraw it otherwise -- see leasekeeper/route.py). Level-triggered and
@@ -476,9 +478,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
         # Backup egress needs the REAL CARP role: the unbound path drives the 0/0
         # withdraw with a fictional master=False (role-independent for 0/0), which would
-        # wrongly install a backup route on a master-without-lease. probe_for_backup
+        # wrongly install a backup route on a master-without-lease. reprobe_for_backup_egress
         # re-probes there so that edge is decided on the true role.
-        backup_master = self._probe_carp_master() if probe_for_backup else master
+        backup_master = self._probe_carp_master() if reprobe_for_backup_egress else master
         self._backup_reconciler.reconcile_backup_egress(backup_master)
 
     def _role_tick(self, master=UNSET):
@@ -496,7 +498,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         self._role.poll(master)
         if probed:   # a role passed in is the gate's substitute; the gate reconciled the raw probe
             self._vmac_egress.reconcile(master)
-        self._reconcile_default_route(master)
+        self._reconcile_routes(master)
         return master
 
     def _lease_facts(self):
@@ -505,28 +507,28 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the server identifier and the server T1/T2. The lease length is deliberately excluded -- many servers jitter
         option 51 by a second or two each renew, which would force every renew to INFO."""
         binding = self._dhcp.binding
-        return (binding.lease_router, binding.mask_bits, binding.server_id, binding.server_t1, binding.server_t2)
+        return (binding.lease_router, binding.last_mask_bits, binding.server_id, binding.server_t1, binding.server_t2)
 
-    def _lease_changes(self, prior):
-        """A short 'what changed' summary of the current binding against `prior`, or
+    def _lease_change_summary(self, prior_facts):
+        """A short 'what changed' summary of the current binding against `prior_facts`, or
         '' when nothing an operator cares about moved (the routine steady renew).
         Keyed on the gateway and prefix (routing), the server and the server T1/T2, not the jittery
         lease length; see _lease_facts. The current lease length is still shown in
         the renew line itself, just not treated as a change."""
-        old_gw, old_bits, old_server, old_t1, old_t2 = prior
+        old_gw, old_bits, old_server, old_t1, old_t2 = prior_facts
         binding = self._dhcp.binding
         parts = []
         if binding.lease_router != old_gw:
             parts.append(f"gw {old_gw or 'none'}->{binding.lease_router or 'none'}")
-        if binding.mask_bits != old_bits:
-            parts.append(f"mask /{old_bits or '?'}->/{binding.mask_bits or '?'}")
+        if binding.last_mask_bits != old_bits:
+            parts.append(f"mask /{old_bits or '?'}->/{binding.last_mask_bits or '?'}")
         if binding.server_id != old_server:
             parts.append(f"server {old_server or 'none'}->{binding.server_id or 'none'}")
         if (binding.server_t1, binding.server_t2) != (old_t1, old_t2):
             parts.append("renew timers changed")
         return ", ".join(parts)
 
-    def _on_lease_extended(self, phase, prior):
+    def _on_lease_extended(self, phase, prior_facts):
         """A RENEW or REBIND (the Phase) landed a fresh lease: refresh the heartbeat
         and force an ARP nudge. A steady RENEW that changed nothing logs at DEBUG so
         a short lease does not fill the log between events; a RENEW that changed the
@@ -535,18 +537,18 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         reconciled by the loop-head reconcile on the next _maintain_step entry (a
         renewed lease can carry a new option-3 gateway), so it is not repeated here."""
         binding = self._dhcp.binding
-        changes = self._lease_changes(prior)
+        changes = self._lease_change_summary(prior_facts)
         if phase == Phase.RENEW and not changes:
-            LOG.debug("DHCP RENEW ok %s (lease=%ss, expires ~%s)", binding.yiaddr, binding.lease_secs,
+            LOG.debug("DHCP RENEW ok %s (lease=%ss, expires ~%s)", binding.yiaddr, binding.lease_time,
                       clock_at(self._dhcp.seconds_to_deadlines()[2]))
         else:
             suffix = f" [{changes}]" if changes else ""
-            LOG.info("DHCP %s ok %s (lease=%ss, expires ~%s)%s", phase, binding.yiaddr, binding.lease_secs,
+            LOG.info("DHCP %s ok %s (lease=%ss, expires ~%s)%s", phase, binding.yiaddr, binding.lease_time,
                      clock_at(self._dhcp.seconds_to_deadlines()[2]), suffix)
 
-        self._hb()
-        self._arp_nudge(force=True)
-        self._follow_policy.reconcile_network(phase, binding.ack_bits, binding.ack_router)
+        self._publish_heartbeat()
+        self._maybe_arp_nudge(force=True)
+        self._follow_policy.reconcile_network(phase, binding.ack_mask_bits, binding.ack_router)
 
     # ---- ARP nudge ----
 
@@ -556,7 +558,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         back to the leasing server's address."""
         return self._dhcp.binding.last_router or self._dhcp.binding.server_id
 
-    def _arp_nudge(self, force=False, master=UNSET):
+    def _maybe_arp_nudge(self, force=False, master=UNSET):
         """Hand the current lease binding (leased address, nudge target) to the
         ArpNudge component; it owns the pacing, the master gate and the send.
         `master` (when the maintain loop already probed the CARP role this tick)
@@ -654,19 +656,19 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 # unlike the periodic nudges (whose freshness the status page
                 # already shows without flooding the log every interval).
                 LOG.info("manual ARP nudge requested (SIGUSR1)")
-                self._arp_nudge(force=True)
-                self._hb()   # publish the new nudge age right away for the status page
+                self._maybe_arp_nudge(force=True)
+                self._publish_heartbeat()  # publish the new nudge age right away for the status page
 
             # A pending peer-ACK observation follows now (rationale + the
-            # dual-master window it closes: FollowPolicy.process_observed).
-            self._follow_policy.process_observed()
+            # dual-master window it closes: FollowPolicy.process_peer_ack).
+            self._follow_policy.process_peer_ack()
 
             # Link-return fast path: only while UNBOUND (and not the passive-backup
             # hold, which cannot act on it), poll carrier every few seconds; a
             # down->up edge means the WAN just came back, so stop waiting and let
             # _maintain_step re-DORA immediately (the bound path skips this).
             if poll_link and self._dhcp.binding.yiaddr is None and time.monotonic() >= next_link_poll:
-                next_link_poll = time.monotonic() + LINK_POLL_STEP
+                next_link_poll = time.monotonic() + LINK_POLL_INTERVAL
                 if self._take_link_return():
                     self._link.returned = True
                     return not self._signals.stopping
@@ -690,18 +692,18 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         renew. Pass an already-probed role to skip the ifconfig; pulse=False skips
         the "lease healthy" line (the REBIND loop's lease is not healthy). Returns
         the role, so a caller can stop transmitting on a demotion."""
-        self._hb()
-        self._follow_policy.watchdog()   # re-drive a follow whose apply stalled
+        self._publish_heartbeat()
+        self._follow_policy.redrive_stalled_follow()  # re-drive a follow whose apply stalled
 
         # One CARP-role probe per tick, shared by the role poll, the route
         # reconcile (both via _role_tick) and the nudge below.
         master = self._role_tick(master)
         if pulse:
-            self._maybe_pulse()   # ~1/h "lease healthy", after the role poll: silent on a backup
-        self._arp_nudge(master=master)
+            self._maybe_log_pulse()  # ~1/h "lease healthy", after the role poll: silent on a backup
+        self._maybe_arp_nudge(master=master)
         return master
 
-    def _maybe_pulse(self):
+    def _maybe_log_pulse(self):
         """A throttled (~1/h) 'lease healthy' INFO. A keeper holding a steady lease
         logs nothing at INFO between renews (routine renews are DEBUG), so this
         periodic line shows it is alive without per-tick spam. Silent on a backup,
@@ -709,9 +711,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         held = self._held_address()
         if not held:
             return
-        ok, _ = self._pulse.take()
+        ok, _ = self._pulse_log.take()
         if ok:
-            LOG.info("lease healthy: %s on %s (lease %ss)", held, self._cfg.iface, self._dhcp.binding.lease_secs)
+            LOG.info("lease healthy: %s on %s (lease %ss)", held, self._cfg.iface, self._dhcp.binding.lease_time)
 
     def run(self):
         """The daemon main loop: capture up, then maintain the lease until
@@ -725,8 +727,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # Start the packet capture, retrying forever: a keeper must self-heal, not
         # die, if the interface is briefly unavailable at startup.
         while not self._signals.stopping and not self._capture.start():
-            LOG.warning("capture start failed -- retrying in %ds", CAPTURE_RETRY)
-            self._sleep_unless_stopped(CAPTURE_RETRY)
+            LOG.warning("capture start failed -- retrying in %ds", CAPTURE_RETRY_DELAY)
+            self._sleep_unless_stopped(CAPTURE_RETRY_DELAY)
 
         # eth-src matters for L2 debugging but only when it differs from the chaddr.
         ethsrc = f", eth-src {self._cfg.eth_src}" if self._cfg.eth_src != self._cfg.chaddr else ""
@@ -758,7 +760,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             except Exception:  # pylint: disable=broad-exception-caught
                 LOG.exception("unexpected error in main loop -- recovering")
                 try:
-                    self._hb()
+                    self._publish_heartbeat()
                 except Exception:  # pylint: disable=broad-exception-caught
                     # write_heartbeat logs its own OSError: what reaches here is a bug in
                     # building the line, logged once per pass like the error above.
@@ -782,16 +784,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         the entry point reaching into private attributes. A configuration error
         (already logged) sends nothing."""
         if self._config_error is not None:
-            return ExitCode.CONFIG
+            return ExitCode.CONFIG_ERROR
         if not self._capture.start():
-            return ExitCode.BACKEND
+            return ExitCode.CAPTURE_UNAVAILABLE
         time.sleep(CAPTURE_WARMUP)
         ok = self._dhcp.dora(self._follow_policy.target)
         LOG.info("DHCP claim %s -> %s", self._cfg.chaddr, self._dhcp.binding.yiaddr if ok else "FAIL")
         if ok:
             self._dhcp.release()
         self._capture.stop()
-        return ExitCode.OK if ok else ExitCode.FAILED
+        return ExitCode.OK if ok else ExitCode.NOT_BOUND
 
     def _passive_backup_step(self):
         """A CARP backup transmits nothing on the WAN: its own DHCP renewals would
@@ -799,7 +801,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         flap the master's return path. So it just holds whatever binding it has and
         does the same steady upkeep as a master waiting out T1 (heartbeat, role
         poll, default route + backup egress, and follow convergence via the sleep's
-        process_observed, which needs a kept binding), minus the renew. On promotion the sleep breaks and the
+        process_peer_ack, which needs a kept binding), minus the renew. On promotion the sleep breaks and the
         _maintain_step gate reopens: a backup still keeping the binding from an
         earlier spell as master (the takeover hint, not reported as held; see
         _held_address) routes at once, a lease-less one after a single DORA.
@@ -809,15 +811,15 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         unknown here (see DhcpClient.deadlines)."""
         self._dhcp.binding.acquired_at = None
         self._maintenance_tick(master=False)
-        self._wait_and_serve(HEARTBEAT_REFRESH, poll_link=False)
+        self._wait_and_serve(HEARTBEAT_REFRESH_INTERVAL, poll_link=False)
 
-    def _config_error_step(self, role):
+    def _config_error_step(self, master):
         """A keeper with a configuration error sends no DHCP, on either node: it
         keeps only its upkeep (the heartbeat with the cfgerr token, the CARP role,
         the default route), so the banner shows the cause. It holds no lease, so a
         master withdraws its default as on any lost lease."""
-        self._maintenance_tick(master=role)
-        self._wait_and_serve(HEARTBEAT_REFRESH, poll_link=False)
+        self._maintenance_tick(master=master)
+        self._wait_and_serve(HEARTBEAT_REFRESH_INTERVAL, poll_link=False)
 
     def _maintain_step(self):
         """One iteration of the maintain loop. Returns to run() (which loops again)
@@ -830,7 +832,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # `probed` is the raw reading (None on a glitch); `role` substitutes the last
         # known role for it.
         probed = self._probe_carp_master()
-        role = probed if probed is not None else self._role.was_master
+        role = probed if probed is not None else self._role.last_known_master
 
         # Commit the role before dispatching, so a transition first seen at THIS gate
         # (a missed or coalesced SIGUSR2) is acted on now instead of being lost until
@@ -881,8 +883,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 # Before the wait, not after it: a node that cannot route stops
                 # advertising 0/0 as soon as the acquire fails, not a re-acquire backoff
                 # later (10-45 s, with +/-25% jitter).
-                self._reconcile_default_route(
-                    master=False, probe_for_backup=self._backup_reconciler.enabled)
+                self._reconcile_routes(
+                    master=False, reprobe_for_backup_egress=self._backup_reconciler.enabled)
 
             self._apply_unbound_wait(wait)
             return
@@ -893,7 +895,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # gateway, a NAK, an expiry), so this single reconcile tracks them all; only
         # the long blocking waits below (which do not return to the loop head) add
         # their own periodic reconcile.
-        self._reconcile_default_route(role)
+        self._reconcile_routes(role)
 
         # Wait out T1 and RENEW; on failure REBIND until T2, then expire (renewal.py).
         self._bound_lease_pass().run()
@@ -907,7 +909,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             maintenance_tick=self._maintenance_tick,
             role_tick=self._role_tick,
             lease_facts=self._lease_facts,
-            lease_extended=self._on_lease_extended))
+            on_lease_extended=self._on_lease_extended))
 
     def _wait_for_link_return(self, secs):
         """Sleep up to secs while UNBOUND, watching for the WAN carrier to
@@ -918,7 +920,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         self._wait_and_serve(secs)
         if self._link.returned:
             LOG.info("WAN link returned while unbound -- re-acquiring now")
-            self.redora_backoff = REDORA_MIN
+            self._redora_backoff = REDORA_BACKOFF_MIN
             return True
         return False
 
@@ -928,7 +930,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         attempt (an _UnboundWait or None); the caller runs it with
         _apply_unbound_wait after it has withdrawn the default of a node left unbound."""
         self._ensure_capture()  # a dead capture would silently fail every DORA
-        self._hb()  # active but not holding yet -> publish bound=-
+        self._publish_heartbeat()  # active but not holding yet -> publish bound=-
 
         # (The default-route withdraw for the unbound state is in _maintain_step,
         # after this attempt and before its wait.)
@@ -944,23 +946,23 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 LOG.info("no carrier on %s -- waiting for the link before the DHCP acquire",
                          self._cfg.iface)
             self._link.up = False
-            return _UnboundWait.HOLD
+            return _UnboundWait.CARRIER_WAIT
 
         binding = self._dhcp.binding
         if self._dhcp.acquire(self._follow_policy.target):
             self._link.up = True   # a completed DORA proves carrier
             LOG.info("DHCP BOUND %s (lease=%ss, expires ~%s, server=%s, gw=%s, mask=%s)",
-                     binding.yiaddr, binding.lease_secs, clock_at(self._dhcp.seconds_to_deadlines()[2]),
+                     binding.yiaddr, binding.lease_time, clock_at(self._dhcp.seconds_to_deadlines()[2]),
                      binding.server_id, binding.lease_router or "?",
-                     f"/{binding.mask_bits}" if binding.mask_bits else "none")
-            self._hb()
-            self._arp_nudge(force=True)
+                     f"/{binding.last_mask_bits}" if binding.last_mask_bits else "none")
+            self._publish_heartbeat()
+            self._maybe_arp_nudge(force=True)
 
             # A fresh DORA supersedes a pending "renew asap" (e.g. a promotion that landed while
             # unbound): clear it first; the network check may re-arm it to confirm a change.
             self._role.cancel_renew()
-            self._follow_policy.reconcile_network(Phase.DORA, binding.ack_bits, binding.ack_router)
-            self.redora_backoff = REDORA_MIN
+            self._follow_policy.reconcile_network(Phase.DORA, binding.ack_mask_bits, binding.ack_router)
+            self._redora_backoff = REDORA_BACKOFF_MIN
 
             # Owning the default is the loop-head reconcile on the next _maintain_step
             # entry (now bound): _acquire_step returns straight to run(), which
@@ -972,16 +974,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # passive backup path.
         if self._signals.stopping or self._dhcp.ended_as_backup:
             return None
-        LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self.redora_backoff)
+        LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self._redora_backoff)
         return _UnboundWait.BACKOFF
 
     def _apply_unbound_wait(self, wait: "_UnboundWait | None") -> None:
-        """The wait _acquire_step asked for: the carrier hold (REDORA_MIN), or the jittered
-        re-DORA backoff, doubled up to REDORA_MAX unless the link-return fast path cut it
+        """The wait _acquire_step asked for: the carrier hold (REDORA_BACKOFF_MIN), or the jittered
+        re-DORA backoff, doubled up to REDORA_BACKOFF_MAX unless the link-return fast path cut it
         short. Both end early when the carrier comes back."""
-        if wait is _UnboundWait.HOLD:
-            self._wait_for_link_return(REDORA_MIN)
+        if wait is _UnboundWait.CARRIER_WAIT:
+            self._wait_for_link_return(REDORA_BACKOFF_MIN)
         elif wait is _UnboundWait.BACKOFF:
-            carrier_returned = self._wait_for_link_return(jittered(self.redora_backoff))
+            carrier_returned = self._wait_for_link_return(jittered(self._redora_backoff))
             if not carrier_returned:
-                self.redora_backoff = min(self.redora_backoff * 2, REDORA_MAX)
+                self._redora_backoff = min(self._redora_backoff * 2, REDORA_BACKOFF_MAX)

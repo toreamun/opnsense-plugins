@@ -80,7 +80,7 @@ def test_resync_request_fires_once_then_steady(lk, monkeypatch):
     # daemon (gate already elapsed) the next steady tick is a pure compare-and-confirm
     # -- not a second back-to-back re-assert.
     rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW)
-    rec._resync_gate._gate._deadline = 0.0  # simulate uptime > interval: the gate would be open
+    rec._resync_gate._periodic_gate._deadline = 0.0  # simulate uptime > interval: the gate would be open
     rec.request_resync()
     rec.reconcile(True, True, GW)
     assert RouteCommand.CHANGE in fake.verbs
@@ -107,7 +107,7 @@ def test_periodic_gate_resyncs_after_interval(lk, monkeypatch):
     # With no request, the self-advancing gate re-asserts once its interval elapses,
     # catching a flap that never moved the CARP role. Force the gate open.
     rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW)
-    rec._resync_gate._gate._deadline = 0.0  # pretend the interval has elapsed
+    rec._resync_gate._periodic_gate._deadline = 0.0  # pretend the interval has elapsed
     rec.reconcile(True, True, GW)
     assert RouteCommand.CHANGE in fake.verbs
 
@@ -214,26 +214,26 @@ def test_enforce_backup_absent_is_noop(lk, monkeypatch):
     assert fake.verbs == [RouteCommand.GET]  # nothing to withdraw
 
 
-@pytest.mark.parametrize("is_master, bound, gateway", [
+@pytest.mark.parametrize("master, bound, gateway", [
     (True, False, GW),        # master but no lease -- a sticky gateway lingers (MasterNoLease fail-stop)
     (True, True, "0.0.0.0"),  # master+bound but an unusable gateway it cannot honour
-    (True, True, None),       # bound but no router option -- sane_ipv4(None) must be handled, not raise
+    (True, True, None),       # bound but no router option -- plausible_host_ipv4(None) must be handled, not raise
     (None, False, None),      # unreadable role, unbound -- withdraw now, not after the strike tolerance
     (None, True, "0.0.0.0"),  # unreadable role, unusable gateway -- same immediate withdraw
 ])
-def test_reconcile_withdraws_existing_default(lk, monkeypatch, is_master, bound, gateway):
+def test_reconcile_withdraws_existing_default(lk, monkeypatch, master, bound, gateway):
     # Every one of these states cannot back a default, so an existing one is withdrawn.
     # The two unreadable-role rows withdraw immediately (the strike tolerance is reserved
     # for a bound node that might still legitimately be master).
     rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW)
-    rec.reconcile(is_master, bound, gateway)
+    rec.reconcile(master, bound, gateway)
     assert fake.gw is None and RouteCommand.DELETE in fake.verbs
 
 
 # ---- unreadable role: fail-safe install, fail-closed withdraw ----
 
 def test_unreadable_role_never_installs(lk, monkeypatch):
-    rec, fake = _rec(lk, monkeypatch, "enforce", unreadable_role_strikes=3)
+    rec, fake = _rec(lk, monkeypatch, "enforce", unreadable_role_strike_limit=3)
     for _ in range(10):
         rec.reconcile(None, True, GW)
     assert fake.gw is None
@@ -241,7 +241,7 @@ def test_unreadable_role_never_installs(lk, monkeypatch):
 
 
 def test_unreadable_role_withdraws_after_strike_limit(lk, monkeypatch):
-    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW, unreadable_role_strikes=3)
+    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW, unreadable_role_strike_limit=3)
     rec.reconcile(None, True, GW)
     rec.reconcile(None, True, GW)
     assert fake.gw == GW              # held for the first strike_limit-1 checks
@@ -253,7 +253,7 @@ def test_unreadable_role_withdraws_after_strike_limit(lk, monkeypatch):
 
 
 def test_definite_role_resets_strikes(lk, monkeypatch):
-    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW, unreadable_role_strikes=3)
+    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW, unreadable_role_strike_limit=3)
     rec.reconcile(None, True, GW)
     rec.reconcile(None, True, GW)
     rec.reconcile(True, True, GW)     # definite read resets the counter
@@ -264,7 +264,7 @@ def test_definite_role_resets_strikes(lk, monkeypatch):
 def test_unreadable_role_warns_once_per_episode_and_rearms(lk, monkeypatch, caplog):
     # the fail-closed warning fires once per unreadable EPISODE (not per tick, and
     # not once ever): a definite read re-arms it so a later episode warns again.
-    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW, unreadable_role_strikes=2)
+    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW, unreadable_role_strike_limit=2)
     with caplog.at_level("WARNING", logger="lease-keeper"):
         for _ in range(5):            # first episode, well past the strike limit
             rec.reconcile(None, True, GW)
@@ -279,12 +279,12 @@ def test_unreadable_role_warns_once_per_episode_and_rearms(lk, monkeypatch, capl
 
 
 def test_unreadable_warning_deferred_until_a_default_is_present(lk, monkeypatch, caplog):
-    # Regression for the UnreadableRole extraction: the fail-closed warning must not
+    # Regression for the UnreadableRoleStrikes extraction: the fail-closed warning must not
     # be swallowed by a strike-limit tick that cannot act. If the FIB default reads as
     # None exactly when the limit is crossed (a transient route-get failure, or no
     # default yet), the warn-once stays for the tick that actually withdraws. Starts
     # with NO default, so have is None at the limit-hit tick.
-    rec, fake = _rec(lk, monkeypatch, "enforce", unreadable_role_strikes=2)
+    rec, fake = _rec(lk, monkeypatch, "enforce", unreadable_role_strike_limit=2)
     with caplog.at_level("WARNING", logger="lease-keeper"):
         rec.reconcile(None, True, GW)   # strike 1
         rec.reconcile(None, True, GW)   # strike 2 -> limit, but have is None -> cannot act
@@ -343,7 +343,7 @@ def test_a_broken_liveness_probe_is_logged_with_its_traceback(lk, monkeypatch, c
 
 def test_empty_table_reads_as_no_default(lk, monkeypatch):
     rec, fake = _rec(lk, monkeypatch, "enforce")
-    assert rec._fib_default_gateway() is None  # returncode 1 -> None, not a raise
+    assert rec._read_fib_default_gateway() is None  # returncode 1 -> None, not a raise
     assert fake.verbs == [RouteCommand.GET]
 
 
@@ -353,7 +353,7 @@ def test_get_without_gateway_line_reads_absent(lk, monkeypatch):
     monkeypatch.setattr(lk.subprocess, "run", lambda *a, **k: types.SimpleNamespace(
         returncode=0, stdout="   interface: pppoe0\n   flags: <UP>\n", stderr=""))
     rec = lk.DefaultRouteReconciler(mode="enforce")
-    assert rec._fib_default_gateway() is None
+    assert rec._read_fib_default_gateway() is None
 
 
 def test_get_failure_reads_absent_quietly(lk, monkeypatch, caplog):
@@ -364,7 +364,7 @@ def test_get_failure_reads_absent_quietly(lk, monkeypatch, caplog):
         returncode=1, stdout="", stderr="route: not in table"))
     rec = lk.DefaultRouteReconciler(mode="enforce")
     with caplog.at_level("WARNING", logger="lease-keeper"):
-        assert rec._fib_default_gateway() is None
+        assert rec._read_fib_default_gateway() is None
     assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
 
 
@@ -373,7 +373,7 @@ def test_run_swallows_subprocess_exception(lk, monkeypatch):
         raise OSError("route binary missing")
     monkeypatch.setattr(lk.subprocess, "run", boom)
     rec = lk.DefaultRouteReconciler(mode="enforce")
-    assert rec._fib_default_gateway() is None
+    assert rec._read_fib_default_gateway() is None
     rec.reconcile(True, True, GW)  # must not raise out of the maintain loop
 
 
@@ -420,7 +420,7 @@ def test_strenum_coerce(  # pylint: disable=too-many-arguments,too-many-position
 
 def test_strike_limit_must_be_positive(lk):
     with pytest.raises(ValueError):
-        lk.DefaultRouteReconciler(mode="enforce", unreadable_role_strikes=0)
+        lk.DefaultRouteReconciler(mode="enforce", unreadable_role_strike_limit=0)
 
 
 # ---- a bogus / rogue option-3 gateway is never installed ----

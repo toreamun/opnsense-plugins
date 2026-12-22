@@ -14,11 +14,11 @@ def test_arp_nudge_component_direct(lk):
     sent = []
     capture = types.SimpleNamespace(send_arp_request=lambda *a: sent.append(a))
     n = lk.ArpNudge(capture, CHADDR_STR, 1, lambda: role["master"])
-    assert n.interval == lk.ARP_NUDGE_MIN     # floored: a typo cannot flood the segment
-    assert n.last_reply == 0.0
+    assert n.interval == lk.ARP_NUDGE_INTERVAL_MIN  # floored: a typo cannot flood the segment
+    assert n.last_reply_at == 0.0
 
     n.maybe_nudge("100.64.4.7", "100.64.4.1")
-    first = n.last_nudge
+    first = n.last_nudge_at
     assert first > 0   # master + due -> sent
 
     # the who-has goes out from (chaddr, leased IP) toward the gateway
@@ -26,14 +26,14 @@ def test_arp_nudge_component_direct(lk):
 
     role["master"] = False
     n.maybe_nudge("100.64.4.7", "100.64.4.1", force=True)
-    assert n.last_nudge == first   # backup: never nudge, even forced
+    assert n.last_nudge_at == first  # backup: never nudge, even forced
 
 
 def test_nudge_off_by_default(lk):
     keeper = _keeper(lk)
     assert keeper._nudge.interval == 0
-    keeper._arp_nudge(force=True)   # must be a no-op, not an error
-    assert keeper._nudge.last_nudge == 0.0
+    keeper._maybe_arp_nudge(force=True)  # must be a no-op, not an error
+    assert keeper._nudge.last_nudge_at == 0.0
 
 
 def test_maybe_nudge_uses_supplied_master_skipping_probe(lk):
@@ -48,58 +48,58 @@ def test_maybe_nudge_uses_supplied_master_skipping_probe(lk):
     n.maybe_nudge("100.64.4.7", "100.64.4.1", master=True)   # supplied True wins over the (False) hook
     assert sent and not probed          # sent, and the hook was never called
 
-    n.last_nudge = 0.0
+    n.last_nudge_at = 0.0
     n.maybe_nudge("100.64.4.7", "100.64.4.1", master=None)   # probe-failed value -> no nudge, still no hook
     assert len(sent) == 1 and not probed
 
 
 def test_nudge_interval_floor(lk):
-    keeper = _keeper(lk, arp_nudge=1)
-    assert keeper._nudge.interval == lk.ARP_NUDGE_MIN
+    keeper = _keeper(lk, arp_nudge_interval=1)
+    assert keeper._nudge.interval == lk.ARP_NUDGE_INTERVAL_MIN
 
 
 def test_nudge_respects_interval_and_force(lk):
     keeper = _nudge_keeper(lk)
-    keeper._arp_nudge()
-    first = keeper._nudge.last_nudge
+    keeper._maybe_arp_nudge()
+    first = keeper._nudge.last_nudge_at
     assert first > 0
-    keeper._arp_nudge()   # within the interval -> skipped
-    assert keeper._nudge.last_nudge == first
-    keeper._arp_nudge(force=True)   # forced (BOUND/RENEW/REBIND) -> sent
-    assert keeper._nudge.last_nudge > first
+    keeper._maybe_arp_nudge()  # within the interval -> skipped
+    assert keeper._nudge.last_nudge_at == first
+    keeper._maybe_arp_nudge(force=True)  # forced (BOUND/RENEW/REBIND) -> sent
+    assert keeper._nudge.last_nudge_at > first
 
 
 def test_nudge_requires_gateway_and_lease(lk):
     keeper = _nudge_keeper(lk)
     keeper._dhcp.binding.server_id = None   # no router option and no server_id -> no target
-    keeper._arp_nudge(force=True)
-    assert keeper._nudge.last_nudge == 0.0
+    keeper._maybe_arp_nudge(force=True)
+    assert keeper._nudge.last_nudge_at == 0.0
 
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = None   # not bound -> no source address
-    keeper._arp_nudge(force=True)
-    assert keeper._nudge.last_nudge == 0.0
+    keeper._maybe_arp_nudge(force=True)
+    assert keeper._nudge.last_nudge_at == 0.0
 
 
 def test_nudge_works_from_router_option_alone(lk):
     keeper = _nudge_keeper(lk)
     keeper._dhcp.binding.server_id = None
     keeper._dhcp.binding.last_router = "100.64.4.254"   # DHCP option 3 alone is a valid target
-    keeper._arp_nudge(force=True)
-    assert keeper._nudge.last_nudge > 0
+    keeper._maybe_arp_nudge(force=True)
+    assert keeper._nudge.last_nudge_at > 0
 
 
 def test_nudge_gated_to_carp_master(lk):
     keeper = _nudge_keeper(lk, vhid=199)
     keeper._probe_carp_master = lambda: False
-    keeper._arp_nudge(force=True)
-    assert keeper._nudge.last_nudge == 0.0   # never nudge from a CARP backup
+    keeper._maybe_arp_nudge(force=True)
+    assert keeper._nudge.last_nudge_at == 0.0  # never nudge from a CARP backup
 
 
 def test_probe_failure_skips_nudge(lk, monkeypatch):
     # A failed probe reports None, and the nudge fails closed on anything but
     # a confirmed MASTER.
-    keeper = _keeper(lk, vhid=199, arp_nudge=240)
+    keeper = _keeper(lk, vhid=199, arp_nudge_interval=240)
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     keeper._dhcp.binding.server_id = "100.64.4.1"
 
@@ -107,18 +107,18 @@ def test_probe_failure_skips_nudge(lk, monkeypatch):
         raise OSError("ifconfig unavailable")
     monkeypatch.setattr(lk.subprocess, "run", boom)
     assert keeper._probe_carp_master() is None
-    keeper._arp_nudge(force=True)
-    assert keeper._nudge.last_nudge == 0.0
+    keeper._maybe_arp_nudge(force=True)
+    assert keeper._nudge.last_nudge_at == 0.0
 
 
 def test_master_transition_renews_even_with_nudge_off(lk):
-    keeper = _nudge_keeper(lk, arp_nudge=0, vhid=199)
+    keeper = _nudge_keeper(lk, arp_nudge_interval=0, vhid=199)
     states = iter([False, True])
     keeper._probe_carp_master = lambda: next(states)
     keeper._role.poll()
     keeper._role.poll()
-    assert keeper._role._renew_asap is True    # the early renew is not tied to the nudge
-    assert keeper._nudge.last_nudge == 0.0     # but no nudge was sent
+    assert keeper._role._early_renew_armed is True  # the early renew is not tied to the nudge
+    assert keeper._nudge.last_nudge_at == 0.0  # but no nudge was sent
 
 
 @pytest.mark.real_time   # waits for a real wake-up, within a second
@@ -128,7 +128,7 @@ def test_sigusr1_flag_services_nudge_within_a_second(lk, caplog):
     with caplog.at_level("INFO", logger="lease-keeper"):
         keeper._wait_and_serve(1)
     assert keeper._signals.take_nudge() is False   # loop already drained it
-    assert keeper._nudge.last_nudge > 0
+    assert keeper._nudge.last_nudge_at > 0
 
     # Operator-triggered nudges must be visible in the log (the README says so).
     assert any("manual ARP nudge" in r.getMessage() for r in caplog.records)
@@ -138,8 +138,8 @@ def test_nudge_missing_gateway_warns_once(lk, caplog):
     keeper = _nudge_keeper(lk)
     keeper._dhcp.binding.server_id = None   # enabled + bound, but no target
     with caplog.at_level("WARNING", logger="lease-keeper"):
-        keeper._arp_nudge(force=True)
-        keeper._arp_nudge(force=True)
+        keeper._maybe_arp_nudge(force=True)
+        keeper._maybe_arp_nudge(force=True)
     warnings = [r for r in caplog.records if "no gateway known" in r.getMessage()]
     assert len(warnings) == 1        # warned, but only once
 
@@ -149,11 +149,11 @@ def test_passive_backup_sends_no_nudge(lk, monkeypatch):
     # backup nudges nothing. An ARP nudge is a gratuitous ARP from the shared vMAC
     # -- the exact transmit this change removes -- so the backup role gate must
     # suppress it even with the nudge feature enabled.
-    k = _nudge_keeper(lk, arp_nudge=240)
+    k = _nudge_keeper(lk, arp_nudge_interval=240)
     sends = []
     monkeypatch.setattr(k._nudge._capture, "send_arp_request", lambda *a, **kw: sends.append(a))
     monkeypatch.setattr(k, "_wait_and_serve", lambda *a, **kw: True)
-    monkeypatch.setattr(k, "_reconcile_default_route", lambda *a, **kw: None)
+    monkeypatch.setattr(k, "_reconcile_routes", lambda *a, **kw: None)
 
     k._passive_backup_step()
     assert not sends
@@ -184,11 +184,11 @@ def test_rebind_loop_sends_no_nudge_after_a_demotion(lk, monkeypatch):
 
 def _nudge(lk, send):
     capture = types.SimpleNamespace(send_arp_request=send)
-    return lk.ArpNudge(capture, CHADDR_STR, lk.ARP_NUDGE_MIN, lambda: True)
+    return lk.ArpNudge(capture, CHADDR_STR, lk.ARP_NUDGE_INTERVAL_MIN, lambda: True)
 
 
 def test_nudge_send_failure_warns_are_throttled(lk, monkeypatch, caplog):
-    # a persistently failing send warns at most once per NUDGE_FAIL_LOG_INTERVAL
+    # a persistently failing send warns at most once per POLICY_PROBLEM_LOG_INTERVAL
     # (not per tick, not latched-silent-forever), and re-fires once the window
     # passes so the fault stays visible.
     def boom(*_a):
@@ -199,11 +199,11 @@ def test_nudge_send_failure_warns_are_throttled(lk, monkeypatch, caplog):
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
         n.maybe_nudge("100.64.4.7", "100.64.4.1")         # first failure -> WARNING
-        n.last_nudge = 0.0
+        n.last_nudge_at = 0.0
         n.maybe_nudge("100.64.4.7", "100.64.4.1")         # within the window -> throttled
         assert len([r for r in caplog.records if "ARP nudge failed" in r.getMessage()]) == 1
-        now["t"] += lk.NUDGE_FAIL_LOG_INTERVAL + 1
-        n.last_nudge = 0.0
+        now["t"] += lk.POLICY_PROBLEM_LOG_INTERVAL + 1
+        n.last_nudge_at = 0.0
         n.maybe_nudge("100.64.4.7", "100.64.4.1")         # window passed -> warns again
 
     assert len([r for r in caplog.records if "ARP nudge failed" in r.getMessage()]) == 2

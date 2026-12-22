@@ -36,7 +36,7 @@ def _status_alive(path):
 
 
 def _dhclient_alive(path, monkeypatch):
-    monkeypatch.setattr(vm, "_DHCLIENT_PID", path.replace("vtnet0", "{}"))
+    monkeypatch.setattr(vm, "_DHCLIENT_PIDFILE", path.replace("vtnet0", "{}"))
     return vm._dhclient_running("vtnet0")   # pylint: disable=protected-access
 
 

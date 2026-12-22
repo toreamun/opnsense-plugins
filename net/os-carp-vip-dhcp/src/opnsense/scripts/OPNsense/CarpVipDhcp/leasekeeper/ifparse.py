@@ -19,7 +19,7 @@ from enum import StrEnum
 # "149x" / "149-foo" (a bare \b would still accept a trailing non-word char like '-').
 _CARP_LINE = re.compile(r"carp:\s+(\S+)\s+vhid\s+(\d+)(?!\S)")
 _STATUS_ACTIVE = "status: active"    # carrier up
-_STATUS_ANY = "status: "             # a status line is present at all (up or down)
+_STATUS_PREFIX = "status: "          # a status line is present at all (up or down)
 
 
 class CarpRole(StrEnum):
@@ -57,17 +57,17 @@ def carrier_up(ifconfig_text):
         return None
     if _STATUS_ACTIVE in ifconfig_text:
         return True
-    if _STATUS_ANY in ifconfig_text:
+    if _STATUS_PREFIX in ifconfig_text:
         return False
     return None
 
 
-def iface_ipv4(ifconfig_text):
+def iface_ipv4_cidr(ifconfig_text):
     """(address, bits) of the first IPv4 in `ifconfig -f inet:cidr <iface> inet`
     text ('inet A.B.C.D/NN ...'), or None when the text is missing or has no valid inet
     address with a prefix length.
 
-    The caller (syscmd.iface_inet) always requests `-f inet:cidr`,
+    The caller (syscmd.iface_ipv4) always requests `-f inet:cidr`,
     so the address carries its prefix length inline -- no hex netmask (0xMMMMMMMM) to
     convert. Text without a /NN (an ifconfig that did not honour -f) returns None, and
     the caller defers."""

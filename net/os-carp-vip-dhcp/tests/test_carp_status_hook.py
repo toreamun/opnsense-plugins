@@ -86,7 +86,7 @@ def test_no_keeper_conf_is_eligible(tmp_path):
 
 
 def test_a_keeper_without_fail_over_on_loss_never_demotes(tmp_path):
-    assert _run(tmp_path, _record(demote="0")) == 0                       # no heartbeat at all
+    assert _run(tmp_path, _record(demote="0")) == 0                   # no heartbeat at all
 
 
 def test_a_master_that_holds_its_lease_is_eligible(tmp_path):
@@ -130,7 +130,7 @@ def test_a_heartbeat_an_hour_old_demotes(tmp_path):
 
 def test_one_failed_keeper_among_several_demotes(tmp_path):
     conf = _record() + _record(request="100.64.4.8")
-    assert _run(tmp_path, conf, BOUND_MASTER) == 1                        # the second has none
+    assert _run(tmp_path, conf, BOUND_MASTER) == 1                    # the second has none
 
 
 @pytest.mark.parametrize("hb,code", [

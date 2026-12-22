@@ -26,13 +26,13 @@ def _client(lk, id_opts=None, on_changed=None, min_lease_time=0, is_backup=None)
                           ensure_capture=lambda: None,
                           on_changed_address=on_changed or (lambda *a: False)))
     c.sent = []
-    c._send_dhcp = lambda mtype, extra, ciaddr="0.0.0.0", **_kw: c.sent.append((mtype, extra, ciaddr))
+    c._send_expecting_reply = lambda mtype, extra, ciaddr="0.0.0.0", **_kw: c.sent.append((mtype, extra, ciaddr))
     return c
 
 
 def _keeper(lk, **kw):
     """A Keeper on the canonical test identity (iface/vMAC/VIP), hbfile off."""
-    kw.setdefault("hbfile", None)
+    kw.setdefault("heartbeat_path", None)
     return lk.Keeper("eth0", CHADDR_STR, "100.64.4.7", **kw)
 
 
@@ -44,7 +44,7 @@ def _ifc(monkeypatch, lk, text):
 
 def _follow_keeper(lk, tmp_path, **kw):
     keeper = _keeper(lk, follow_enabled=True, **kw)
-    keeper._follow_policy._state_file = str(tmp_path / "follow_state")
+    keeper._follow_policy._follow_time_file = str(tmp_path / "follow_state")
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
     keeper.fired = []
@@ -101,7 +101,7 @@ class _FakeCapture:
     def stop(self):
         pass
 
-    def alive(self):
+    def is_alive(self):
         return True
 
     def send_arp_request(self, *_a):
@@ -111,8 +111,8 @@ class _FakeCapture:
         pass
 
 
-def _nudge_keeper(lk, arp_nudge=240, hbfile=None, **kwargs):
-    keeper = _keeper(lk, hbfile=hbfile, arp_nudge=arp_nudge, **kwargs)
+def _nudge_keeper(lk, arp_nudge_interval=240, heartbeat_path=None, **kwargs):
+    keeper = _keeper(lk, heartbeat_path=heartbeat_path, arp_nudge_interval=arp_nudge_interval, **kwargs)
 
     # No-op send so the nudge succeeds without a real bpf fd. The ArpNudge holds its own
     # capture reference (bound at construction), so swap both.
@@ -136,8 +136,8 @@ class _RecordingReconciler:
         self.calls = []
         self.resync_requests = 0
 
-    def reconcile(self, is_master, bound, gateway):
-        self.calls.append((is_master, bound, gateway))
+    def reconcile(self, master, bound, gateway):
+        self.calls.append((master, bound, gateway))
 
     def request_resync(self):
         self.resync_requests += 1
@@ -147,8 +147,8 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
     # A master whose T1 RENEW fails and whose every REBIND goes unanswered (an ISP
     # that ignores them, #128), driven through the real loop on a fake clock that
     # moves for the sleeps AND for each unanswered exchange (RENEW_ATTEMPTS x
-    # RENEW_TIMEOUT), as on a real line. Jitter off, so the cadence is exact.
-    k = _nudge_keeper(lk, arp_nudge=30, vhid=254, default_route_mode="off")
+    # RENEW_REPLY_TIMEOUT), as on a real line. Jitter off, so the cadence is exact.
+    k = _nudge_keeper(lk, arp_nudge_interval=30, vhid=254, default_route_mode="off")
     clock = {"now": 1_000_000.0}
     monkeypatch.setattr(time, "time", lambda: clock["now"])
     monkeypatch.setattr(time, "monotonic", lambda: clock["now"])
@@ -165,11 +165,11 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
     def renew(rebind=False):
         if rebind:
             rebinds.append(clock["now"])
-        clock["now"] += lk.RENEW_ATTEMPTS * lk.RENEW_TIMEOUT   # no answer to any attempt
+        clock["now"] += lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT  # no answer to any attempt
         return False
     monkeypatch.setattr(k, "_wait_and_serve", sleep)
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _secs: True)   # T1 reached
-    monkeypatch.setattr(k._dhcp, "timing", lambda: (0, window, "test"))
+    monkeypatch.setattr(k._dhcp, "renewal_times", lambda: (0, window, "test"))
     monkeypatch.setattr(k._dhcp, "renew", renew)
     return k, clock, sends, rebinds
 
@@ -187,7 +187,7 @@ def _unanswered_client(lk, monkeypatch, roles):
     roles = list(roles)
     c = _client(lk, is_backup=lambda: (roles.pop(0) if len(roles) > 1 else roles[0]) is False)
     sent = []
-    monkeypatch.setattr(c, "_send_dhcp", lambda mtype, *_a, **_kw: sent.append(mtype))
+    monkeypatch.setattr(c, "_send_expecting_reply", lambda mtype, *_a, **_kw: sent.append(mtype))
     monkeypatch.setattr(c, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
     no_pauses(monkeypatch, lk)
     return c, sent
@@ -201,8 +201,8 @@ def _answering_client(lk, monkeypatch, answers, **kw):
     """A client whose every send is answered at once by the next reply in `answers`
     (None = silence), through the real _wait_for_dhcp_reply; timeouts and backoff
     shortened so a full DORA runs in well under a second."""
-    monkeypatch.setattr("leasekeeper.dhcpclient.REPLY_TIMEOUT", 0.05)
-    monkeypatch.setattr("leasekeeper.dhcpclient.RENEW_TIMEOUT", 0.05)
+    monkeypatch.setattr("leasekeeper.dhcpclient.ACQUIRE_REPLY_TIMEOUT", 0.05)
+    monkeypatch.setattr("leasekeeper.dhcpclient.RENEW_REPLY_TIMEOUT", 0.05)
     no_pauses(monkeypatch, lk)
 
     c = _client(lk, **kw)
@@ -213,7 +213,7 @@ def _answering_client(lk, monkeypatch, answers, **kw):
         rx = next(replies, None)
         if rx is not None:
             c.feed(rx)
-    c._send_dhcp = send
+    c._send_expecting_reply = send
     return c
 
 
@@ -231,11 +231,11 @@ class _RecordingVmac:
         self.order = order if order is not None else []
         self.enabled = True
 
-    def reconcile(self, is_master):
-        self.order.append(("vmac", is_master))
+    def reconcile(self, master):
+        self.order.append(("vmac", master))
 
-    def teardown_unless_master(self, probe, *, leftover=False):
-        self.order.append(("teardown", probe(), leftover))
+    def teardown_unless_master(self, probe, *, remove_leftover=False):
+        self.order.append(("teardown", probe(), remove_leftover))
 
     def status(self):
         return "built"
@@ -287,7 +287,7 @@ class _ScriptedEvent:
 
 
 def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
-    """A DhcpClient whose own _send_dhcp runs and whose frames are encoded by the real
+    """A DhcpClient whose own _send_expecting_reply runs and whose frames are encoded by the real
     capture backend and kept in c.frames (c.kinds has each message type). Reply waits
     come from `replies`, in order; a wait with no reply left, or a None, takes its whole
     timeout on the fake clock. real_wait: the client's own reply wait runs instead, on a
@@ -300,8 +300,8 @@ def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
     c.frames, c.kinds, c.replies = [], [], list(replies)
     capture._write = c.frames.append
     c._capture = capture
-    del c._send_dhcp                       # _client's recorder; the class's method is back
-    send = c._send_dhcp
+    del c._send_expecting_reply            # _client's recorder; the class's method is back
+    send = c._send_expecting_reply
 
     def send_dhcp(mtype, extra, ciaddr="0.0.0.0", **kwargs):
         c.kinds.append(mtype)
@@ -312,7 +312,7 @@ def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
         if rx is None:
             clock["now"] += timeout
         return rx
-    c._send_dhcp = send_dhcp
+    c._send_expecting_reply = send_dhcp
     if real_wait:
         c._reply_ready = _ScriptedEvent(clock)
     else:
@@ -330,7 +330,7 @@ def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
     waits in order (none left, or a None: the wait takes its whole timeout). Each
     maintenance tick takes `tick` seconds, as the ifconfig and route checks do on a
     real node."""
-    k = _nudge_keeper(lk, arp_nudge=30, vhid=254, default_route_mode="off")
+    k = _nudge_keeper(lk, arp_nudge_interval=30, vhid=254, default_route_mode="off")
     clock = _fake_clock(monkeypatch)
     no_jitter(monkeypatch)
     dhcp = k._dhcp
@@ -338,12 +338,12 @@ def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
     k.ack = _reply(lk, lk.ACK, "100.64.4.7", lease=lease)
     dhcp._capture = k._capture             # the no-op capture: the client's own send path runs
 
-    send = dhcp._send_dhcp
+    send = dhcp._send_expecting_reply
 
     def send_dhcp(*args, **kwargs):
         k.requests.append(clock["now"])
         send(*args, **kwargs)
-    dhcp._send_dhcp = send_dhcp
+    dhcp._send_expecting_reply = send_dhcp
 
     def wait(_want, timeout, *_a):
         rx = k.replies.pop(0) if k.replies else None
@@ -374,7 +374,7 @@ def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
     dhcp.binding.yiaddr = None
     k.t0 = clock["now"]
     k.replies.append(k.ack)
-    assert dhcp.reboot("100.64.4.7")
+    assert dhcp.init_reboot("100.64.4.7")
     clock["now"] += 2                      # the ACK took 2 s
     return k, clock
 

@@ -42,7 +42,7 @@ def test_parsers_read_the_real_ngctl_text():
     assert built is not None
     assert (built.type, built.hooks) == ("patch", {"out": ("vtnet0", "ether", "lower"),
                                                    "in": ("vtnet0", "ether", "upper")})
-    assert built.ids == {"out": "00000001", "in": "00000001"}
+    assert built.peer_ids == {"out": "00000001", "in": "00000001"}
 
     half = vm._parse_show(SHOW_HALF)
     assert half is not None
@@ -53,8 +53,8 @@ def test_parsers_read_the_real_ngctl_text():
     assert vm._parse_show("ngctl: send msg: No such file or directory") is None
 
     # getconfig prints decimal values in its own field order and drops zero fields.
-    assert vm._parse_config(GETCONFIG) == WANTED
-    assert vm._parse_config("Args:\t{ count=0 }") is None
+    assert vm._parse_getconfig(GETCONFIG) == WANTED
+    assert vm._parse_getconfig("Args:\t{ count=0 }") is None
     assert vm._parse_dropped(GETSTATS) == 0
     assert vm._parse_dropped("Args:\t{}") == 0
     assert vm._parse_dropped("Args:\t{ Received=9 Patched=7 Dropped=2 }") == 2
@@ -76,7 +76,7 @@ def test_patch_ops_of_any_mac_and_the_setconfig_text():
     assert vm._setconfig_arg(VMAC) == ("{ count=2 csum_flags=0 relative_offset=0 ops=[ { mode=1 "
                                        "value=0x00005e00 length=4 offset=6 } { mode=1 value=0x0195 "
                                        "length=2 offset=10 } ] }")
-    assert vm._parse_config(vm._setconfig_arg(VMAC)) == WANTED
+    assert vm._parse_getconfig(vm._setconfig_arg(VMAC)) == WANTED
 
 
 def test_node_names():
@@ -108,7 +108,7 @@ def test_off_is_inert(ng):
 
 def test_off_at_startup_removes_only_a_leftover_without_probing(ng):
     probed = []
-    _egress(enabled=False).teardown_unless_master(lambda: probed.append(1), leftover=True)
+    _egress(enabled=False).teardown_unless_master(lambda: probed.append(1), remove_leftover=True)
 
     # kldstat, then our name and the interface's hooks (an unnamed leftover): no mutation.
     assert ng.verbs() == ["show", "show"] and not ng.mutations() and not probed
@@ -116,7 +116,7 @@ def test_off_at_startup_removes_only_a_leftover_without_probing(ng):
 
     ng.add_patch(NODE, "vtnet0", config=WANTED)
     ng.calls.clear()
-    _egress(enabled=False).teardown_unless_master(lambda: probed.append(1), leftover=True)
+    _egress(enabled=False).teardown_unless_master(lambda: probed.append(1), remove_leftover=True)
     assert NODE not in ng.nodes and ng.nodes["vtnet0"].hooks == {} and not probed
     assert "shutdown" in ng.verbs()
 
@@ -289,7 +289,7 @@ def test_a_dhcp_wan_is_refused_on_both_roles_and_a_graph_removed(ng, monkeypatch
 
 
 def test_dhclient_running_reads_a_live_pid(tmp_path, monkeypatch):
-    monkeypatch.setattr(vm, "_DHCLIENT_PID", str(tmp_path / "dhclient.{}.pid"))
+    monkeypatch.setattr(vm, "_DHCLIENT_PIDFILE", str(tmp_path / "dhclient.{}.pid"))
     assert vm._dhclient_running("vtnet0") is False               # no pid file
     (tmp_path / "dhclient.vtnet0.pid").write_text(f"{os.getpid()}\n")
     assert vm._dhclient_running("vtnet0") is True                # a live process
@@ -567,7 +567,7 @@ def test_nothing_of_ours_clears_a_stale_marker_in_a_refused_state_and_when_off(m
     assert e.status() == "refused:dhcp-wan" and not marker.exists()
 
     marker.write_text("")
-    _egress(enabled=False).teardown_unless_master(lambda: True, leftover=True)
+    _egress(enabled=False).teardown_unless_master(lambda: True, remove_leftover=True)
     assert not marker.exists()
 
     marker.write_text("")
@@ -585,7 +585,7 @@ def test_an_unreadable_graph_keeps_the_marker(lk, monkeypatch, tmp_path):
     e = _egress()
 
     e.reconcile(True)                    # refused, and the hooks cannot be read
-    _egress(enabled=False).teardown_unless_master(lambda: True, leftover=True)
+    _egress(enabled=False).teardown_unless_master(lambda: True, remove_leftover=True)
     e.teardown_unless_master(lambda: False)
     assert marker.exists()
 
@@ -625,7 +625,7 @@ def test_a_confirmed_teardown_clears_the_marker_without_a_healthy_state(ng, monk
 
     ng.add_patch(NODE, "vtnet0", config=WANTED)
     marker.write_text("")
-    _egress(enabled=False).teardown_unless_master(lambda: True, leftover=True)   # off at startup
+    _egress(enabled=False).teardown_unless_master(lambda: True, remove_leftover=True)  # off at startup
     assert NODE not in ng.nodes and not marker.exists()
 
 
@@ -711,7 +711,7 @@ def test_a_failed_clear_does_not_hide_a_failed_set(lk, monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="lease-keeper"):
         e.reconcile(True)                                  # healthy: the clear fails, logged
         monkeypatch.setattr(vm, "_UNREMOVED_MARKER", "/nonexistent-dir/m.{}")
-        vm._set_marker(NODE, e._marker_logs.set)          # the set fails too, logged on its own
+        vm._set_marker(NODE, e._marker_logs.set_fail_log)  # the set fails too, logged on its own
 
     messages = [r.getMessage() for r in caplog.records]
     assert any("could not clear the marker" in m for m in messages)

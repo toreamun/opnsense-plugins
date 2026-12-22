@@ -88,7 +88,7 @@ def test_run_arms_timeout_and_captures_text(monkeypatch):
     monkeypatch.setattr(syscmd.subprocess, "run", capture)
     syscmd.run(["/sbin/route", "-n", "get", "default"])
     assert seen["cmd"] == ["/sbin/route", "-n", "get", "default"]
-    assert seen["kw"]["timeout"] == syscmd.SUBPROC_TIMEOUT
+    assert seen["kw"]["timeout"] == syscmd.COMMAND_TIMEOUT
     assert seen["kw"]["capture_output"] is True
     assert seen["kw"]["text"] is True
     assert seen["kw"]["check"] is False
@@ -175,9 +175,9 @@ def program_paths(src):
     (syscmd.inet_routes, ["/usr/bin/netstat", "-rn", "-f", "inet"],
      "Destination  Gateway  Flags  Netif\n0.0.0.0/1  192.0.2.1  UGS  vtnet0\n",
      {ipaddress.ip_network("0.0.0.0/1"): "192.0.2.1"}),
-    (lambda: syscmd.iface_inet("vtnet0"), ["/sbin/ifconfig", "-f", "inet:cidr", "vtnet0", "inet"],
+    (lambda: syscmd.iface_ipv4("vtnet0"), ["/sbin/ifconfig", "-f", "inet:cidr", "vtnet0", "inet"],
      "\tinet 192.0.2.88/24 broadcast 192.0.2.255\n", ("192.0.2.88", 24)),
-], ids=["route_get", "inet_routes", "iface_inet"])
+], ids=["route_get", "inet_routes", "iface_ipv4"])
 def test_a_reading_operation_parses_a_success_and_reads_any_failure_as_none(monkeypatch, call, argv, text, parsed):
     # A non-zero exit is unreadable even when it printed something: the callers tell
     # "unknown, defer" (None) from "read, nothing there" (an empty value).
@@ -252,7 +252,7 @@ def test_only_syscmd_builds_command_lines():
 
 
 def test_the_command_building_rule_sees_what_it_should():
-    src = ("from .syscmd import ROUTE, run, ifconfig, SUBPROC_TIMEOUT\n"
+    src = ("from .syscmd import ROUTE, run, ifconfig, COMMAND_TIMEOUT\n"
            "from leasekeeper.syscmd import spawn\n"
            "from .notsyscmd import run as other\n"
            "from .route import RouteCommand\n")

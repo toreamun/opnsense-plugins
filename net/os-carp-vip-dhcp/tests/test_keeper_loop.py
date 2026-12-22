@@ -818,4 +818,5 @@ def test_the_network_check_after_an_acquire_names_the_exchange_that_got_the_leas
     monkeypatch.setattr(keeper, "_iface_link_up", lambda: True)
     monkeypatch.setattr(keeper._follow_policy, "reconcile_network", lambda phase, *_args: phases.append(phase))
     keeper._acquire_step()
-    assert phases == [phase]
+    keeper._acquire_step()   # INIT-REBOOT is for the first acquire only
+    assert phases == [phase, "DORA"]

@@ -168,8 +168,8 @@ class NetConfig:
     """What the configuration says about the VIP's network (from keeper.conf):
     its prefix length and the one IPv4 gateway on its interface. None when the
     configuration does not tell (an older template, no single gateway, or another
-    keeper's VIP on the interface). A follow then falls back to the previous lease's
-    router, unless another keeper uses the interface (shared_iface): the gateway is
+    keeper's VIP on the interface). A follow then falls back to the last router
+    the ISP named, unless another keeper uses the interface (shared_iface): the gateway is
     that keeper's too, so it is left alone."""
     bits: int | None = None
     gateway: str | None = None
@@ -367,9 +367,9 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         """Compare a lease (its address, subnet mask as bits, opt 1, and router, opt 3)
         with the VIP's network; pure, no logging. Returns (ref_gw, move_gw, lease_bits,
         move_bits, problem). The reference is the configuration (NetConfig). Without a
-        configured gateway, the previous lease's router (old_router) is the only gateway
-        the plugin can show it owns, and no gateway moves on an interface another keeper uses too;
-        without a configured prefix the prefix moves only with the gateway, as before. A
+        configured gateway, the last router the ISP named (old_router) is the only gateway
+        the plugin can show it owns, and no gateway moves on an interface another keeper
+        uses too; without a configured prefix the prefix moves only with the gateway, as before. A
         gateway move needs the lease's mask, and the new gateway must lie inside the
         lease's own subnet: otherwise it could end up off-link, or a forged ACK could
         point outbound traffic anywhere. `problem` says why the change was refused;

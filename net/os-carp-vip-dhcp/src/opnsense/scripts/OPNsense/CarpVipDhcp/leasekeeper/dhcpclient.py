@@ -540,8 +540,11 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                     return True
                 LOG.info("INIT-REBOOT did not bind %s -- falling back to %s", request_ip, Phase.DORA)
 
+        if not self.dora(request_ip):
+            return False
+
         self.acquired_by = Phase.DORA
-        return self.dora(request_ip)
+        return True
 
     def dora(self, request_ip=None):
         """Acquire a lease via the DHCP DORA handshake: the SELECTING phase

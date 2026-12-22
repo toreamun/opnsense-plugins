@@ -278,6 +278,40 @@
         return lines;
     }
 
+    // The row to show when there are no keeper rows, or '' when there are. Missing data
+    // (the diagnostics failed) is not an empty configuration.
+    function noKeepersRow(data) {
+        if (!Array.isArray(data.keepers)) {
+            return '<tr><td colspan="10" class="text-danger">'
+                + "{{ lang._('Could not read the keeper status') }}"
+                + (data.error ? ' (' + data.error + ')' : '') + '</td></tr>';
+        }
+        if (data.keepers.length === 0) {
+            return '<tr><td colspan="10" class="text-muted">'
+                + "{{ lang._('No keepers configured.') }}" + '</td></tr>';
+        }
+        return '';
+    }
+
+    // Why a nudge was not sent, by the status the nudge call answers (nudge_now.sh and
+    // DiagnosticsController::nudgeAction).
+    const nudgeFailures = {
+        'not_running': "{{ lang._('The keeper is not running.') }}",
+        'bad_pidfile': "{{ lang._('The keeper process could not be found: its pid file is damaged. Restart the keeper.') }}",
+        'signal_failed': "{{ lang._('The keeper could not be signalled. It may have just stopped.') }}",
+        'invalid': "{{ lang._('The keeper address is not a valid IPv4 address.') }}",
+        'failed': "{{ lang._('The request failed.') }}"
+    };
+
+    // '' when the nudge was sent, otherwise why it was not.
+    function nudgeFailureText(data) {
+        let status = data ? data.status : 'failed';
+        if (status === 'ok') {
+            return '';
+        }
+        return nudgeFailures[status] || nudgeFailures['failed'];
+    }
+
     function refreshStatus() {
         ajaxGet('/api/carpvipdhcp/diagnostics/status', {}, function (data) {
             if (data === undefined) {
@@ -287,12 +321,8 @@
                 (data.carp_demotion === null || data.carp_demotion === undefined) ? '-' : data.carp_demotion
             );
 
-            let keepers = data.keepers || [];
-            let rows = '';
-            if (keepers.length === 0) {
-                rows = '<tr><td colspan="10" class="text-muted">'
-                    + "{{ lang._('No keepers configured.') }}" + '</td></tr>';
-            }
+            let rows = noKeepersRow(data);
+            let keepers = rows === '' ? data.keepers : [];
             keepers.forEach(function (k) {
                 rows += '<tr>'
                     + '<td>' + orDash(k.request) + vhidBadge(k) + '</td>'
@@ -317,7 +347,15 @@
     $(document).on('click', '.nudge_now', function () {
         let btn = $(this);
         btn.prop('disabled', true);
-        ajaxCall('/api/carpvipdhcp/diagnostics/nudge/' + btn.data('request'), {}, function () {
+        ajaxCall('/api/carpvipdhcp/diagnostics/nudge/' + btn.data('request'), {}, function (data) {
+            let failure = nudgeFailureText(data);
+            if (failure !== '') {
+                BootstrapDialog.show({
+                    type: BootstrapDialog.TYPE_WARNING,
+                    title: "{{ lang._('ARP nudge not sent') }}",
+                    message: failure
+                });
+            }
             // The nudge age refreshes on the next heartbeat write (<= 30 s);
             // poll a little sooner for quicker feedback.
             setTimeout(refreshStatus, 2000);

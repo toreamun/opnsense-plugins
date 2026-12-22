@@ -109,6 +109,10 @@ export default class CarpVipDhcp extends BaseTableWidget {
         if (!k.running) {
             return this._span(this.translations.stopped, 'text-danger');
         }
+        // A configuration error stops all DHCP, on a backup too: never show it as standby.
+        if (k.config_error) {
+            return this._span(this.translations.configerror, 'text-danger', this.translations.configerrortip);
+        }
         if (k.mismatch) {
             return this._span(this.translations.mismatch, 'text-danger');
         }

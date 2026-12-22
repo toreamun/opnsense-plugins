@@ -39,7 +39,7 @@ def _pair(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-ar
 
 # ---- backup egress (optional feature; docs/backup-egress.md) ----
 
-BE_GW = "10.168.9.1"
+BE_GW = "10.0.9.1"
 
 
 def _becfg(**kw):
@@ -99,16 +99,16 @@ def test_backup_egress_derive_peer_on_ptp(lk, monkeypatch):
     # gateway blank + a /30 interface -> derive the other host as the peer/master.
     rec, fake = _backup(lk, monkeypatch, "enforce",
                         backup_egress=_becfg(peer_iface="sync0"),
-                        ifaces={"sync0": ("10.168.9.2", 30)})
+                        ifaces={"sync0": ("10.0.9.2", 30)})
     rec.reconcile_backup_egress(False)
-    assert fake.routes.get("0.0.0.0/1") == "10.168.9.1"
+    assert fake.routes.get("0.0.0.0/1") == "10.0.9.1"
 
 
 def test_backup_egress_derive_non_ptp_inactive(lk, monkeypatch, caplog):
     # a /24 interface has no unique peer -> warn and install nothing.
     rec, fake = _backup(lk, monkeypatch, "enforce",
                         backup_egress=_becfg(peer_iface="lan0"),
-                        ifaces={"lan0": ("10.168.1.3", 24)})
+                        ifaces={"lan0": ("10.0.1.3", 24)})
     with caplog.at_level("WARNING", logger="lease-keeper"):
         rec.reconcile_backup_egress(False)
     assert "0.0.0.0/1" not in fake.routes
@@ -123,8 +123,8 @@ def test_backup_egress_derive_form_master_removes_own_route(lk, monkeypatch):
     # ownership-lost-on-restart bug: ownership is recorded on the confirmed-present path.
     rec, fake = _backup(lk, monkeypatch, "enforce",
                         backup_egress=_becfg(peer_iface="sync0"),
-                        ifaces={"sync0": ("10.168.9.2", 30)})
-    fake.routes["0.0.0.0/1"] = fake.routes["128.0.0.0/1"] = "10.168.9.1"   # inherited via the peer
+                        ifaces={"sync0": ("10.0.9.2", 30)})
+    fake.routes["0.0.0.0/1"] = fake.routes["128.0.0.0/1"] = "10.0.9.1"   # inherited via the peer
     rec.reconcile_backup_egress(False)             # backup tick confirms the set is ours
     rec.reconcile_backup_egress(True)              # promote -> must remove our own /1
     assert "0.0.0.0/1" not in fake.routes and "128.0.0.0/1" not in fake.routes
@@ -136,13 +136,13 @@ def test_backup_egress_derive_peer_change_uses_change(lk, monkeypatch):
     # (its ownership of the old next hop comes from the session-installed gateway).
     rec, fake = _backup(lk, monkeypatch, "enforce",
                         backup_egress=_becfg(peer_iface="sync0"),
-                        ifaces={"sync0": ("10.168.9.2", 30)})
+                        ifaces={"sync0": ("10.0.9.2", 30)})
     rec.reconcile_backup_egress(False)             # install via peer .1
-    assert fake.routes.get("0.0.0.0/1") == "10.168.9.1"
+    assert fake.routes.get("0.0.0.0/1") == "10.0.9.1"
 
-    fake.ifaces["sync0"] = ("10.168.9.5", 30)      # re-addressed -> peer becomes .6
+    fake.ifaces["sync0"] = ("10.0.9.5", 30)      # re-addressed -> peer becomes .6
     rec.reconcile_backup_egress(False)
-    assert fake.routes.get("0.0.0.0/1") == "10.168.9.6"
+    assert fake.routes.get("0.0.0.0/1") == "10.0.9.6"
     assert RouteCommand.CHANGE in fake.verbs
 
 
@@ -153,14 +153,14 @@ def test_backup_egress_failed_change_keeps_old_ownership(lk, monkeypatch):
     # is recorded only for gateways CONFIRMED to host our prefixes.)
     rec, fake = _backup(lk, monkeypatch, "enforce",
                         backup_egress=_becfg(peer_iface="sync0"),
-                        ifaces={"sync0": ("10.168.9.2", 30)})
+                        ifaces={"sync0": ("10.0.9.2", 30)})
     rec.reconcile_backup_egress(False)             # install via peer .1
-    assert fake.routes.get("0.0.0.0/1") == "10.168.9.1"
+    assert fake.routes.get("0.0.0.0/1") == "10.0.9.1"
 
-    fake.ifaces["sync0"] = ("10.168.9.5", 30)      # peer becomes .6
+    fake.ifaces["sync0"] = ("10.0.9.5", 30)      # peer becomes .6
     fake.broken.add(RouteCommand.CHANGE)           # the change to .6 fails
     rec.reconcile_backup_egress(False)
-    assert fake.routes.get("0.0.0.0/1") == "10.168.9.1"   # still at .1 (change did not take)
+    assert fake.routes.get("0.0.0.0/1") == "10.0.9.1"   # still at .1 (change did not take)
 
     fake.broken.discard(RouteCommand.CHANGE)
     rec.reconcile_backup_egress(True)              # promote -> must remove the /1 still at .1
@@ -173,14 +173,14 @@ def test_backup_egress_ownership_pruned_after_removal(lk, monkeypatch):
     # be treated as foreign, not CHANGEd/overwritten (ownership is pruned on removal too).
     rec, fake = _backup(lk, monkeypatch, "enforce",
                         backup_egress=_becfg(peer_iface="sync0"),
-                        ifaces={"sync0": ("10.168.9.2", 30)})
+                        ifaces={"sync0": ("10.0.9.2", 30)})
     rec.reconcile_backup_egress(False)             # backup: install via peer .1 (own .1)
     rec.reconcile_backup_egress(True)              # master: remove -> ownership of .1 pruned
 
-    fake.ifaces["sync0"] = ("10.168.9.5", 30)      # peer changes to .6
-    fake.routes["0.0.0.0/1"] = "10.168.9.1"        # a foreign route reappears at the OLD peer .1
+    fake.ifaces["sync0"] = ("10.0.9.5", 30)      # peer changes to .6
+    fake.routes["0.0.0.0/1"] = "10.0.9.1"        # a foreign route reappears at the OLD peer .1
     rec.reconcile_backup_egress(False)             # back to backup, peer now .6
-    assert fake.routes.get("0.0.0.0/1") == "10.168.9.1"   # old-peer route left untouched (foreign)
+    assert fake.routes.get("0.0.0.0/1") == "10.0.9.1"   # old-peer route left untouched (foreign)
     assert RouteCommand.CHANGE not in fake.verbs          # never overwrote it
 
 
@@ -189,15 +189,15 @@ def test_backup_egress_ownership_pruned_when_our_routes_are_already_gone(lk, mon
     # no longer ours either, so a route that later appears via it is foreign and kept.
     rec, fake = _backup(lk, monkeypatch, "enforce",
                         backup_egress=_becfg(peer_iface="sync0"),
-                        ifaces={"sync0": ("10.168.9.2", 30)})
+                        ifaces={"sync0": ("10.0.9.2", 30)})
     rec.reconcile_backup_egress(False)             # backup: install via peer .1 (own .1)
     fake.routes.pop("0.0.0.0/1")
     fake.routes.pop("128.0.0.0/1")                 # removed behind our back
     rec.reconcile_backup_egress(True)              # master: nothing of ours -> .1 retired
 
-    fake.routes["0.0.0.0/1"] = "10.168.9.1"        # a foreign route appears at the old peer
+    fake.routes["0.0.0.0/1"] = "10.0.9.1"        # a foreign route appears at the old peer
     rec.reconcile_backup_egress(True)
-    assert fake.routes.get("0.0.0.0/1") == "10.168.9.1"
+    assert fake.routes.get("0.0.0.0/1") == "10.0.9.1"
 
 
 def test_backup_egress_collision_warns_once_and_rearms(lk, monkeypatch, caplog):
@@ -367,7 +367,7 @@ def test_backup_egress_rejects_own_ip_gateway(lk, monkeypatch, caplog):
     # the config-sync trap: an explicit gateway equal to this node's own IP would route
     # via self -> reject (route get resolves it to lo0) and install nothing.
     rec, fake = _backup(lk, monkeypatch, "enforce",
-                        backup_egress=_becfg(gateway="10.168.9.2"), local_ips=("10.168.9.2",))
+                        backup_egress=_becfg(gateway="10.0.9.2"), local_ips=("10.0.9.2",))
     with caplog.at_level("WARNING", logger="lease-keeper"):
         rec.reconcile_backup_egress(False)
     assert "0.0.0.0/1" not in fake.routes
@@ -393,9 +393,9 @@ def test_backup_egress_derive_peer_on_31(lk, monkeypatch):
     # RFC 3021 /31: both addresses are usable; the peer is the other one.
     rec, fake = _backup(lk, monkeypatch, "enforce",
                         backup_egress=_becfg(peer_iface="sync0"),
-                        ifaces={"sync0": ("10.168.9.2", 31)})
+                        ifaces={"sync0": ("10.0.9.2", 31)})
     rec.reconcile_backup_egress(False)
-    assert fake.routes.get("0.0.0.0/1") == "10.168.9.3"
+    assert fake.routes.get("0.0.0.0/1") == "10.0.9.3"
 
 
 def test_backup_egress_resolve_warns_once_not_per_tick(lk, monkeypatch, caplog):
@@ -442,7 +442,7 @@ def test_backup_egress_resolve_rearms_warning(lk, monkeypatch, caplog):
                         backup_egress=_becfg(peer_iface="sync0"), ifaces={})
     with caplog.at_level("WARNING", logger="lease-keeper"):
         rec.reconcile_backup_egress(False)                 # warn #1 (no inet)
-        fake.ifaces["sync0"] = ("10.168.9.2", 30)          # now resolvable
+        fake.ifaces["sync0"] = ("10.0.9.2", 30)          # now resolvable
         rec.reconcile_backup_egress(False)                 # resolves -> re-arms
         del fake.ifaces["sync0"]                           # unresolvable again
         rec.reconcile_backup_egress(False)                 # warn #2

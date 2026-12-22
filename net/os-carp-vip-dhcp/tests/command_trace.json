@@ -9,18 +9,18 @@
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_collision_warns_once_and_rearms": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_derive_form_master_removes_own_route": [
@@ -37,45 +37,45 @@
  "test_backup_egress.py::test_backup_egress_derive_peer_change_uses_change": [
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n change -inet 0.0.0.0/1 10.168.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n change -inet 128.0.0.0/1 10.168.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n change -inet 0.0.0.0/1 10.0.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n change -inet 128.0.0.0/1 10.0.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_derive_peer_on_31": [
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.3 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.3 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.3 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.3 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_derive_peer_on_ptp": [
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_derive_unreadable_interface_inactive": [
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_empty_prefixes_warns_and_installs_nothing": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_failed_change_keeps_old_ownership": [
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n change -inet 0.0.0.0/1 10.168.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n change -inet 128.0.0.0/1 10.168.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n change -inet 0.0.0.0/1 10.0.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n change -inet 128.0.0.0/1 10.0.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n delete -inet 0.0.0.0/1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
@@ -83,20 +83,20 @@
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_host_prefix_round_trips": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 192.0.2.5/32 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 192.0.2.5/32 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_idempotent_no_churn": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_independent_of_default_reconcile": [
@@ -104,24 +104,24 @@
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_install_defers_on_unreadable_fib": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_install_leaves_foreign_route": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_installs_split_on_backup": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_observe_dry_run": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_orphan_from_form_change_cleaned_on_master": [
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
@@ -130,18 +130,18 @@
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_own_check_transient_defers_then_recovers": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_ownership_pruned_after_removal": [
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n delete -inet 0.0.0.0/1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
@@ -149,51 +149,51 @@
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_ownership_pruned_when_our_routes_are_already_gone": [
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_partial_install_adds_missing_only": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_prefix_dropped[0.0.0.0/0-0.0.0.0/0 is owned by enforce]": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 192.0.2.0/24 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 192.0.2.0/24 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_prefix_dropped[2001:db8::/32-non-IPv4 prefix]": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 192.0.2.0/24 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 192.0.2.0/24 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_prefix_dropped[not-an-ip-ignoring invalid prefix]": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 192.0.2.0/24 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 192.0.2.0/24 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_readback_failure_is_error": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_rejects_own_ip_gateway": [
-  "run /sbin/route -n get -inet 10.168.9.2 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
+  "run /sbin/route -n get -inet 10.0.9.2 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_remove_leaves_foreign_route": [
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
@@ -221,25 +221,25 @@
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_role_swap": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n delete -inet 0.0.0.0/1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n delete -inet 128.0.0.0/1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_shutdown_unconfirmed_removal_warns": [
@@ -248,9 +248,9 @@
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_backup_egress.py::test_backup_egress_specific_prefixes": [
-  "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
-  "run /sbin/route -n add -inet 192.0.2.0/24 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 192.0.2.0/24 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
  "test_follow.py::test_a_dispatched_follow_is_redriven_from_the_old_address": [

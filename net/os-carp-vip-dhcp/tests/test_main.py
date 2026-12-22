@@ -4,6 +4,7 @@ agreement between the model, the status page and the daemon."""
 import os
 import re
 import sys
+from xml.etree import ElementTree
 
 import pytest
 
@@ -11,7 +12,7 @@ import lease_keeper
 import status
 from conftest import CHADDR_STR
 from leasekeeper.codec import option_problem
-from leasekeeper.constants import DhcpOpt, DhcpOptName, ExitCode
+from leasekeeper.constants import ARP_NUDGE_MIN, MIN_LEASE_TIME_DEFAULT, DhcpOpt, DhcpOptName, ExitCode
 from leasekeeper.dhcpclient import fmt_client_id, identity_options
 
 
@@ -347,6 +348,43 @@ def test_model_client_identifier_choices_match_the_daemon():
     assert default is not None and default.group(1) == "default"
     choices = re.findall(r"<(\w+)>[^<]*</\1>", field.group(1).split("<OptionValues>")[1])
     assert tuple(choices) == lease_keeper.keeperconf.CLIENT_ID_MODES
+
+
+def _model_field(name):
+    """The field `name` of the keeper model (CarpVipDhcp.xml)."""
+    model = os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "mvc", "app",
+                         "models", "OPNsense", "CarpVipDhcp", "CarpVipDhcp.xml")
+    field = ElementTree.parse(model).getroot().find(f".//{name}")
+    assert field is not None, name
+    return field
+
+
+def _model_text(field, tag):
+    text = field.findtext(tag)
+    assert text is not None, tag
+    return text
+
+
+def test_model_minimum_lease_time_matches_the_daemon():
+    # The page refuses what the daemon would refuse, and a new keeper starts with the
+    # daemon's own default.
+    field = _model_field("minLeaseTime")
+    allowed = range(int(_model_text(field, "MinimumValue")), int(_model_text(field, "MaximumValue")) + 1)
+    assert allowed == lease_keeper._CONF_INTS["min_lease_time"][1]
+    assert int(_model_text(field, "Default")) == MIN_LEASE_TIME_DEFAULT
+
+
+def test_model_arp_nudge_floor_is_the_daemons():
+    # The page tells the operator what the daemon raises a short interval to.
+    message = _model_text(_model_field("arpNudgeInterval"), "ValidationMessage")
+    raised_to = re.search(r"raised to (\d+)", message)
+    assert raised_to is not None and raised_to.group(1) == str(ARP_NUDGE_MIN)
+
+
+def test_model_vlan_priorities_are_the_daemons():
+    options = _model_field("vlanPriority").find("OptionValues")
+    assert options is not None
+    assert sorted(int(o.get("value", "")) for o in options) == list(lease_keeper.VLAN_PCP_VALUES)
 
 
 @pytest.mark.parametrize("mode, sendopts, want", [         # want: (client-id, error)

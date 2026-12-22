@@ -30,6 +30,20 @@ SEAMS = {
          # Runs after the package's files are gone, so it cannot source keeperconf.sh.
          "+POST_DEINSTALL.post": 1},
         "keeperconf.run_file, carpvipdhcp_run_file, KeeperFiles::runFile"),
+    "keeper log file name": (
+        # carpvipdhcp-<id>.log: rc.d names it, the Log page reads it, clear_log.sh
+        # empties it (test_logparse holds the three to each other).
+        re.compile(r"carpvipdhcp-\S*\.log\b"),
+        {"src/etc/rc.d/carpvipdhcp": 1, f"{_SCRIPTS}/logparse.py": 2, f"{_SCRIPTS}/clear_log.sh": 2},
+        "rc.d --logfile, logparse.LOG_GLOB + _LOG_NAME_RE, clear_log.sh"),
+    "keeper.conf path": (
+        # Rendered where +TARGETS puts it; every reader names that same path.
+        re.compile(r"/usr/local/etc/carpvipdhcp/keeper\.conf"),
+        {"src/opnsense/service/templates/OPNsense/CarpVipDhcp/+TARGETS": 1,
+         f"{_SCRIPTS}/keeperconf.py": 1, f"{_SCRIPTS}/follow_update.php": 1,
+         "src/opnsense/mvc/app/library/OPNsense/System/Status/CarpVipDhcpStatus.php": 1,
+         "src/etc/rc.d/carpvipdhcp": 1, "src/etc/rc.carp_service_status.d/carpvipdhcp": 1},
+        "+TARGETS, keeperconf.CONFFILE, follow_update.php, CarpVipDhcpStatus::CONF, rc.d, CARP status hook"),
     "process liveness probe": (
         # kill(pid, 0) in Python; in the shell, the digit check of a pid read from a
         # pidfile, or kill -0 straight on a command substitution (rc.d's check of a

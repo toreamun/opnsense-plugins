@@ -1,16 +1,21 @@
 """Unit tests for logparse.py log-line parsing (comments over docstrings)."""
 # pylint: disable=missing-function-docstring
+import fnmatch
 import json
 import os
+import re
 import shutil
 import subprocess
 
 import pytest
 
 import logparse  # sys.path via conftest  # type: ignore
+from keeperconf import keeper_id  # type: ignore
 
-_CLEAR_LOG_SH = os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "scripts",
-                             "OPNsense", "CarpVipDhcp", "clear_log.sh")
+_PLUGIN = os.path.join(os.path.dirname(__file__), "..")
+_SCRIPTS = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
+_CLEAR_LOG_SH = os.path.join(_SCRIPTS, "clear_log.sh")
+_RC_D = os.path.join(_PLUGIN, "src", "etc", "rc.d", "carpvipdhcp")
 
 
 def test_line_re_matches_standard_line():
@@ -173,6 +178,56 @@ def test_clear_log_truncates_the_current_file_and_removes_rotations(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "carpvipdhcp-1_2_3_4.log", "carpvipdhcp-1_2_3_4.log.1.bak"]
     assert (tmp_path / "carpvipdhcp-1_2_3_4.log").read_text() == ""
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def _captured(pattern, text, flags=0):
+    """What `pattern`'s group captures in `text`; a pattern that finds nothing fails."""
+    found = re.search(pattern, text, flags)
+    assert found is not None, pattern
+    return found.group(1)
+
+
+def _rc_d_log_file(keeper):
+    """The log file rc.d hands the keeper `keeper` (its --logfile), from rc.d's own text."""
+    text = _read(_RC_D)
+    log_dir = _captured(r'^log_dir="([^"]+)"', text, re.MULTILINE)
+    name = _captured(r'--logfile "\$\{log_dir\}/([^"]+)"', text)
+    return os.path.join(log_dir, name.replace("${id}", keeper))
+
+
+def _log_backups():
+    source = _read(os.path.join(_SCRIPTS, "lease_keeper.py"))
+    return int(_captured(r"^LOG_BACKUPS = (\d+)", source, re.MULTILINE))
+
+
+def test_the_log_page_finds_the_file_rc_d_names_and_reads_its_keeper_from_it():
+    # rc.d names the file, logparse globs for it and takes the keeper id back out of
+    # the name: three spellings of one name that must agree.
+    keeper = keeper_id("100.64.4.7")
+    path = _rc_d_log_file(keeper)
+    assert fnmatch.fnmatchcase(path, logparse.LOG_GLOB)
+    assert _captured(logparse._LOG_NAME_RE, path) == keeper   # pylint: disable=protected-access
+
+
+@pytest.mark.skipif(shutil.which("sh") is None and os.environ.get("CI") != "true",
+                    reason="no POSIX sh (dev box); clear_log.sh is checked under CI")
+def test_clear_log_clears_the_file_rc_d_names_and_every_rotation_the_daemon_keeps(tmp_path):
+    # The name comes from rc.d and the rotation count from the daemon, so a change on
+    # either side that clear_log.sh does not follow fails here.
+    name = os.path.basename(_rc_d_log_file(keeper_id("100.64.4.7")))
+    (tmp_path / name).write_text("current\n")
+    for n in range(1, _log_backups() + 1):
+        (tmp_path / f"{name}.{n}").write_text("rotated\n")
+
+    subprocess.run(["sh", _CLEAR_LOG_SH], env={**os.environ, "CARPVIPDHCP_LOG_DIR": str(tmp_path)},
+                   check=True)
+    assert [p.name for p in tmp_path.iterdir()] == [name]
+    assert (tmp_path / name).read_text() == ""
 
 
 def test_a_traceback_continues_across_a_rotation_but_not_into_another_keeper(tmp_path, monkeypatch, capsys):

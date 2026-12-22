@@ -35,6 +35,7 @@ require_once("config.inc");
 require_once("util.inc");
 require_once("interfaces.inc");
 
+use OPNsense\CarpVipDhcp\FollowedAddress;
 use OPNsense\CarpVipDhcp\KeeperFiles;
 use OPNsense\CarpVipDhcp\ScriptLog;
 use OPNsense\CarpVipDhcp\WanGateway;
@@ -95,64 +96,16 @@ if ($lockfh === false || !flock($lockfh, LOCK_EX | LOCK_NB)) {
 }
 
 global $config;
-$vip_changed = false;
-$keeper_changed = false;
-$vip_interface = '';
 
-// Accept a single VIP that is not in a list too (config.inc makes it a list; the
-// keeper section below has the same case). Normalize to a list so
-// the loops here and the already-migrated re-check see actual VIP entries;
-// write_config serializes a one-element list back to identical XML.
-if (isset($config['virtualip']['vip']['mode'])) {
-    $config['virtualip']['vip'] = [$config['virtualip']['vip']];
-}
-$bits_changed = false;
+// 1. Rewrite the CARP VIP on old_ip. Its interface is read first; a retry (or the peer)
+// may already have moved it: then it is found by the new address, so the gateway below
+// is still repointed.
+$vip_interface = FollowedAddress::vipInterface($config, $old_ip)
+    ?: (string)FollowedAddress::vipInterface($config, $new_ip);
+list($vip_changed, $bits_changed) = FollowedAddress::moveVip($config, $old_ip, $new_ip, $new_bits);
 
-// 1. Rewrite the CARP VIP whose current subnet is old_ip.
-if (isset($config['virtualip']['vip']) && is_array($config['virtualip']['vip'])) {
-    foreach ($config['virtualip']['vip'] as $idx => $vip) {
-        if (($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $old_ip) {
-            $vip_interface = $vip['interface'] ?? '';
-            // Mark a change only when there is one: a gateway-only update must not
-            // re-add the CARP address (a prefix change does, and costs a CARP failover).
-            if ($old_ip !== $new_ip) {
-                $config['virtualip']['vip'][$idx]['subnet'] = $new_ip;
-                $vip_changed = true;
-            }
-            if ($new_bits !== null && (string)($vip['subnet_bits'] ?? '') !== (string)$new_bits) {
-                $config['virtualip']['vip'][$idx]['subnet_bits'] = $new_bits;
-                $vip_changed = true;
-                $bits_changed = true;
-            }
-        }
-    }
-}
-// A retry (or the peer) may already have moved the VIP: find its interface by the
-// new address, so the gateway below is still repointed.
-if ($vip_interface === '') {
-    foreach ($config['virtualip']['vip'] ?? [] as $vip) {
-        if (($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $new_ip) {
-            $vip_interface = $vip['interface'] ?? '';
-            break;
-        }
-    }
-}
-
-// 2. Update every keeper that referenced the old address. Use direct assignment
-// (not a &reference to the subtree) so write_config serializes the change.
-if (isset($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'])) {
-    // Same single-entry quirk as the VIPs above; normalize to a list once.
-    $keepers = $config['OPNsense']['CarpVipDhcp']['keepers']['keeper'];
-    if (isset($keepers['carpVip']) || isset($keepers['@attributes'])) {
-        $config['OPNsense']['CarpVipDhcp']['keepers']['keeper'] = [$keepers];
-    }
-    foreach ($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'] as $k => $entry) {
-        if ($old_ip !== $new_ip && ($entry['carpVip'] ?? '') === $old_ip) {
-            $config['OPNsense']['CarpVipDhcp']['keepers']['keeper'][$k]['carpVip'] = $new_ip;
-            $keeper_changed = true;
-        }
-    }
-}
+// 2. Update every keeper that referenced the old address.
+$keeper_changed = FollowedAddress::moveKeepers($config, $old_ip, $new_ip);
 
 // 2b. Repoint the WAN gateway on the VIP's interface (the enabled IPv4 entry whose
 // current gateway is old_gw) to the new gateway, with its monitor. A gateway already on
@@ -181,17 +134,9 @@ if (!$vip_changed && !$keeper_changed && !$gw_entry_changed) {
     // this is a retry. If a CARP VIP already carries new_ip, fall through and
     // re-apply the derived state (VIP assignment, keeper.conf, alias) so a
     // half-finished migration is repaired idempotently; otherwise nothing to do.
-    $already_migrated = false;
-    foreach ($config['virtualip']['vip'] ?? [] as $vip) {
-        if (($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $new_ip) {
-            $already_migrated = true;
-            // The retry must also run the notification tail below (a crashed
-            // original may have died before it), so learn the interface here.
-            $vip_interface = $vip['interface'] ?? '';
-            break;
-        }
-    }
-    if (!$already_migrated) {
+    // The retry must also run the notification tail below (a crashed original may have
+    // died before it), and $vip_interface was found by the new address for that.
+    if (FollowedAddress::vipInterface($config, $new_ip) === null) {
         ScriptLog::report(LOG_WARNING, "no CARP VIP or keeper with address {$old_ip}");
         exit(0);
     }
@@ -268,16 +213,9 @@ $rendered_ok = false;
 for ($i = 0; $i < 10; $i++) {
     exec('/usr/local/sbin/configctl template reload OPNsense/CarpVipDhcp 2>&1');
     $conf = @file_get_contents($keeper_conf);
-    if ($conf !== false) {
-        foreach (explode("\n", $conf) as $line) {
-            // keeper.conf is pipe-separated key=value fields in no fixed order;
-            // match each field by name (exact, so 1.2.3.4 does not match 1.2.3.40).
-            $fields = explode('|', $line);
-            if (!array_diff($fresh_fields, $fields) && !array_intersect($stale_fields, $fields)) {
-                $rendered_ok = true;
-                break 2;
-            }
-        }
+    if ($conf !== false && FollowedAddress::isRendered($conf, $fresh_fields, $stale_fields)) {
+        $rendered_ok = true;
+        break;
     }
     sleep(1);
 }

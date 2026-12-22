@@ -354,7 +354,7 @@ def test_backup_egress_broken_removal_is_error(lk, monkeypatch, caplog):
 
 def test_backup_egress_orphan_from_form_change_cleaned_on_master(lk, monkeypatch):
     # a prefixes-form daemon still removes an orphaned /1-split (left by a prior split
-    # form) when it becomes master, via the union removal set.
+    # form) when it becomes master, via the prefixes of both forms it removes.
     rec, fake = _backup(lk, monkeypatch, "enforce",
                         backup_egress=_becfg(gateway=BE_GW, form=BackupEgressForm.PREFIXES,
                                              prefixes=("192.0.2.0/24",)))

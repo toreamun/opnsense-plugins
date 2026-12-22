@@ -133,7 +133,7 @@ class BackupEgressReconciler:
         the deferred persisted-ownership follow-up); see docs/backup-egress.md."""
         if not self.enabled:
             return
-        self._backup_remove(self._backup_removal_set(), changed=True, reason="keeper stopping")
+        self._backup_remove(self._prefixes_to_remove(), changed=True, reason="keeper stopping")
         if self._mode == DefaultRouteMode.ENFORCE and self._fib_routes() is None:
             LOG.warning("backup egress: could not clean up at shutdown (routing table "
                         "unreadable) -- a leftover /1 would loop egress if this node is master")
@@ -160,36 +160,37 @@ class BackupEgressReconciler:
         self._last_backup_desired = desired
         state, gateway = desired
         if state is _BackupState.PRESENT:
-            self._backup_install(self._backup_route_set(), gateway, changed)
+            self._backup_install(self._prefixes_to_install(), gateway, changed)
         elif state is _BackupState.ABSENT:
             # Remove the UNION of every form's prefixes, not just the current one, so a
             # form change that orphaned an old set (e.g. split -> prefixes) is cleaned
             # up here too -- a leftover /1 on the master would loop all egress.
-            self._backup_remove(self._backup_removal_set(), changed)
+            self._backup_remove(self._prefixes_to_remove(), changed)
 
         # UNRESOLVED: the gateway could not be worked out (warned, rising-edge); leave
         # the FIB as-is rather than tearing down a possibly-good route.
 
     # ---- backup-egress route sets (cached: form/prefixes/mode are set-once) ----
 
-    def _backup_route_set(self):
+    def _prefixes_to_install(self):
         """The prefixes to install for the configured form. SPLIT (and any unrecognised
         form) is the leak-safe /1-split; PREFIXES is the validated configured list."""
         if self._cfg.form == BackupEgressForm.PREFIXES:
-            return self._backup_prefixes()
+            return self._configured_prefixes()
         return _SPLIT_PREFIXES
 
-    def _backup_removal_set(self):
-        """The /1-split plus the CURRENT configured prefixes -- the set removed on the
-        master. This covers a form change (split <-> prefixes; the /1-split is always
-        included) but NOT a prefixes-LIST change across an ungraceful exit: a prefix
-        dropped from the config while a crashed predecessor still had it installed is not
-        known here and would orphan (a black-hole for that one prefix, not egress-wide).
-        A graceful restart removes the old set at shutdown; only crash-then-list-change
-        leaves it. Persisting the managed set is deferred (see docs/backup-egress.md)."""
-        return tuple(dict.fromkeys(_SPLIT_PREFIXES + self._backup_prefixes()))
+    def _prefixes_to_remove(self):
+        """What the master removes: the prefixes of both forms, the /1-split plus the
+        CURRENT configured prefixes, more than _prefixes_to_install gives. This covers a
+        form change (split <-> prefixes; the /1-split is always included) but NOT a
+        prefixes-LIST change across an ungraceful exit: a prefix dropped from the config
+        while a crashed predecessor still had it installed is not known here and would
+        orphan (a black-hole for that one prefix, not egress-wide). A graceful restart
+        removes the old set at shutdown; only crash-then-list-change leaves it.
+        Persisting the managed set is deferred (see docs/backup-egress.md)."""
+        return tuple(dict.fromkeys(_SPLIT_PREFIXES + self._configured_prefixes()))
 
-    def _backup_prefixes(self):
+    def _configured_prefixes(self):
         """The validated configured prefixes, cached so the drop warnings (invalid
         prefix, 0.0.0.0/0 under enforce, empty prefixes list) each fire once."""
         if self._valid_prefixes is None:
@@ -319,14 +320,14 @@ class BackupEgressReconciler:
                             " ".join(prefixes), gateway)
             self._warn.collision = True
 
-    def _classify_backup_prefixes(self, route_set, gateway, have):
+    def _classify_backup_prefixes(self, prefixes, gateway, have):
         """Split the desired prefixes against the current FIB `have` into (pending,
         collisions): pending are absent or present via a gateway we already own (ADD/CHANGE
         toward `gateway`); collisions are present via a foreign next hop we must never
         overwrite. A prefix already correct via `gateway` needs neither."""
         owned = self._backup_owned_gateways() | {gateway}
         pending, collisions = [], []
-        for prefix in route_set:
+        for prefix in prefixes:
             cur = have.get(self._as_network(prefix))
             if cur == gateway:
                 continue                       # already ours and correct
@@ -336,35 +337,35 @@ class BackupEgressReconciler:
                 collisions.append(prefix)      # foreign next hop -> never overwrite
         return pending, collisions
 
-    def _prune_backup_ownership(self, state, route_set):
+    def _prune_backup_ownership(self, state, prefixes):
         """Keep only owned gateways still hosting one of our prefixes in `state`, so a route
         that was removed or migrated does not leave its old next hop retained as owned --
         which would let a later CHANGE overwrite an unrelated route that reappears via it."""
         self._backup_installed_gws = {
             gw for gw in self._backup_installed_gws
-            if any(state.get(self._as_network(p)) == gw for p in route_set)
+            if any(state.get(self._as_network(p)) == gw for p in prefixes)
         }
 
-    def _record_backup_ownership(self, gateway, state, route_set):
+    def _record_backup_ownership(self, gateway, state, prefixes):
         """Fold in the just-resolved `gateway`, then prune to gateways still hosting one of
         our prefixes. Never speculative -- a failed change keeps the still-present old next
         hop owned (so promotion still removes it), while a succeeded change retires it."""
         self._backup_installed_gws.add(gateway)
-        self._prune_backup_ownership(state, route_set)
+        self._prune_backup_ownership(state, prefixes)
 
-    def _backup_install(self, route_set, gateway, changed):
-        if not route_set:
+    def _backup_install(self, prefixes, gateway, changed):
+        if not prefixes:
             return
         if self._mode == DefaultRouteMode.OBSERVE:
             log_at(changed, self._backup_steady_log)(
-                "[observe] would route backup egress via %s (%s)", gateway, " ".join(route_set))
+                "[observe] would route backup egress via %s (%s)", gateway, " ".join(prefixes))
             return
         have = self._fib_routes()
         if have is None:
             # netstat unreadable (already warned in _fib_routes); defer rather than
             # blind-add, which would miss a needed change / stale-gateway correction.
             return
-        pending, collisions = self._classify_backup_prefixes(route_set, gateway, have)
+        pending, collisions = self._classify_backup_prefixes(prefixes, gateway, have)
         self._note_backup_collisions(collisions, gateway)
 
         state = have
@@ -375,12 +376,12 @@ class BackupEgressReconciler:
             state = self._fib_routes()
             if state is None:
                 return   # writes issued but cannot confirm (already warned); re-check next tick
-        self._record_backup_ownership(gateway, state, route_set)
+        self._record_backup_ownership(gateway, state, prefixes)
 
         if not pending:
             if not collisions:
                 log_at(changed, self._backup_steady_log)(
-                    "backup egress via %s (%s)", gateway, " ".join(route_set))
+                    "backup egress via %s (%s)", gateway, " ".join(prefixes))
             return
 
         missing = [p for p in pending if state.get(self._as_network(p)) != gateway]
@@ -389,13 +390,13 @@ class BackupEgressReconciler:
         else:
             LOG.error("backup egress: failed to route %s via %s", " ".join(missing), gateway)
 
-    def _backup_remove(self, removal_set, changed, reason="now master"):
+    def _backup_remove(self, prefixes, changed, reason="now master"):
         # `reason` distinguishes callers so the log does not assert a role change that
         # did not happen: the reconcile master path uses the default, the shutdown
         # boundary passes "keeper stopping".
         if self._mode == DefaultRouteMode.OBSERVE:
             log_at(changed, self._backup_steady_log)(
-                "[observe] would remove backup egress (%s)", " ".join(removal_set))
+                "[observe] would remove backup egress (%s)", " ".join(prefixes))
             return
         have = self._fib_routes()
         if have is None:
@@ -405,7 +406,7 @@ class BackupEgressReconciler:
             return
         owned = self._backup_owned_gateways()
         present, collisions = [], []
-        for prefix in removal_set:
+        for prefix in prefixes:
             cur = have.get(self._as_network(prefix))
             if cur is None:
                 continue                       # not in the table
@@ -415,7 +416,7 @@ class BackupEgressReconciler:
                 collisions.append(prefix)      # foreign next hop -> leave it
         self._note_backup_collisions(collisions, None)
         if not present:
-            self._prune_backup_ownership(have, removal_set)   # nothing of ours here -> drop stale gws
+            self._prune_backup_ownership(have, prefixes)   # nothing of ours here -> drop stale gws
             log_at(changed, self._backup_steady_log)("no backup egress (%s)", reason)
             return
 
@@ -424,7 +425,7 @@ class BackupEgressReconciler:
         now = self._fib_routes()
         if now is None:
             return   # deletes issued but cannot confirm (already warned); re-check next tick
-        self._prune_backup_ownership(now, removal_set)        # removed routes -> retire their gws
+        self._prune_backup_ownership(now, prefixes)        # removed routes -> retire their gws
         still_present = [p for p in present if now.get(self._as_network(p)) in owned]
         if not still_present:
             LOG.info("removed backup egress -- %s", reason)

@@ -108,7 +108,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                  arp_nudge_interval=0, arp_listen_promisc=False, vlan_pcp=0,
                  send_opts=(), request_codes=(), config_error=None,
                  default_route_mode=DefaultRouteMode.OFF, backup_egress_config=None, vip_bits=None, wan_gateway=None,
-                 min_lease_time=0, vmac_egress=None):
+                 shared_iface=False, min_lease_time=0, vmac_egress=None):
         # Fixed identity/config, immutable once set (see _Config).
         self._cfg = _Config(
             iface=iface,
@@ -191,7 +191,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             hooks=FollowHooks(on_refused_address=self._publish_mismatch,
                               dispatch_follow_update=self._dispatch_follow_update,
                               request_renew=self._role.request_renew),
-            net=NetConfig(vip_bits, wan_gateway or None))
+            net=NetConfig(vip_bits, wan_gateway or None, shared_iface))
 
         # Default-route ownership component (opt-in via defaultRouteMode): owns
         # the IPv4 default route as a function of (CARP role, lease-held, lease

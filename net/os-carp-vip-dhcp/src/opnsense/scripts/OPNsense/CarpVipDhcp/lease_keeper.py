@@ -224,7 +224,8 @@ def _macs_valid(args):
 def _iface_has_other_keeper(args):
     """True when another keeper.conf record names this keeper's interface: its CARP VIP
     would send from this keeper's lease MAC too, and the interface has room for one
-    source-MAC rewrite (vmac.py). Without --conf there is no other record to see."""
+    source-MAC rewrite (vmac.py); and the gateway is that keeper's too (policy.py).
+    Without --conf there is no other record to see."""
     if not args.conf:
         return False
     return any(r.get("iface") == args.iface and keeperconf.keeper_id(r["request"]) != args.keeper_id
@@ -457,8 +458,9 @@ def main():
         # routes this feature manages when it is enabled (else a node coming up as master
         # with a stale /1 a crashed predecessor left would loop its egress).
         # The source-MAC rewrite (vmac.py), shared by the fail-stop below and the Keeper.
+        shared_iface = _iface_has_other_keeper(args)
         vmac_egress = VmacEgress(args.iface, args.chaddr, args.vhid, enabled=args.vmac_egress,
-                                 shared_iface=_iface_has_other_keeper(args))
+                                 shared_iface=shared_iface)
         backup_egress_config = BackupEgressConfig(
             enabled=args.backup_egress,
             form=args.backup_egress_form,
@@ -491,7 +493,7 @@ def main():
                         send_opts=send_opts, request_codes=request_codes, config_error=config_error,
                         default_route_mode=args.default_route_mode,
                         backup_egress_config=backup_egress_config,
-                        vip_bits=args.vip_bits, wan_gateway=args.wan_gateway,
+                        vip_bits=args.vip_bits, wan_gateway=args.wan_gateway, shared_iface=shared_iface,
                         min_lease_time=args.min_lease_time, vmac_egress=vmac_egress)
 
         # The Keeper is constructed, so its wake socketpair is now open: guarantee

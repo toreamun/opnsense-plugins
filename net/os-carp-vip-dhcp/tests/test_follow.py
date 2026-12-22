@@ -351,6 +351,33 @@ def test_follow_across_subnet_with_mask(lk, tmp_path, caplog):
     assert any("following across the subnet" in r.getMessage() for r in caplog.records)
 
 
+def test_a_keeper_that_shares_its_interface_leaves_the_gateway_alone(lk, monkeypatch, tmp_path, caplog):
+    # The other keeper's VIP uses the same gateway: keeper.conf names none then, and the
+    # previous lease's router is no proof that this keeper owns it.
+    keeper = _follow_keeper(lk, tmp_path)
+    monkeypatch.setattr(keeper._follow_policy, "_net", lk.NetConfig(shared_iface=True))
+    keeper._dhcp.binding.last_router = "100.64.4.1"
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        assert keeper._follow_policy.on_changed_address(
+            "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1", mask="255.255.255.0"),
+            "DORA", True) is True
+
+    assert keeper._follow_policy.target == "100.64.5.60"      # the address still follows
+    assert keeper._follow_policy._attempt.net_args == []
+    warning = next(r.getMessage() for r in caplog.records if "another keeper" in r.getMessage())
+    assert "100.64.4.1" in warning and "100.64.5.1" in warning
+
+
+def test_a_shared_interface_with_the_same_gateway_says_nothing(lk, monkeypatch, tmp_path, caplog):
+    keeper = _follow_keeper(lk, tmp_path)
+    monkeypatch.setattr(keeper._follow_policy, "_net", lk.NetConfig(shared_iface=True))
+    keeper._dhcp.binding.last_router = "100.64.4.1"
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        keeper._follow_policy.on_changed_address(
+            "100.64.4.60", _ack_gw(lk, "100.64.4.60", "100.64.4.1"), "DORA", True)
+    assert not any("another keeper" in r.getMessage() for r in caplog.records)
+
+
 def test_follow_gateway_change_without_mask_warns(lk, tmp_path, caplog):
     keeper = _follow_keeper(lk, tmp_path)
     keeper._dhcp.binding.last_router = "100.64.4.1"

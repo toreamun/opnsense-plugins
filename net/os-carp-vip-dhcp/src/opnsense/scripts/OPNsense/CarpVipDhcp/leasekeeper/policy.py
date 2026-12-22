@@ -168,10 +168,12 @@ class NetConfig:
     """What the configuration says about the VIP's network (from keeper.conf):
     its prefix length and the one IPv4 gateway on its interface. None when the
     configuration does not tell (an older template, no single gateway, or another
-    keeper's VIP on the interface); a
-    follow then falls back to the previous lease's router, as before."""
+    keeper's VIP on the interface). A follow then falls back to the previous lease's
+    router, unless another keeper uses the interface (shared_iface): the gateway is
+    that keeper's too, so it is left alone."""
     bits: int | None = None
     gateway: str | None = None
+    shared_iface: bool = False
 
 
 @dataclass(frozen=True)
@@ -366,16 +368,18 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         with the VIP's network; pure, no logging. Returns (ref_gw, move_gw, lease_bits,
         move_bits, problem). The reference is the configuration (NetConfig). Without a
         configured gateway, the previous lease's router (old_router) is the only gateway
-        the plugin can show it owns, and without a configured prefix the prefix moves
-        only with the gateway, as before. A gateway move needs the lease's mask, and the
-        new gateway must lie inside the lease's own subnet: otherwise it could end up
-        off-link, or a forged ACK could point outbound traffic anywhere. `problem`
-        says why the change was refused; then nothing changes. A /32 VIP is a
+        the plugin can show it owns (never on an interface another keeper uses too), and
+        without a configured prefix the prefix moves only with the gateway, as before. A
+        gateway move needs the lease's mask, and the new gateway must lie inside the
+        lease's own subnet: otherwise it could end up off-link, or a forged ACK could
+        point outbound traffic anywhere. `problem` says why the change was refused;
+        then nothing changes. A /32 VIP is a
         deliberate host address (the nodes reach the gateway through their own
         addresses), so its prefix is never changed and its gateway may move without
         a mask."""
         host_vip = self._net.bits == 32
-        ref_gw = self._net.gateway if plausible_host_ipv4(self._net.gateway) else old_router
+        fallback_gw = None if self._net.shared_iface else old_router
+        ref_gw = self._net.gateway if plausible_host_ipv4(self._net.gateway) else fallback_gw
         move_gw = bool(router and ref_gw and router != ref_gw)
         lease_bits = None if host_vip else bits
         move_bits = bool(lease_bits) and self._net.bits is not None and lease_bits != self._net.bits
@@ -409,6 +413,9 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                 LOG.error, "%s: the lease's network (/%s via %s) is not applied: %s -- the gateway and the "
                 "prefix stay; fix the interface prefix + System->Gateways by hand", log_label, bits, router, problem)
             return []
+        if self._net.shared_iface and router and old_router and router != old_router:
+            LOG.warning("%s also changes the gateway (%s -> %s), but another keeper uses this interface "
+                        "-- the gateway stays; check System->Gateways by hand", log_label, old_router, router)
         if move_gw:
             subnet = f", subnet /{lease_bits}" if lease_bits else ""
             LOG.warning("%s also moves the gateway (%s -> %s)%s -- following across the subnet",

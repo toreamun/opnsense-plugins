@@ -90,6 +90,9 @@ so that there is never a second one.
   the other node, and both nodes become master.
 - Check the network card on the WAN. Some Intel cards drop received frames that carry their
   own MAC as the source, see [below](#network-cards-that-drop-the-peers-advertisements).
+- Leave MAC learning on in the switch between the nodes and the modem. In one setup, turning
+  it off on that VLAN caused intermittent packet loss
+  ([issue #142](https://github.com/toreamun/opnsense-plugins/issues/142)).
 - After a modem reboot the first MAC it learns wins. With the same MAC on both nodes that is
   always the right one.
 - Do not use the MAC swap script below on such a line: while a node is backup it would send
@@ -142,13 +145,33 @@ frames before FreeBSD sees them. Intel calls this source pruning:
 We found no setting in FreeBSD to turn it off. The sign is that both nodes are master while
 they have the same MAC, and that it stops when the MAC is removed from the backup. To check,
 run `tcpdump -eni <wan> proto 112` on the backup while both are master: if only its own
-advertisements show, the master's were lost in the card or on the way there. If it is the
-card, use a WAN port with another chip.
+advertisements show, the master's were lost in the card or on the way there.
 
-This comes from reading the drivers, not from a test. It was prompted by @Fmt662, who saw both
-nodes become master with the same MAC on a MaxCPE=1 line and suspected the source MAC
-([issue #142](https://github.com/toreamun/opnsense-plugins/issues/142)); which card is used
-there is not known yet.
+If it is the card, there are two ways out:
+
+- **Use a WAN port with another chip** on both nodes. An Intel i350 worked in the case below.
+- **On Proxmox, let the host own the port** instead of passing it through to the VM. This is
+  confirmed for the X722 only. Do it on both hosts, one at a time, starting with the backup:
+  1. Put the port in a bridge on the host, with no IP address and no DHCP there, and give
+     OPNsense a virtio NIC on that bridge. The interface gets a new name in OPNsense
+     (`vtnet` instead of `ixl`), so assign the WAN to it, and check that the static address
+     and the virtual MAC are still set there.
+  2. Turn source pruning off on the host, for the physical port and not the bridge:
+     `ethtool --set-priv-flags <port> disable-source-pruning on`. It is a setting of the
+     Linux driver for the X710, XL710 and X722 (`i40e`). Changing it resets the port, which
+     can interrupt traffic briefly.
+  3. Check with the `tcpdump` above that the backup sees the master's advertisements, and
+     that only one node is master.
+  4. Make the setting permanent, for example as a `post-up` line for the port in
+     `/etc/network/interfaces`, and repeat the check after a reboot of the host. `ethtool`
+     settings are normally lost in a reboot; we have not tested this step.
+
+This was found by @Fmt662 on a cable line with MaxCPE=1
+([issue #142](https://github.com/toreamun/opnsense-plugins/issues/142)). With the X722 passed
+through to OPNsense, each node saw only its own advertisements and both became master. With an
+i350 on both nodes, each saw the other's. With the X722 owned by Proxmox and source pruning
+off, CARP on the WAN works, and a failover loses one or two pings. For the E810 we only have
+the driver source, not a report.
 
 ## The plugin option (experimental)
 

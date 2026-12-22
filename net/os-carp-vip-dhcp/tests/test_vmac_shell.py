@@ -12,10 +12,10 @@ import shutil
 import subprocess
 import sys
 
-import pytest
-
 import ngctl_cli
+import pytest
 from fakes import FakeNgctl, NgKnobs
+
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PLUGIN = os.path.join(_HERE, "..")

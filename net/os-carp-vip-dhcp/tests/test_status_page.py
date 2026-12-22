@@ -8,9 +8,9 @@ import shutil
 import subprocess
 
 import pytest
+import status  # sys.path via conftest
+from leasekeeper.heartbeat import mismatch_line
 
-import status  # sys.path via conftest  # type: ignore
-from leasekeeper.heartbeat import mismatch_line  # type: ignore
 
 _VOLT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "opnsense", "mvc", "app", "views",
                      "OPNsense", "CarpVipDhcp", "status.volt")

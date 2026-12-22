@@ -17,6 +17,7 @@ from .ifparse import CarpRole, is_carp_master
 from .syscmd import ifconfig
 from .util import UNSET
 
+
 LOG = logging.getLogger(LOGGER_NAME)
 
 

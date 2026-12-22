@@ -9,9 +9,9 @@ import re
 import shutil
 import subprocess
 
+import keeperconf  # sys.path via conftest
 import pytest
 
-import keeperconf  # sys.path via conftest  # type: ignore
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _KEEPERCONF_SH = os.path.join(_HERE, "..", "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp",

@@ -12,6 +12,7 @@ import re
 
 import pytest
 
+
 _PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _SCRIPT_DIR = os.path.join(
     _PLUGIN_ROOT, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")

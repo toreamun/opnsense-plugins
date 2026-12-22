@@ -4,7 +4,6 @@ a real system command from the plugin's own code, each fail the test."""
 import sys
 
 import pytest
-
 from keeper_helpers import _keeper
 
 

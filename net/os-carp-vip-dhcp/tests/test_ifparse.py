@@ -5,7 +5,7 @@ to its role for the GUI) now share, so their two former parsers cannot drift.
 Comments over docstrings.
 """
 # pylint: disable=missing-function-docstring
-from leasekeeper import ifparse  # sys.path via conftest  # type: ignore
+from leasekeeper import ifparse  # sys.path via conftest
 from leasekeeper.ifparse import CarpRole
 
 

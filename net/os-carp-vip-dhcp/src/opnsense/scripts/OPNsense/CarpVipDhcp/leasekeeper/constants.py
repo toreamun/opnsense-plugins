@@ -4,6 +4,7 @@ Only the stdlib enum import, so any module can depend on this one.
 """
 from enum import IntEnum, StrEnum
 
+
 # The daemon's single shared logger name; getLogger(LOGGER_NAME) in every
 # module, so a mistyped literal cannot spawn a second handler-less logger.
 LOGGER_NAME = "lease-keeper"

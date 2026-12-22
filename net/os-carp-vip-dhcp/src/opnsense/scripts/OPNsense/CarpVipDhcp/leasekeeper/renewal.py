@@ -11,11 +11,12 @@ the keeper is seen by the next pass.
 """
 import logging
 import time
-from dataclasses import dataclass
 from collections.abc import Callable
+from dataclasses import dataclass
 
-from .constants import HEARTBEAT_REFRESH, LOGGER_NAME, Phase, REBIND_POLL_STEP, REBIND_PROGRESS_INTERVAL
+from .constants import HEARTBEAT_REFRESH, LOGGER_NAME, REBIND_POLL_STEP, REBIND_PROGRESS_INTERVAL, Phase
 from .util import clock_at, jittered
+
 
 LOG = logging.getLogger(LOGGER_NAME)
 

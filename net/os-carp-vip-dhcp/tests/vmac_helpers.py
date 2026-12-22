@@ -6,9 +6,9 @@ test module turns `alone_on_the_interface` on for all its tests (pytestmark)."""
 import logging
 
 import pytest
-
 from fakes import FakeNgctl
 from leasekeeper import vmac as vm
+
 
 VHID = "149"
 VMAC = "00:00:5e:00:01:95"

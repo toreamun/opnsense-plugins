@@ -7,11 +7,19 @@ import sys
 import time
 
 import pytest
-
-from leasekeeper.keeper import _UnboundWait
 from keeper_helpers import (
-    _RecordingReconciler, _TICK, _clock_keeper, _fake_clock, _keeper, _messages, _nudge_keeper, _peer_ack,
-    _rebind_window_keeper, _reply)
+    _TICK,
+    _clock_keeper,
+    _fake_clock,
+    _keeper,
+    _messages,
+    _nudge_keeper,
+    _peer_ack,
+    _rebind_window_keeper,
+    _RecordingReconciler,
+    _reply,
+)
+from leasekeeper.keeper import _UnboundWait
 
 
 def test_hold_returns_early_for_asap_renew(lk):

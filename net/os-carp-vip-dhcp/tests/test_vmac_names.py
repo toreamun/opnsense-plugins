@@ -12,10 +12,10 @@ import re
 import shutil
 import subprocess
 
+import keeperconf  # sys.path via conftest
 import pytest
+from leasekeeper import vmac as vm
 
-import keeperconf  # sys.path via conftest  # type: ignore
-from leasekeeper import vmac as vm  # type: ignore
 
 _PLUGIN = os.path.join(os.path.dirname(__file__), "..")
 _SCRIPTS = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")

@@ -12,6 +12,7 @@ import sys
 
 import pytest
 
+
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 _PLUGIN = os.path.join(_ROOT, "net", "os-carp-vip-dhcp")
 _WORKFLOW = os.path.join(_ROOT, ".github", "workflows", "lint.yml")

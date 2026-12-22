@@ -23,6 +23,7 @@ import sys
 
 from keeper_helpers import _TICK, _clock_keeper, _reply
 
+
 _RECORD = bool(os.environ.get("TRACE_RECORD"))
 _ADDR = "100.64.4.7"
 

@@ -14,8 +14,7 @@ import types
 from pathlib import Path
 
 import pytest
-
-from leasekeeper import syscmd  # sys.path via conftest  # type: ignore
+from leasekeeper import syscmd  # sys.path via conftest
 
 
 def _cp(returncode=0, stdout=""):

@@ -20,6 +20,7 @@ from typing import NamedTuple
 from .constants import LOGGER_NAME
 from .util import atomic_write  # pyright: ignore[reportUnknownVariableType]
 
+
 LOG = logging.getLogger(LOGGER_NAME)
 
 

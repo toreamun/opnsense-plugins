@@ -5,7 +5,8 @@ The texts keep the layout of the real output on the bench (clone 903, FreeBSD
 # pylint: disable=missing-function-docstring
 import ipaddress
 
-from leasekeeper import routeparse  # sys.path via conftest  # type: ignore
+from leasekeeper import routeparse  # sys.path via conftest
+
 
 # `route -n get -inet <own address>`: the route goes via lo0 and has no gateway line.
 ROUTE_GET_OWN = """   route to: 192.0.2.88

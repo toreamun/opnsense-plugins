@@ -11,12 +11,26 @@ import logging
 import os
 
 import pytest
-
 from fakes import FakeNgctl, NgKnobs
 from leasekeeper import vmac as vm
 from vmac_helpers import (
-    GETCONFIG, GETSTATS, NODE, SHOW_BUILT, SHOW_ETHER, SHOW_HALF, VHID, VMAC, WANTED, _built, _egress, _fake_clock,
-    _real_other_carp_vhid, _use_fake_ngctl, _warnings)
+    GETCONFIG,
+    GETSTATS,
+    NODE,
+    SHOW_BUILT,
+    SHOW_ETHER,
+    SHOW_HALF,
+    VHID,
+    VMAC,
+    WANTED,
+    _built,
+    _egress,
+    _fake_clock,
+    _real_other_carp_vhid,
+    _use_fake_ngctl,
+    _warnings,
+)
+
 
 pytestmark = pytest.mark.usefixtures("alone_on_the_interface")   # no other CARP group unless a test says so
 

@@ -6,9 +6,8 @@ import time
 import types
 
 import pytest
-
-import status  # sys.path via conftest  # type: ignore
-from leasekeeper import syscmd  # status runs commands through it  # type: ignore
+import status  # sys.path via conftest
+from leasekeeper import syscmd  # status runs commands through it
 
 
 def test_keeper_id():

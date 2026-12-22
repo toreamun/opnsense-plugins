@@ -6,10 +6,21 @@ import re
 import time
 
 import pytest
-
 from keeper_helpers import (
-    _REAL, _ack, _ack_gw, _answering_client, _dhcp_frame, _follow_keeper, _keeper, _peer_ack, _renewed_by, _reply,
-    _temp_ack, _wall_clock, _woken)
+    _REAL,
+    _ack,
+    _ack_gw,
+    _answering_client,
+    _dhcp_frame,
+    _follow_keeper,
+    _keeper,
+    _peer_ack,
+    _renewed_by,
+    _reply,
+    _temp_ack,
+    _wall_clock,
+    _woken,
+)
 
 
 def test_follow_accepts_same_class(lk, tmp_path):

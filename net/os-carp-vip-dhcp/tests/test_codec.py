@@ -8,7 +8,6 @@ per-test docstrings."""
 import struct
 
 import pytest
-
 from conftest import CHADDR, CHADDR_STR
 
 

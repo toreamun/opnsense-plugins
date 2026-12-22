@@ -4,8 +4,7 @@
 import time
 
 import pytest
-
-from keeper_helpers import _RecordingVmac, _ack, _keeper, _nudge_keeper, _rebind_window_keeper, _wall_clock
+from keeper_helpers import _ack, _keeper, _nudge_keeper, _rebind_window_keeper, _RecordingVmac, _wall_clock
 
 
 def test_enforce_mismatch_refused(lk, caplog):

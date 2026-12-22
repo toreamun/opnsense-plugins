@@ -11,8 +11,17 @@ import struct
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
-from .constants import (ArpOp, BootpOp, DhcpOpt, DhcpOptName, ETHER_ZERO, MAX_REQUEST_BYTES, MsgType,
-                        RESERVED_SEND_CODES, SendMsgType)
+from .constants import (
+    ETHER_ZERO,
+    MAX_REQUEST_BYTES,
+    RESERVED_SEND_CODES,
+    ArpOp,
+    BootpOp,
+    DhcpOpt,
+    DhcpOptName,
+    MsgType,
+    SendMsgType,
+)
 from .util import mac_to_bytes  # pyright: ignore[reportUnknownVariableType]
 from .wire import ArpFrame, BootpFrame, FrameOption, ReplyOptionValue, SendOption, dhcp_options, request_list
 

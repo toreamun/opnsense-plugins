@@ -10,10 +10,10 @@ import re
 import shutil
 
 import pytest
+import status  # sys.path via conftest
+from leasekeeper.heartbeat import Heartbeat, heartbeat_line, mismatch_line
+from test_carp_status_hook import VIP, _record, _run
 
-import status  # sys.path via conftest  # type: ignore
-from leasekeeper.heartbeat import Heartbeat, heartbeat_line, mismatch_line  # type: ignore
-from test_carp_status_hook import _record, _run, VIP  # type: ignore
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SRC = os.path.join(_HERE, "..", "src")

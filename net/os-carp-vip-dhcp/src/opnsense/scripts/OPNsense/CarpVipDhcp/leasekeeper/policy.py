@@ -5,16 +5,32 @@ rewrite the VIP, or alarm and refuse).
 """
 import logging
 import time
-from dataclasses import dataclass, field
 from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from .constants import (
+    ARP_NUDGE_MIN,
+    FOLLOW_FAIL_LOG_INTERVAL,
+    FOLLOW_RETRY_DEADLINE,
     LOGGER_NAME,
-    ARP_NUDGE_MIN, ArpOp, FOLLOW_FAIL_LOG_INTERVAL, FOLLOW_RETRY_DEADLINE, MIN_FOLLOW_INTERVAL,
-    NUDGE_FAIL_LOG_INTERVAL, Phase)
+    MIN_FOLLOW_INTERVAL,
+    NUDGE_FAIL_LOG_INTERVAL,
+    ArpOp,
+    Phase,
+)
 from .util import (
-    UNSET, RateLimit, atomic_write, fs_safe, in_subnet, is_bug, mask_to_bits, same_address_scope, sane_ipv4,
-    usable_gateway)
+    UNSET,
+    RateLimit,
+    atomic_write,
+    fs_safe,
+    in_subnet,
+    is_bug,
+    mask_to_bits,
+    same_address_scope,
+    sane_ipv4,
+    usable_gateway,
+)
+
 
 LOG = logging.getLogger(LOGGER_NAME)
 

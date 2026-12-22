@@ -3,7 +3,6 @@
 import types
 
 import pytest
-
 from conftest import CHADDR_STR
 from keeper_helpers import _keeper, _nudge_keeper, _rebind_window_keeper
 

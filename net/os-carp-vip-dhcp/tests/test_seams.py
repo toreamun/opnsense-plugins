@@ -11,6 +11,7 @@ import re
 
 import pytest
 
+
 _PLUGIN = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _SCRIPTS = "src/opnsense/scripts/OPNsense/CarpVipDhcp"
 

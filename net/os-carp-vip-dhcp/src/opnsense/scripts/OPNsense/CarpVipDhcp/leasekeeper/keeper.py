@@ -12,20 +12,32 @@ from dataclasses import dataclass
 from enum import Enum
 
 from . import __version__
+from .backup_egress import BackupEgressReconciler
 from .capture import Capture
 from .capture_bpf import BpfCapture
 from .carp import RoleWatcher, carp_master_from_text
-from .constants import (
-    LOGGER_NAME,
-    ACK, BootpOp, ExitCode, HEARTBEAT_REFRESH, LEASE_PULSE_INTERVAL, LINK_KICK_DEBOUNCE,
-    LINK_POLL_STEP, LOOP_ERROR_BACKOFF, Phase, REDORA_MAX,
-    REDORA_MIN, RFC2131_SAFE_REQUEST_BYTES, CAPTURE_RETRY, CAPTURE_WARMUP)
 from .codec import request_options_report
+from .constants import (
+    ACK,
+    CAPTURE_RETRY,
+    CAPTURE_WARMUP,
+    HEARTBEAT_REFRESH,
+    LEASE_PULSE_INTERVAL,
+    LINK_KICK_DEBOUNCE,
+    LINK_POLL_STEP,
+    LOGGER_NAME,
+    LOOP_ERROR_BACKOFF,
+    REDORA_MAX,
+    REDORA_MIN,
+    RFC2131_SAFE_REQUEST_BYTES,
+    BootpOp,
+    ExitCode,
+    Phase,
+)
 from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks, fmt_client_id, identity_options
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
 from .ifparse import carrier_up
 from .policy import ArpNudge, FollowHooks, FollowPolicy, NetConfig
-from .backup_egress import BackupEgressReconciler
 from .renewal import BoundLeasePass, RenewalHooks
 from .route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
 from .signals import SignalFlags
@@ -33,6 +45,7 @@ from .syscmd import configctl_follow_update, ifconfig
 from .util import UNSET, RateLimit, clock_at, jittered, sane_ipv4
 from .vmac import VmacEgress
 from .wire import parse_reply
+
 
 LOG = logging.getLogger(LOGGER_NAME)
 

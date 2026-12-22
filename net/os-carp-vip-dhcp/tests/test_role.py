@@ -4,9 +4,15 @@ demotion sets off."""
 import time
 
 import pytest
-
 from keeper_helpers import (
-    _RecordingReconciler, _RecordingVmac, _ifc, _keeper, _nudge_keeper, _reply, _unanswered_client)
+    _ifc,
+    _keeper,
+    _nudge_keeper,
+    _RecordingReconciler,
+    _RecordingVmac,
+    _reply,
+    _unanswered_client,
+)
 from leasekeeper.carp import RoleWatcher
 
 

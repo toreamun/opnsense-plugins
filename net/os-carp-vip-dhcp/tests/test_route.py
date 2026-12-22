@@ -10,9 +10,8 @@ Tests reach into private state by design; comments over per-test docstrings."""
 import types
 
 import pytest
-
-from leasekeeper.route import RouteCommand
 from fakes import CGNAT_GW, GW, GW2, fake_route
+from leasekeeper.route import RouteCommand
 
 
 def _rec(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-arguments

@@ -3,7 +3,6 @@ its traceback (once per BUG_TRACE_INTERVAL), an OSError from the network does no
 # pylint: disable=protected-access, missing-function-docstring
 
 import pytest
-
 from keeper_helpers import _reply, _wire_client
 
 

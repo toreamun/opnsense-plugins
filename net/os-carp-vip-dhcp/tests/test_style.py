@@ -6,6 +6,7 @@ import io
 import tokenize
 from pathlib import Path
 
+
 PLUGIN = Path(__file__).resolve().parent.parent
 FILES = sorted([*PLUGIN.joinpath("src").rglob("*.py"), *PLUGIN.joinpath("tests").glob("*.py")])
 _SKIP = (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT)

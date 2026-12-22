@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from leasekeeper.route import RouteCommand
 from leasekeeper.vmac import _parse_config
 
+
 GW = "185.41.66.1"
 GW2 = "185.41.66.9"
 CGNAT_GW = "100.64.4.1"   # the production case: a 100.64/10 single-IP CGNAT WAN

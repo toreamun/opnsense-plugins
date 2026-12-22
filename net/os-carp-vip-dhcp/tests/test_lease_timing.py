@@ -9,8 +9,7 @@ import time
 import types
 
 import pytest
-
-from keeper_helpers import _ScriptedEvent, _TICK, _client, _clock_keeper, _messages, _peer_ack, _reply
+from keeper_helpers import _TICK, _client, _clock_keeper, _messages, _peer_ack, _reply, _ScriptedEvent
 
 
 def _timed_client(lk, lease, t1=None, t2=None):

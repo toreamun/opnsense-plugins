@@ -7,7 +7,6 @@ import struct
 import types
 
 import pytest
-
 from keeper_helpers import _keeper
 from leasekeeper import capture_bpf
 

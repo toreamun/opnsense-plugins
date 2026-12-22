@@ -5,7 +5,6 @@ import re
 import time
 
 import pytest
-
 from keeper_helpers import _ack_gw, _dhcp_frame, _follow_keeper, _keeper, _reply, _woken
 
 

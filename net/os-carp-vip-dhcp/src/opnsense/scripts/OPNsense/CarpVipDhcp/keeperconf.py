@@ -7,6 +7,7 @@ needed.
 from leasekeeper.constants import CLIENT_ID_MAC, DhcpOpt
 from leasekeeper.util import fs_safe
 
+
 CONFFILE = "/usr/local/etc/carpvipdhcp/keeper.conf"
 RUN_DIR = "/var/run"   # the keepers' run files (run_file)
 

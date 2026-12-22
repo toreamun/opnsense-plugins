@@ -6,6 +6,7 @@ import types
 
 from conftest import CHADDR_STR
 
+
 SAGEM = (60, b"sagem")
 TOKEN = (90, bytes(range(10)))
 NATIVE_ORDER = [1, 28, 51, 58, 59, 119, 3, 6, 90, 15, 120, 125]

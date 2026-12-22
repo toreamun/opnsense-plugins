@@ -7,11 +7,10 @@ import os
 import re
 
 import pytest
-
 from fakes import FakeNgctl, NgKnobs
 from leasekeeper import vmac as vm
-from vmac_helpers import (
-    NODE, VHID, VMAC, WANTED, _built, _egress, _fake_clock, _use_fake_ngctl, _warnings)
+from vmac_helpers import NODE, VHID, VMAC, WANTED, _built, _egress, _fake_clock, _use_fake_ngctl, _warnings
+
 
 pytestmark = pytest.mark.usefixtures("alone_on_the_interface")   # no other CARP group unless a test says so
 

@@ -28,6 +28,7 @@ import subprocess
 from . import ifparse, routeparse
 from .constants import LOGGER_NAME
 
+
 LOG = logging.getLogger(LOGGER_NAME)
 SUBPROC_TIMEOUT = 5
 

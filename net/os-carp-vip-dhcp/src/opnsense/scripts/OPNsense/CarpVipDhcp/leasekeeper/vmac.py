@@ -47,8 +47,9 @@ from typing import NamedTuple
 from .constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
 from .ifparse import carp_roles
 from .route import UNREADABLE_ROLE_STRIKE_LIMIT, UnreadableRole, log_at
-from .syscmd import ifconfig, kmod_load, kldstat_module, ngctl
+from .syscmd import ifconfig, kldstat_module, kmod_load, ngctl
 from .util import MAC_RE, RateLimit, process_exists, read_pid
+
 
 LOG = logging.getLogger(LOGGER_NAME)
 

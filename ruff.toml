@@ -17,6 +17,12 @@ select = [
     "C90",   # McCabe complexity, at the limit below
     "ISC",   # implicit string concatenation: a missing comma in a list of strings
     "FURB",  # refurb: newer idioms (re.DOTALL over re.S, str.removesuffix, ...)
+    "I",     # import order, sorted the way ruff --fix leaves it
+    "PGH003",  # a type: ignore must name the rule it silences (pyright then flags one no longer needed)
+    "ERA",   # commented-out code
+    "DTZ",   # a datetime without a time zone
+    "EXE",   # a shebang and the file's executable bit agree
+    "FLY",   # str.join of literals where an f-string reads plainer
 ]
 ignore = [
     "PIE808",  # range(0, n): an explicit lower bound documents a valid range, as range(1, n) beside it does
@@ -27,7 +33,9 @@ ignore = [
 # reason; S, PT, ARG and TRY flag deliberate test style (assert, compound asserts,
 # fixtures) and message texts; PTH would rewrite every os.path call to pathlib and EM
 # every message written in its raise, for no gain in a daemon that hands paths to
-# FreeBSD tools as strings.
+# FreeBSD tools as strings. Also left out: T201 (the scripts print JSON for configd),
+# and A, G, RET, D, Q, FBT and ANN (pyright's strict list says where types are
+# required; see pyrightconfig.json).
 
 [lint.mccabe]
 # The keeper's most branched functions sit at 10 today; a new one above it should be
@@ -38,3 +46,8 @@ max-complexity = 10
 # The limit is for the keeper's own logic. Test helpers are exempt: the fakes dispatch on
 # a command's arguments the way the real program does, and the style scanners walk lines.
 "**/tests/**" = ["C901"]
+
+[lint.isort]
+# Two blank lines after the imports, as flake8's E302 counts them before a definition
+# (ruff otherwise keeps one when a comment block follows the imports).
+lines-after-imports = 2

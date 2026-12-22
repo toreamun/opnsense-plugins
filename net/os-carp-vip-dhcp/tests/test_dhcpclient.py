@@ -9,11 +9,22 @@ import time
 import types
 
 import pytest
-
 from conftest import CHADDR, CHADDR_STR
 from keeper_helpers import (
-    _BOOTSTRAP, _REAL, _answering_client, _client, _dhcp_frame, _fake_clock, _messages, _renewed_by,
-    _reply, _temp_ack, _unanswered_client, _wire_client, no_pauses)
+    _BOOTSTRAP,
+    _REAL,
+    _answering_client,
+    _client,
+    _dhcp_frame,
+    _fake_clock,
+    _messages,
+    _renewed_by,
+    _reply,
+    _temp_ack,
+    _unanswered_client,
+    _wire_client,
+    no_pauses,
+)
 
 
 def test_timing_derived(lk):
@@ -919,8 +930,9 @@ def test_a_stop_during_a_pause_between_attempts_ends_the_exchange_within_a_secon
 
 def test_the_exchanges_pause_only_through_the_stoppable_pause():
     # A plain time.sleep in an exchange would wait out a stop (see the test above).
-    import inspect   # pylint: disable=import-outside-toplevel
-    from leasekeeper import dhcpclient   # pylint: disable=import-outside-toplevel
+    import inspect  # pylint: disable=import-outside-toplevel
+
+    from leasekeeper import dhcpclient  # pylint: disable=import-outside-toplevel
     source = inspect.getsource(dhcpclient)
     pause = inspect.getsource(dhcpclient.DhcpClient._pause)
     assert source.count("time.sleep(") == pause.count("time.sleep(") == 1

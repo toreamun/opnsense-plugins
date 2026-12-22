@@ -12,12 +12,11 @@ import os
 import shutil
 import subprocess
 
+import lease_keeper  # sys.path via conftest
 import pytest
-
-import lease_keeper  # sys.path via conftest  # type: ignore
-import status  # type: ignore
-from leasekeeper import util  # type: ignore
-from leasekeeper import vmac as vm  # type: ignore
+import status
+from leasekeeper import util
+from leasekeeper import vmac as vm
 
 
 def _kill_succeeds(monkeypatch):

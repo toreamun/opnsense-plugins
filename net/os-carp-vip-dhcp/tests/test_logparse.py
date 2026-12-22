@@ -7,10 +7,10 @@ import re
 import shutil
 import subprocess
 
+import logparse  # sys.path via conftest
 import pytest
+from keeperconf import keeper_id
 
-import logparse  # sys.path via conftest  # type: ignore
-from keeperconf import keeper_id  # type: ignore
 
 _PLUGIN = os.path.join(os.path.dirname(__file__), "..")
 _SCRIPTS = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")

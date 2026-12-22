@@ -11,8 +11,14 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any, NamedTuple
 
 from .constants import (
-    LOGGER_NAME, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, DhcpOptName, OWN_REQUEST_CODES,
-    mtype_name)  # pyright: ignore[reportUnknownVariableType]
+    DHCP_CLIENT_PORT,
+    DHCP_SERVER_PORT,
+    LOGGER_NAME,
+    OWN_REQUEST_CODES,
+    DhcpOptName,
+    mtype_name,  # pyright: ignore[reportUnknownVariableType]
+)
+
 
 LOG = logging.getLogger(LOGGER_NAME)
 

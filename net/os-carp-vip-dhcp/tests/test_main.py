@@ -6,9 +6,8 @@ import re
 import sys
 from xml.etree import ElementTree
 
-import pytest
-
 import lease_keeper
+import pytest
 import status
 from conftest import CHADDR_STR
 from leasekeeper.codec import option_problem

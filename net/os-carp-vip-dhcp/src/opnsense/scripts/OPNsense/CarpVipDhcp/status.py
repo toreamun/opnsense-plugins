@@ -15,14 +15,23 @@ import json
 import time
 import xml.etree.ElementTree as ET
 
-from keeperconf import (CONFFILE, RUN_DIR, identity_settings, keeper_id, keeper_records, parse_request_codes,
-                        parse_send_options, run_file)
+from keeperconf import (
+    CONFFILE,
+    RUN_DIR,
+    identity_settings,
+    keeper_id,
+    keeper_records,
+    parse_request_codes,
+    parse_send_options,
+    run_file,
+)
 from leasekeeper.codec import option_problem
 from leasekeeper.constants import DhcpOpt, DhcpOptName
 from leasekeeper.dhcpclient import fmt_client_id, fmt_send_option, identity_options
 from leasekeeper.ifparse import carp_roles
 from leasekeeper.syscmd import ifconfig, sysctl
 from leasekeeper.util import process_exists, read_pid
+
 
 CONFIG_XML = "/conf/config.xml"
 

@@ -6,12 +6,20 @@ import sys
 import types
 
 import pytest
-
 from conftest import CHADDR, CHADDR_STR, no_jitter
-from fakes import FakeRoute, GW as RGW
+from fakes import GW as RGW
+from fakes import FakeRoute
 from keeper_helpers import (
-    _RecordingReconciler, _RecordingVmac, _dhcp_frame, _fake_clock, _ifc, _keeper, _nudge_keeper, _reply,
-    no_pauses)
+    _dhcp_frame,
+    _fake_clock,
+    _ifc,
+    _keeper,
+    _nudge_keeper,
+    _RecordingReconciler,
+    _RecordingVmac,
+    _reply,
+    no_pauses,
+)
 
 
 def test_redora_max_bounded(lk):

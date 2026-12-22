@@ -11,6 +11,7 @@ import itertools
 import re
 from enum import StrEnum
 
+
 # One regex owns the CARP line shape ("carp: <ROLE> vhid <N> ..."). The role is a
 # complete whitespace-bounded token (\S+, so the lossless contract holds even for a
 # token with non-word characters). The vhid is the whole number followed by (?!\S) --

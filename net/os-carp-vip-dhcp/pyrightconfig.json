@@ -3,6 +3,7 @@
   "extraPaths": [
     "src/opnsense/scripts/OPNsense/CarpVipDhcp"
   ],
+  "reportUnnecessaryTypeIgnoreComment": "error",
   "strict": [
     "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/capture.py",
     "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/capture_bpf.py",

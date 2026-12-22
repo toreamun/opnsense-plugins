@@ -8,6 +8,7 @@ import os
 import re
 import tomllib
 
+
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 

@@ -6,17 +6,42 @@ replies arrive via feed().
 import logging
 import threading
 import time
-from dataclasses import dataclass
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from .constants import (
+    ACK,
+    ATTEMPT_BACKOFF_CAP,
+    BROADCAST_FLAG,
+    BUG_TRACE_INTERVAL,
+    CLIENT_ID_MAC,
+    DEFAULT_LEASE,
+    DORA_ATTEMPTS_PER_STEP,
+    HTYPE_ETHERNET,
+    IPV4_BROADCAST,
+    LEASE_TIME_FLOOR,
     LOGGER_NAME,
-    ACK, ATTEMPT_BACKOFF_CAP, BROADCAST_FLAG, BUG_TRACE_INTERVAL, CLIENT_ID_MAC, DEFAULT_LEASE, DhcpOpt, DhcpOptName,
-    DORA_ATTEMPTS_PER_STEP, HTYPE_ETHERNET, IPV4_BROADCAST, LEASE_TIME_FLOOR, MIN_T1, NAK, OFFER, Phase,
-    REBIND_MARGIN, REBOOT_ATTEMPTS, RENEW_ATTEMPTS, RENEW_TIMEOUT, REPLY_LOG_INTERVAL, REPLY_TIMEOUT,
-    SEND_RETRY_DELAY, SendMsgType, T1_FACTOR, T2_FACTOR, TimingSource)
-from .util import is_bug, jittered, mask_to_bits, new_xid, RateLimit, sane_ipv4, mac_to_bytes
+    MIN_T1,
+    NAK,
+    OFFER,
+    REBIND_MARGIN,
+    REBOOT_ATTEMPTS,
+    RENEW_ATTEMPTS,
+    RENEW_TIMEOUT,
+    REPLY_LOG_INTERVAL,
+    REPLY_TIMEOUT,
+    SEND_RETRY_DELAY,
+    T1_FACTOR,
+    T2_FACTOR,
+    DhcpOpt,
+    DhcpOptName,
+    Phase,
+    SendMsgType,
+    TimingSource,
+)
+from .util import RateLimit, is_bug, jittered, mac_to_bytes, mask_to_bits, new_xid, sane_ipv4
 from .wire import DhcpReply, DhcpSend, dhcp_options, fmt_reply, msg_text, request_list
+
 
 LOG = logging.getLogger(LOGGER_NAME)
 

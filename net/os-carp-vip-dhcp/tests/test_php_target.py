@@ -10,6 +10,7 @@ no include/exclude, one setup-php step taking the matrix version.
 import os
 import re
 
+
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 _WORKFLOW = os.path.join(_ROOT, ".github", "workflows", "lint.yml")
 

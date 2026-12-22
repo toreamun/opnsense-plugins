@@ -9,11 +9,10 @@ that idempotent / observe / off paths issue no mutation.
 Tests reach into private state by design; comments over per-test docstrings."""
 # pylint: disable=protected-access, missing-function-docstring
 import pytest
-
+from fakes import GW, fake_route
 from leasekeeper import backup_egress as backup_egress_module
 from leasekeeper.backup_egress import BackupEgressConfig, BackupEgressForm
 from leasekeeper.route import RouteCommand
-from fakes import GW, fake_route
 
 
 def _backup(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-arguments

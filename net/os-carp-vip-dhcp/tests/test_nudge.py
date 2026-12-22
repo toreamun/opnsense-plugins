@@ -60,13 +60,14 @@ def test_nudge_interval_floor(lk):
 
 def test_nudge_respects_interval_and_force(lk):
     keeper = _nudge_keeper(lk)
+    sent = []   # counted, not timed: two readings of the clock may be equal
+    keeper._nudge._capture = types.SimpleNamespace(send_arp_request=lambda *a: sent.append(a))
     keeper._maybe_arp_nudge()
-    first = keeper._nudge.last_nudge_at
-    assert first > 0
+    assert len(sent) == 1
     keeper._maybe_arp_nudge()  # within the interval -> skipped
-    assert keeper._nudge.last_nudge_at == first
+    assert len(sent) == 1
     keeper._maybe_arp_nudge(force=True)  # forced (BOUND/RENEW/REBIND) -> sent
-    assert keeper._nudge.last_nudge_at > first
+    assert len(sent) == 2
 
 
 def test_nudge_requires_gateway_and_lease(lk):

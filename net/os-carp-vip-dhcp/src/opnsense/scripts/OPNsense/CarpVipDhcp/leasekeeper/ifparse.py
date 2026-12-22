@@ -7,6 +7,7 @@ carrying its own parser (they used to -- keeper matched the CARP role by
 substring, status by a separate regex). Pure text in, values out; no IO.
 """
 import ipaddress
+import itertools
 import re
 from enum import StrEnum
 
@@ -71,10 +72,9 @@ def iface_ipv4(ifconfig_text):
     the caller defers."""
     if not ifconfig_text:
         return None
-    toks = ifconfig_text.split()
-    for i, tok in enumerate(toks):
-        if tok == "inet" and i + 1 < len(toks):
-            addr, slash, bits_text = toks[i + 1].partition("/")
+    for tok, following in itertools.pairwise(ifconfig_text.split()):
+        if tok == "inet":
+            addr, slash, bits_text = following.partition("/")
             if not slash:
                 return None            # not the -f inet:cidr form -> no prefix length
             try:

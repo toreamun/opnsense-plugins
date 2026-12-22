@@ -380,7 +380,7 @@ def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
 
 
 def _messages(caplog, text, level=logging.INFO):
-    return [r.getMessage() for r in caplog.records if r.levelno == level and text in r.getMessage()]
+    return [m for r in caplog.records if r.levelno == level and text in (m := r.getMessage())]
 
 
 def _wall_clock(monkeypatch):

@@ -142,8 +142,8 @@ class _Shown(NamedTuple):
     peer's netgraph ID} and the node's own ID (8 hex digits, as `ngctl shutdown [id]:`
     takes them; "" when the header has none)."""
     type: str
-    hooks: dict
-    ids: dict
+    hooks: dict[str, _Peer]
+    ids: dict[str, str]
     id: str = ""
 
 
@@ -210,8 +210,9 @@ def _parse_show(text):
             continue
         parts = line.split()
         if rows and len(parts) == 5:
-            hooks[parts[0]] = _Peer(parts[1], parts[2], parts[4])
-            ids[parts[0]] = parts[3]
+            local_hook, peer_name, peer_type, peer_id, peer_hook = parts
+            hooks[local_hook] = _Peer(peer_name, peer_type, peer_hook)
+            ids[local_hook] = peer_id
     return _Shown(header.group(2), hooks, ids, header.group(3) or "")
 
 
@@ -268,8 +269,7 @@ def _other_carp_vhid(iface, vhid):
     out = ifconfig(iface)
     if out is None:
         return _CARP_UNREADABLE
-    others = sorted(v for v in carp_roles(out) if v != str(vhid))
-    return others[0] if others else None
+    return min((v for v in carp_roles(out) if v != str(vhid)), default=None)
 
 
 def _clear_marker(node, fail_log):
@@ -651,9 +651,8 @@ class VmacEgress:
         way). None when the ether node could not be read."""
         if ether is None:
             return None
-        peers = {hook: ether.hooks.get(hook) for hook in _ETHER_HOOKS}
-        return {hook: peer.name for hook, peer in peers.items()
-                if peer is not None and self._is_ours(hook, peer)}
+        return {hook: peer.name for hook in _ETHER_HOOKS
+                if (peer := ether.hooks.get(hook)) is not None and self._is_ours(hook, peer)}
 
     def _has_unnamed_in(self, ether):
         """True when an unnamed patch node sits on the interface's hooks (an interrupted

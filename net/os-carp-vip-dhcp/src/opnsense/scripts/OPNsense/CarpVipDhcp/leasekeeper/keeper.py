@@ -722,8 +722,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         extras = ""
         if self._cfg.vlan_pcp:
             extras += f", VLAN priority {self._cfg.vlan_pcp}"
-        send_summary = self._dhcp.send_options_summary()
-        if send_summary:
+        if send_summary := self._dhcp.send_options_summary():
             extras += f", send options {send_summary}"
 
         # The client-id is the ISP-visible identity when the server keys on option 61,

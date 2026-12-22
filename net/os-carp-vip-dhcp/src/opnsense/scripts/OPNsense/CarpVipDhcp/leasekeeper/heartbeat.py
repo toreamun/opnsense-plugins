@@ -33,7 +33,7 @@ class Heartbeat(NamedTuple):
     src: str                 # where T1/T2 come from (server or derived)
     master: bool | None      # the CARP role, None until a probe has read it
     demote_now: bool
-    nudge: tuple | None      # (last nudge epoch, last ARP reply epoch, gateway) when the nudge is on
+    nudge: tuple[float, float, str | None] | None  # (last nudge, last ARP reply, gateway) when on
     vlan_pcp_error: str | None   # why the VLAN priority could not be set
     config_error: bool
     vmac: str | None = None  # the source-MAC rewrite state, None when that option is off

@@ -131,7 +131,7 @@ class _FollowAttempt:
     follow_to: str | None = None   # last address we asked configd to follow to
     follow_from: str | None = None   # address we followed FROM (for the retry watchdog)
     fired_at: float = 0.0            # when we last dispatched follow_update (retry deadline)
-    gw_args: list = field(default_factory=list)  # follow_update tail [old_gw, new_gw, bits] ("-" = unchanged); else []
+    gw_args: list[str] = field(default_factory=list)  # [old_gw, new_gw, bits] ("-" = NO_CHANGE), or []
     redrives: int = 0                # watchdog re-drives of a network-only update
 
 
@@ -167,7 +167,7 @@ class FollowHooks:
     asks for an early renew (to confirm a changed network). Their return values
     are ignored (fire-and-forget)."""
     on_refused_address: Callable[[str, str], None]
-    dispatch: Callable[[str, str, list], None]
+    dispatch: Callable[[str, str, list[str]], None]
     renew: Callable[[], None]
 
 

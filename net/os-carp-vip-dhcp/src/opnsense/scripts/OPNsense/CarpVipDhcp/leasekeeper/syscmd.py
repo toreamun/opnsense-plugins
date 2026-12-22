@@ -84,7 +84,7 @@ def ifconfig(iface=None, *, quiet=True):
     Quiet by default: the callers (CARP-role probe, CARP-state map, carrier check)
     each apply their own error policy and parse what they need -- a CARP line, the
     carrier status -- from the text (ifparse)."""
-    res = run([IFCONFIG] + ([iface] if iface else []), quiet=quiet)
+    res = run([IFCONFIG, iface] if iface else [IFCONFIG], quiet=quiet)
     return res.stdout if res is not None and res.returncode == 0 else None
 
 

@@ -408,6 +408,7 @@ def _hour_long_keeper(lk, monkeypatch, tmp_path, *, master=True, bound=True):
     k._iface_link_up = lambda: True
     k._ensure_capture = lambda: None
     k._dhcp.binding.lease_time, k._dhcp.binding.acquired_at = 86400, time.monotonic()
+
     if not bound:
         k._dhcp.binding.yiaddr = None
 
@@ -421,6 +422,7 @@ def _hour_long_keeper(lk, monkeypatch, tmp_path, *, master=True, bound=True):
 
     def wait(secs, **_kw):
         clock["now"] += secs
+
         if clock["now"] >= end:
             k._signals.request_stop()
         return not k._signals.stopping
@@ -472,3 +474,19 @@ def test_a_new_or_renewed_lease_is_in_the_heartbeat_at_once(lk, monkeypatch, tmp
     k._dhcp.binding.lease_time = 7200
     k._on_lease_extended(lk.Phase.RENEW, prior)
     assert " lease=7200 " in k.beats[-1][1]
+
+
+def test_a_heartbeat_that_cannot_be_written_is_logged_and_does_not_stop_the_keeper(lk, tmp_path, caplog):
+    keeper = _keeper(lk, heartbeat_path=str(tmp_path))         # a directory: an OSError other than "not found"
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        keeper._publish_heartbeat()
+    assert "heartbeat write failed" in caplog.text
+
+
+def test_the_heartbeat_starts_with_whole_seconds(lk, tmp_path, monkeypatch):
+    # status.py and the banner read it as an integer.
+    hb = tmp_path / "hb"
+    keeper = _keeper(lk, heartbeat_path=str(hb))
+    monkeypatch.setattr(time, "time", lambda: 1_800_000_000.75)
+    keeper._publish_heartbeat()
+    assert hb.read_text().split()[0] == "1800000000"

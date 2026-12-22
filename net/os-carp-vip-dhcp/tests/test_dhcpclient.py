@@ -94,6 +94,18 @@ def test_an_init_reboot_ack_for_another_address_returns_the_follow_decision(lk, 
     assert asked == [("100.64.4.60", ack, lk.Phase.INIT_REBOOT, True)]
 
 
+@pytest.mark.parametrize("decision", [True, False])
+def test_a_dora_ack_for_another_address_returns_the_follow_decision(lk, decision):
+    c = _client(lk)
+    c.binding.yiaddr, c.binding.server_id = "100.64.4.60", "100.64.4.1"    # the OFFER
+    ack = _reply(lk, lk.ACK, "100.64.4.60")
+    c._wait_for_dhcp_reply = lambda want, timeout, *a: ack
+    asked = []
+    c._on_changed_address = lambda *args: asked.append(args) or decision
+    assert c._request_offer("100.64.4.7") is decision
+    assert asked == [("100.64.4.60", ack, lk.Phase.DORA, True)]
+
+
 def test_reboot_skipped_without_request_ip(lk):
     c = _client(lk)
     assert c.init_reboot(None) is False  # no known address -> nothing to reboot-request

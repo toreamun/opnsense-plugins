@@ -6,6 +6,7 @@
  *     php net/os-carp-vip-dhcp/tests/php/test_wan_gateway.php
  */
 
+require __DIR__ . '/strict.php';
 require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/WanGateway.php';
 
 use OPNsense\CarpVipDhcp\WanGateway;

@@ -41,7 +41,7 @@ def _record(demote="1", request=VIP):
     return f"request={request}|iface=vtnet0|chaddr=00:00:5e:00:01:95|vhid=149|demote={demote}\n"
 
 
-def _run(tmp_path, conf=None, hb=None, age=0):
+def _run(tmp_path, conf=None, hb=None, age=0, stat_works=True):
     """Run the hook against keeper.conf `conf` and heartbeat content `hb` (None = no
     file), the heartbeat's mtime `age` seconds old. Returns the exit code."""
     d = _posix(tmp_path)
@@ -60,6 +60,7 @@ def _run(tmp_path, conf=None, hb=None, age=0):
     stat = bindir / "stat"
     stat.write_text("#!/bin/sh\n"
                     "[ \"$1\" = -f ] && [ \"$2\" = %m ] || exit 1\n"
+                    f"{'' if stat_works else 'exit 1'}\n"
                     f"exec '{_posix(sys.executable)}' -c "
                     "'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' \"$3\"\n",
                     encoding="utf-8")
@@ -163,3 +164,13 @@ def test_a_configuration_error_demotes_on_either_role(tmp_path, hb):
     # A keeper with a configuration error sends no DHCP, so a backup in that state could
     # not take the lease if it were promoted: it must not be eligible for the master role.
     assert _run(tmp_path, _record(), hb.replace("\n", " cfgerr=1\n")) == 1
+
+
+def test_a_heartbeat_whose_age_cannot_be_read_demotes(tmp_path):
+    assert _run(tmp_path, _record(), BOUND_MASTER, stat_works=False) == 1
+
+
+def test_a_record_does_not_take_a_field_from_the_one_before_it(tmp_path):
+    # Only the first keeper asked for fail over on loss; the second has no heartbeat.
+    second = "request=100.64.4.8|iface=vtnet0|chaddr=00:00:5e:00:01:96|vhid=150\n"
+    assert _run(tmp_path, _record() + second, BOUND_MASTER) == 0

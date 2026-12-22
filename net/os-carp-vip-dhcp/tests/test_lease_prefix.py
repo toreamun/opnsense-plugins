@@ -269,6 +269,32 @@ def test_follow_with_a_refused_gateway_still_moves_the_address(lk, tmp_path):
     assert keeper.fired == ["100.64.5.60"] and keeper._follow_policy._attempt.net_args == []
 
 
+def test_a_new_prefix_without_a_router_must_reach_the_gateway_that_stays(lk, tmp_path, caplog):
+    keeper = _net_keeper(lk, tmp_path)
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        _confirmed(keeper, "RENEW", 30, None)          # 100.64.4.4/30, the gateway is .1
+    assert keeper.fired == []
+    assert "100.64.4.1 would be outside" in caplog.text
+
+
+def test_a_configured_gateway_that_is_no_address_gives_way_to_the_last_router(lk, tmp_path):
+    keeper = _net_keeper(lk, tmp_path, wan_gateway="dynamic")
+    keeper._dhcp.binding.last_router = "100.64.4.1"
+    keeper._follow_policy.on_changed_address(
+        "100.64.5.60", _ack_gw(lk, "100.64.5.60", "100.64.5.1", mask="255.255.255.0"), "DORA", True)
+    assert keeper._follow_policy._attempt.net_args == ["100.64.4.1", "100.64.5.1", "24"]
+
+
+def test_an_ack_without_a_router_reports_none_as_its_own(lk):
+    # The last router is kept for display and for the follow; one ACK's router must not
+    # count as confirmed by the next ACK that names none.
+    k = _keeper(lk)
+    k._dhcp.adopt(_ack_gw(lk, "100.64.4.7", "100.64.4.254", mask="255.255.255.0"))
+    k._dhcp.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
+    assert k._dhcp.binding.last_router == "100.64.4.254"
+    assert k._dhcp.binding.ack_router is None
+
+
 def test_an_ack_without_the_options_cannot_confirm(lk, tmp_path):
     # The binding keeps the last mask and router when an ACK omits them; the check uses
     # the current ACK's own options, so an ACK without them confirms nothing.

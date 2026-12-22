@@ -60,6 +60,8 @@ namespace {
         }
     }
 
+    require __DIR__ . '/strict.php';
+
     $failures = 0;
 
     function check($cond, $what)

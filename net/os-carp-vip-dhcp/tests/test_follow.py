@@ -271,6 +271,27 @@ def test_follow_deferred_when_dispatch_launch_fails(lk, tmp_path, monkeypatch):
     assert keeper._follow_policy._read_last_follow_time() > 0.0   # a real follow DID arm the throttle
 
 
+@pytest.mark.parametrize("damage", ["not a number", None])
+def test_a_follow_time_that_cannot_be_read_counts_as_never_and_warns(lk, tmp_path, caplog, damage):
+    keeper = _follow_keeper(lk, tmp_path)
+    state = tmp_path / "follow_state"
+    if damage is None:
+        state.mkdir()            # open() fails with an OSError, also for root
+    else:
+        state.write_text(damage)
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        assert keeper._follow_policy._read_last_follow_time() == 0.0
+    assert "throttle disarmed" in caplog.text
+
+
+def test_a_follow_goes_on_when_its_time_cannot_be_written(lk, tmp_path, caplog):
+    keeper = _follow_keeper(lk, tmp_path)
+    keeper._follow_policy._follow_time_file = str(tmp_path)       # a directory
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        keeper._follow_policy._record_follow_time()
+    assert "could not persist follow timestamp" in caplog.text
+
+
 def test_watchdog_redrives_stalled_follow(lk, tmp_path, monkeypatch):
     # The second re-drive mechanism: a follow that WAS dispatched but whose service
     # restart never replaced us (still alive past FOLLOW_RETRY_DEADLINE) is

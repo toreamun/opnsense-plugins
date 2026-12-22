@@ -16,6 +16,7 @@ if (!function_exists('gettext')) {
     }
 }
 
+require __DIR__ . '/strict.php';
 require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/VmacEgressRules.php';
 
 use OPNsense\CarpVipDhcp\VmacEgressRules;

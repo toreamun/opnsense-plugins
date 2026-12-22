@@ -157,3 +157,14 @@ def test_the_widget_and_the_page_judge_a_keeper_alike(state, page_text, widget_t
     for cell, text in ((_run_page_function("leaseCell", record), page_text), (_widget_lease_cell(record), widget_text)):
         shown = re.sub(r"<[^>]*>", "", cell)
         assert shown.split(":")[0] == text
+
+
+@pytest.mark.parametrize("path", [_VOLT, os.path.join(_WIDGETS, "CarpVipDhcp.js")])
+def test_the_page_and_the_widget_read_only_fields_status_py_writes(tmp_path, path):
+    # A field with another name reads as undefined in JavaScript: an empty cell, no error.
+    conf = tmp_path / "keeper.conf"
+    conf.write_text("request=192.0.2.10|iface=vtnet0|chaddr=00:00:5e:00:01:01|vhid=1\n")
+    written = status.read_keeper_statuses({}, {}, str(conf), str(tmp_path))[0]
+    read = set(re.findall(r"\bk\.(\w+)", _read(path)))
+    assert len(read) > 8
+    assert not read - set(written)

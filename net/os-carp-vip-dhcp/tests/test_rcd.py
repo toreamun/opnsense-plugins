@@ -135,6 +135,16 @@ def test_a_stop_fails_when_the_keeper_survives_the_kill(tmp_path, args, message,
     assert len(_pidfiles(tmp_path)) == (0 if stopped else 2)
 
 
+def test_a_stop_of_one_ends_its_supervisor_before_the_first_launch(tmp_path):
+    res = _rcd_with_processes(tmp_path, ("stop", "192_0_2_10"), "-TERM", _SUPERVISOR_BEFORE_ITS_FIRST_FORK)
+    assert res.returncode == 0
+    assert (tmp_path / "processes").read_text() == ""
+
+
+def test_a_restart_waits_for_a_supervisor_that_survived_without_a_child(tmp_path):
+    assert _rcd_with_processes(tmp_path, ("stop",), "never", _SUPERVISOR).returncode != 0
+
+
 @pytest.mark.parametrize("args", [("restart", "192_0_2_10"), ("restart",)])
 def test_a_restart_does_not_start_beside_a_keeper_that_survived(tmp_path, args):
     # Two keepers on one lease. The pidfile of the survivor stays, so a later start sees it.

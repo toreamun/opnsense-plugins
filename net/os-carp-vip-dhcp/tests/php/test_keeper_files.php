@@ -7,6 +7,7 @@
  *     php net/os-carp-vip-dhcp/tests/php/test_keeper_files.php
  */
 
+require __DIR__ . '/strict.php';
 require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/KeeperFiles.php';
 
 use OPNsense\CarpVipDhcp\KeeperFiles;

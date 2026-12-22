@@ -835,6 +835,7 @@ def test_an_error_that_stays_is_retried_after_a_pause(lk, monkeypatch):
 
     def broken_step():
         tries.append(clock["now"])
+
         if len(tries) == 3:
             k._signals.request_stop()
         raise RuntimeError("stays broken")
@@ -853,3 +854,39 @@ def test_waiting_for_the_carrier_leaves_the_backoff_as_it_was(lk):
         k._maintain_step()
     assert waits == [lk.REDORA_BACKOFF_MIN] * 3
     assert k._redora_backoff == lk.REDORA_BACKOFF_MIN
+
+
+def test_a_capture_that_does_not_start_is_tried_again(lk, monkeypatch):
+    clock = _fake_clock(monkeypatch)
+    monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
+    k = _keeper(lk)
+    k._probe_carp_master = lambda: True
+    k._capture.stop = lambda: None
+    tries = []
+
+    def start():
+        tries.append(clock["now"])
+        return len(tries) == 3
+    k._capture.start = start
+    k._maintain_step = k._signals.request_stop
+    assert k.run() == 0
+    k.close()
+
+    assert [later - earlier for earlier, later in itertools.pairwise(tries)] == [lk.CAPTURE_RETRY_DELAY] * 2
+
+
+@pytest.mark.parametrize("release_on_exit", [False, True])
+def test_a_stop_releases_the_lease_only_when_asked_to(lk, monkeypatch, release_on_exit):
+    # The other node takes the lease over: a RELEASE at an ordinary stop gives it away.
+    monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
+    k = _keeper(lk, release_on_exit=release_on_exit)
+    k._probe_carp_master = lambda: True
+    k._capture.stop = lambda: None
+    released = []
+    k._dhcp.release = lambda: released.append(True)
+    k._signals.request_stop()
+    monkeypatch.setattr(lk.time, "sleep", lambda *_a: None)
+    assert k.run() == 0
+    k.close()
+
+    assert released == [True] * release_on_exit

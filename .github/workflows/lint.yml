@@ -79,7 +79,7 @@ jobs:
       - name: PSR-12
         run: $(composer global config bin-dir --absolute)/phpcs --standard=PSR12 net/*/src/opnsense/mvc
       - name: php -l (syntax)
-        run: find net -name '*.php' -print0 | xargs -0 -n1 php -l
+        run: find net \( -name '*.php' -o -name '*.inc' \) -print0 | xargs -0 -n1 php -l
       # Plain PHP classes (DHCP option syntax and bytes, the field migration); no
       # OPNsense needed.
       - name: php tests

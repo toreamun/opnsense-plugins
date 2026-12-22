@@ -381,6 +381,7 @@ def test_a_shared_interface_overrules_a_configured_gateway(lk, monkeypatch, tmp_
     ("100.64.4.1", None, "100.64.4.129"),
     (None, "100.64.4.1", "100.64.4.129"),
     ("100.64.4.129", None, "100.64.4.1"),
+    ("100.64.4.129", None, "100.64.4.255"),   # inside the /25, but its broadcast address
 ])
 def test_a_shared_interface_checks_a_new_prefix_against_both_gateways(lk, tmp_path, caplog, gateways):
     # 100.64.4.130/25 reaches 100.64.4.129 but not 100.64.4.1. The kept gateway serves the
@@ -393,7 +394,19 @@ def test_a_shared_interface_checks_a_new_prefix_against_both_gateways(lk, tmp_pa
         keeper._follow_policy.on_changed_address(
             "100.64.4.130", _ack_gw(lk, "100.64.4.130", router, mask="255.255.255.128"), "DORA", True)
     assert keeper._follow_policy._attempt.net_args == []
-    assert any("100.64.4.1 would be outside the lease's subnet" in r.getMessage() for r in caplog.records)
+    assert any(("100.64.4.255 is not a usable router" if router.endswith("255") else "100.64.4.1 would be outside")
+               in r.getMessage() for r in caplog.records)
+
+
+def test_a_gateway_move_without_a_configured_prefix_refuses_an_implausibly_wide_one(lk, tmp_path, caplog):
+    keeper = _follow_keeper(lk, tmp_path)
+    keeper._follow_policy._net = lk.NetConfig()
+    keeper._dhcp.binding.last_router = "100.64.4.1"
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        keeper._follow_policy.on_changed_address(
+            "100.64.4.130", _ack_gw(lk, "100.64.4.130", "100.64.4.129", mask="254.0.0.0"), "DORA", True)
+    assert keeper._follow_policy._attempt.net_args == []
+    assert any("implausibly wide" in r.getMessage() for r in caplog.records)
 
 
 def test_a_shared_interface_with_the_same_gateway_says_nothing(lk, monkeypatch, tmp_path, caplog):
@@ -450,6 +463,7 @@ def test_follow_update_finishes_the_follow_when_the_new_keeper_did_not_start():
     alias, hooks = code.index("manage_alias.php 2>&1", start), code.index("plugins_configure('newwanip'", start)
     assert "exit(" not in code[start:hooks] and start < alias < hooks
     assert code[start:hooks].count("$start_rc") == 3   # set, tested and reported; guards nothing else
+    assert "else" not in code[start:alias]
     assert re.search(r"if \(\$start_rc !== 0\) \{\s*exit\(1\);", code[hooks:])
 
 

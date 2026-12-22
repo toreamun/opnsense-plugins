@@ -396,7 +396,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             problem = "the ACK carried no subnet mask"
         elif (move_gw or move_bits) and outside:
             problem = f"the gateway {outside[0]} would be outside the lease's subnet {address}/{bits}"
-        elif move_bits and lease_bits is not None and lease_bits < MIN_VIP_BITS:
+        elif (move_gw or move_bits) and lease_bits and lease_bits < MIN_VIP_BITS:
             problem = f"the subnet mask /{lease_bits} is implausibly wide (below /{MIN_VIP_BITS})"
         elif (move_gw or move_bits) and unusable:
             # Also for a prefix-only change: the kept gateway may become the new

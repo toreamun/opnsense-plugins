@@ -105,6 +105,16 @@ def test_stopping_one_keeper_fails_when_it_survives_the_kill(tmp_path, dies_on, 
     assert ("Stopped keeper 192_0_2_10." in res.stdout) is stopped
 
 
+def test_a_restart_does_not_start_beside_a_keeper_that_survived(tmp_path):
+    # Two keepers on one lease. The pidfile stays, so a later start sees it too.
+    pidfile = tmp_path / "carpvipdhcp-192_0_2_10.pid"
+    pidfile.write_text("4242\n")
+    res = _rcd(tmp_path, "restart", "192_0_2_10", prelude=f"DIES_ON=never\n{_FAKE_KILL}")
+    assert res.returncode != 0
+    assert not _launches(tmp_path)
+    assert pidfile.exists()
+
+
 def test_stopping_a_keeper_that_is_gone_succeeds(tmp_path):
     assert _rcd(tmp_path, "stop", "192_0_2_10").returncode == 0
 

@@ -168,7 +168,7 @@ carpvipdhcp_restart()
     # no need to re-branch here. carpvipdhcp_restarting makes stop's message say
     # the stop is part of a restart.
     carpvipdhcp_restarting=1
-    carpvipdhcp_stop
+    carpvipdhcp_stop || return 1    # never a second keeper beside one that survived
     carpvipdhcp_start
 }
 
@@ -193,17 +193,15 @@ carpvipdhcp_stop_keeper()
         sleep 1
         n=$((n + 1))
     done
-    survived=0
     if _any_pid_alive "${sup_pidfile}" "${child_pidfile}"; then
         for pf in "${sup_pidfile}" "${child_pidfile}"; do
             pid=$(carpvipdhcp_read_pid "${pf}") || continue
             kill -0 "${pid}" 2>/dev/null && kill -KILL "${pid}" 2>/dev/null
         done
         sleep 1
-        _any_pid_alive "${sup_pidfile}" "${child_pidfile}" && survived=1
+        _any_pid_alive "${sup_pidfile}" "${child_pidfile}" && return 1    # keep the pidfiles: it runs
     fi
     rm -f "${sup_pidfile}" "${child_pidfile}"
-    return "${survived}"
 }
 
 # True when a process recorded in any of the given pidfiles is alive.

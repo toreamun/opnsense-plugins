@@ -422,7 +422,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 # a lost reservation, a server that keys on the client-id does this while
                 # it holds the address for a different client identity.
                 hint = (" (if the client-id was changed, the server may hold this address for "
-                        "the old identity until that lease runs out)") if phase == Phase.REBOOT else ""
+                        "the old identity until that lease runs out)") if phase == Phase.INIT_REBOOT else ""
                 LOG.warning("DHCPNAK in %s for %s (server %s, xid 0x%08x%s)%s%s",
                             phase, for_addr or "an unspecified address",
                             rx.server_id or "unknown", self.xid,
@@ -655,7 +655,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         sent_at = None
         for attempt in range(1, INIT_REBOOT_ATTEMPTS + 1):
             self._ensure_capture()
-            if self._must_end_exchange(Phase.REBOOT):
+            if self._must_end_exchange(Phase.INIT_REBOOT):
                 return False
             self._rx = None
             sent_at = time.monotonic() if sent_at is None else sent_at
@@ -667,13 +667,13 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 self._pause(SEND_RETRY_DELAY)
                 continue
 
-            rx = self._wait_for_dhcp_reply(ACK, ACQUIRE_REPLY_TIMEOUT, Phase.REBOOT, request_ip)
+            rx = self._wait_for_dhcp_reply(ACK, ACQUIRE_REPLY_TIMEOUT, Phase.INIT_REBOOT, request_ip)
             if rx and rx.mtype == NAK:
                 return False   # server refused our known address -> full DISCOVER
             if rx:
                 got = rx.yiaddr
                 if got and got != request_ip:
-                    return self._on_changed_address(got, rx, Phase.REBOOT, True)
+                    return self._on_changed_address(got, rx, Phase.INIT_REBOOT, True)
                 self.adopt(rx, sent_at=sent_at)
                 if not self.binding.yiaddr:
                     self.binding.yiaddr = request_ip   # ACK without yiaddr: we asked for it

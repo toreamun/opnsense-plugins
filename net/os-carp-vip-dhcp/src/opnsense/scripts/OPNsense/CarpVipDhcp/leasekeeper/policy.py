@@ -586,4 +586,4 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             return
         LOG.info("observed peer DHCP ACK for %s (we hold %s) -- following early to converge",
                  rx.yiaddr, self._dhcp.binding.yiaddr)
-        self.on_changed_address(rx.yiaddr, rx, Phase.OBSERVED, release_on_enforce=False)
+        self.on_changed_address(rx.yiaddr, rx, Phase.PEER_ACK, release_on_enforce=False)

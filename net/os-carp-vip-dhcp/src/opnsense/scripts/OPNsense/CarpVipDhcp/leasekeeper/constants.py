@@ -261,10 +261,10 @@ class Phase(StrEnum):
     may legitimately answer). A StrEnum so the member both compares by value and
     formats to its label in log lines."""
     DORA = "DORA"
-    REBOOT = "REBOOT"
+    INIT_REBOOT = "INIT-REBOOT"
     RENEW = "RENEW"
     REBIND = "REBIND"
-    OBSERVED = "OBSERVED"
+    PEER_ACK = "PEER-ACK"
 
 
 class TimingSource(StrEnum):

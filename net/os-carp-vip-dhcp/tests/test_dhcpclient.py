@@ -91,7 +91,7 @@ def test_an_init_reboot_ack_for_another_address_returns_the_follow_decision(lk, 
     asked = []
     c._on_changed_address = lambda *args: asked.append(args) or decision
     assert c.init_reboot("100.64.4.7") is decision
-    assert asked == [("100.64.4.60", ack, lk.Phase.REBOOT, True)]
+    assert asked == [("100.64.4.60", ack, lk.Phase.INIT_REBOOT, True)]
 
 
 def test_reboot_skipped_without_request_ip(lk):

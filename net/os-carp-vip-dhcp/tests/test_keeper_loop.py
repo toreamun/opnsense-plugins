@@ -259,7 +259,7 @@ def test_dhcpnak_logs_reason(lk, caplog, message, expect):
     assert any(expect in r.getMessage() for r in caplog.records)
 
 
-@pytest.mark.parametrize("phase, hinted", [("REBOOT", True), ("DORA", False), ("RENEW", False)])
+@pytest.mark.parametrize("phase, hinted", [("INIT-REBOOT", True), ("DORA", False), ("RENEW", False)])
 def test_dhcpnak_in_reboot_names_the_client_identity_cause(lk, caplog, phase, hinted):
     # A NAK to INIT-REBOOT is what a server keyed on option 61 sends after a client-id
     # change; the hint belongs there only, not on every NAK.

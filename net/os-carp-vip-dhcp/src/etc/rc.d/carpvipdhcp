@@ -75,7 +75,7 @@ carpvipdhcp_start()
         [ -n "${only_keeper_id}" ] && [ "${keeper_id}" != "${only_keeper_id}" ] && continue
         found=1
         sup_pidfile=$(carpvipdhcp_run_file "${keeper_id}" pid)
-        if pid=$(carpvipdhcp_read_pid "${sup_pidfile}") && kill -0 "${pid}" 2>/dev/null; then
+        if _keeper_pid "${sup_pidfile}" >/dev/null; then
             continue
         fi
         # The daemon reads its settings from its own keeper.conf record (by id), so no
@@ -115,12 +115,28 @@ _keeper_child_pids()
     pgrep -f "python3.*OPNsense/CarpVipDhcp/lease[-_]keeper.py" 2>/dev/null
 }
 
-# List the daemon(8) supervisors by the title that start gives them. One that waits to
-# respawn its keeper has no child to find it by, and a pidfile can be lost or be old.
+# List the daemon(8) supervisors by the title that start gives them, or by the command
+# line of one that has not launched its keeper yet. One that waits to respawn its keeper
+# has no child to find it by, and a pidfile can be lost or be old.
 _supervisor_pids()
 {
-    pgrep -f "^daemon: ${name}-" 2>/dev/null
+    pgrep -f "^(daemon: |[^ ]*daemon .* -t )${name}-" 2>/dev/null
 }
+
+# _keeper_pid <pidfile>: print the pid it holds when that process lives and is the keeper
+# or supervisor the file is named after. An old file may hold the pid of another process.
+_keeper_pid()
+(
+    pid=$(carpvipdhcp_read_pid "$1") || return 1
+    owner=${1##*/}
+    owner=${owner%.pid}
+    owner=${owner%.child}
+    # Both name it: the supervisor in its title or -t, the keeper in its --pidfile.
+    case "$(ps -ww -o args= -p "${pid}" 2>/dev/null)" in
+        *"${owner}"[!A-Za-z0-9_]*) printf '%s' "${pid}" ;;
+        *) return 1 ;;
+    esac
+)
 
 _any_keeper_alive()
 {
@@ -212,21 +228,21 @@ carpvipdhcp_stop_keeper()
     sup_pidfile=$(carpvipdhcp_run_file "${keeper_id}" pid)
     child_pidfile=$(carpvipdhcp_run_file "${keeper_id}" child.pid)
     for pf in "${sup_pidfile}" "${child_pidfile}"; do
-        pid=$(carpvipdhcp_read_pid "${pf}") || continue
+        pid=$(_keeper_pid "${pf}") || continue
         kill -TERM "${pid}" 2>/dev/null
     done
     n=0
-    while [ "${n}" -lt 10 ] && _any_pid_alive "${sup_pidfile}" "${child_pidfile}"; do
+    while [ "${n}" -lt 10 ] && _any_keeper_pid_alive "${sup_pidfile}" "${child_pidfile}"; do
         sleep 1
         n=$((n + 1))
     done
-    if _any_pid_alive "${sup_pidfile}" "${child_pidfile}"; then
+    if _any_keeper_pid_alive "${sup_pidfile}" "${child_pidfile}"; then
         for pf in "${sup_pidfile}" "${child_pidfile}"; do
-            pid=$(carpvipdhcp_read_pid "${pf}") || continue
-            kill -0 "${pid}" 2>/dev/null && kill -KILL "${pid}" 2>/dev/null
+            pid=$(_keeper_pid "${pf}") || continue
+            kill -KILL "${pid}" 2>/dev/null
         done
         sleep 1
-        if _any_pid_alive "${sup_pidfile}" "${child_pidfile}"; then
+        if _any_keeper_pid_alive "${sup_pidfile}" "${child_pidfile}"; then
             _remove_dead_pidfiles "${sup_pidfile}" "${child_pidfile}"
             return 1
         fi
@@ -240,16 +256,15 @@ carpvipdhcp_stop_keeper()
 _remove_dead_pidfiles()
 {
     for dead_pf in "$@"; do
-        _any_pid_alive "${dead_pf}" || rm -f "${dead_pf}"
+        _any_keeper_pid_alive "${dead_pf}" || rm -f "${dead_pf}"
     done
 }
 
-# True when a process recorded in any of the given pidfiles is alive.
-_any_pid_alive()
+# True when a keeper or supervisor recorded in any of the given pidfiles is alive.
+_any_keeper_pid_alive()
 {
     for pf in "$@"; do
-        pid=$(carpvipdhcp_read_pid "${pf}") || continue
-        kill -0 "${pid}" 2>/dev/null && return 0
+        _keeper_pid "${pf}" >/dev/null && return 0
     done
     return 1
 }
@@ -261,7 +276,7 @@ carpvipdhcp_status()
     for pidfile in $(carpvipdhcp_run_file '*' pid); do
         [ -f "${pidfile}" ] || continue
         case "${pidfile}" in *.child.pid) continue ;; esac
-        if pid=$(carpvipdhcp_read_pid "${pidfile}") && kill -0 "${pid}" 2>/dev/null; then
+        if _keeper_pid "${pidfile}" >/dev/null; then
             running=$((running + 1))
         fi
     done

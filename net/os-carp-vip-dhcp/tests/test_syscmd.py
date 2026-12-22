@@ -265,7 +265,9 @@ def test_the_command_building_rule_sees_what_it_should():
 
 
 _PROCESS_STARTERS = re.compile(
-    r"\b(?:import subprocess|from subprocess import|os\.(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*)\()")
+    r"\b(?:import (?:[\w.]+, *)*(?:subprocess|pty)\b|from (?:subprocess|pty) import"
+    r"|from os import .*\b(?:system|popen|fork|exec\w*|spawn\w*|posix_spawn\w*)\b"
+    r"|os\.(?:system|popen|fork|exec\w*|spawn\w*|posix_spawn\w*)\()")
 
 
 def test_only_syscmd_starts_processes():
@@ -279,8 +281,8 @@ def test_only_syscmd_starts_processes():
 
 
 def test_the_process_starter_rule_sees_what_it_should():
-    hits = [line for line in ("import subprocess", "from subprocess import run", "os.system('x')",
-                              "os.execv(p, a)", "os.posix_spawn(p, a, e)", "os.getpid()", "subprocess_like = 1")
-            if _PROCESS_STARTERS.search(line)]
-    assert hits == ["import subprocess", "from subprocess import run", "os.system('x')",
-                    "os.execv(p, a)", "os.posix_spawn(p, a, e)"]
+    starters = ["import subprocess", "import os, subprocess", "from subprocess import run", "import pty",
+                "from os import path, popen", "os.system('x')", "os.fork()", "os.execv(p, a)",
+                "os.posix_spawn(p, a, e)"]
+    others = ["os.getpid()", "subprocess_like = 1", "from os import path", "import os, re"]
+    assert [line for line in starters + others if _PROCESS_STARTERS.search(line)] == starters

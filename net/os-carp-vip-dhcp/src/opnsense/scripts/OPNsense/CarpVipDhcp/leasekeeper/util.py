@@ -12,7 +12,7 @@ import time
 
 
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
-_PID_DIGITS = re.compile(r"[0-9]+")         # a pidfile's content, as the shell takes it
+_PID_DIGITS = re.compile(r"[0-9]{1,18}")    # a pidfile's content; longer is no pid (int() raises on 4300+)
 _FS_UNSAFE = re.compile(r"[^A-Za-z0-9]")   # what a file name built from an address may not hold
 
 # Shared sentinel: a unique object distinct from every real value AND from None,

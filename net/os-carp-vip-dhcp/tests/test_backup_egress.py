@@ -255,6 +255,17 @@ def test_backup_egress_specific_prefixes(lk, monkeypatch):
     assert "0.0.0.0/1" not in fake.routes
 
 
+def test_backup_egress_specific_prefixes_removed_on_master(lk, monkeypatch):
+    rec, fake = _backup(lk, monkeypatch, "enforce",
+                        backup_egress=_becfg(gateway=BE_GW, form=BackupEgressForm.PREFIXES,
+                                             prefixes=("192.0.2.0/24",)))
+    rec.reconcile_backup_egress(False)
+    assert fake.routes.get("192.0.2.0/24") == BE_GW
+
+    rec.reconcile_backup_egress(True)
+    assert "192.0.2.0/24" not in fake.routes
+
+
 def test_backup_egress_host_prefix_round_trips(lk, monkeypatch):
     # a /32 host prefix prints without a CIDR suffix in netstat; it must still round-
     # trip so we do not re-add + false-ERROR every tick.

@@ -253,6 +253,15 @@
   "run /sbin/route -n add -inet 192.0.2.0/24 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
+ "test_backup_egress.py::test_backup_egress_specific_prefixes_removed_on_master": [
+  "run /sbin/route -n get -inet 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 192.0.2.0/24 10.0.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n delete -inet 192.0.2.0/24 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
+ ],
  "test_follow.py::test_a_dispatched_follow_is_redriven_from_the_old_address": [
   "Popen /usr/local/sbin/configctl -d carpvipdhcp follow_update 100.64.4.7 100.64.4.60 | start_new_session=True stderr=-3 stdin=-3 stdout=-3",
   "Popen /usr/local/sbin/configctl -d carpvipdhcp follow_update 100.64.4.7 100.64.4.60 | start_new_session=True stderr=-3 stdin=-3 stdout=-3"

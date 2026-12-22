@@ -108,6 +108,26 @@ if (isset($config['virtualip']['vip']['mode'])) {
 }
 $bits_changed = false;
 
+// Only the address of a keeper follows the ISP. An earlier run or HA sync may have moved the
+// keeper already, with its VIP or alone. With both on the new address, a VIP that still has
+// the old one is not the keeper's.
+$keepers = (array)($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'] ?? []);
+if (isset($keepers['carpVip'])) {
+    $keepers = [$keepers];   // a single keeper that is not in a list, as for the VIPs
+}
+$keeper_ips = array_column($keepers, 'carpVip');
+$carp_ips = [];
+foreach (($config['virtualip']['vip'] ?? []) ?: [] as $vip) {
+    if (($vip['mode'] ?? '') === 'carp') {
+        $carp_ips[] = $vip['subnet'] ?? '';
+    }
+}
+$anothers = in_array($old_ip, $carp_ips, true) && in_array($new_ip, $carp_ips, true);
+if (!in_array($old_ip, $keeper_ips, true) && (!in_array($new_ip, $keeper_ips, true) || $anothers)) {
+    ScriptLog::report(LOG_WARNING, "no keeper with address {$old_ip}; nothing is changed");
+    exit(0);
+}
+
 // 1. Rewrite the CARP VIP whose current subnet is old_ip.
 if (isset($config['virtualip']['vip']) && is_array($config['virtualip']['vip'])) {
     foreach ($config['virtualip']['vip'] as $idx => $vip) {

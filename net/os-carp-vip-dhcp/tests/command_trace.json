@@ -152,6 +152,15 @@
   "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.6 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
+ "test_backup_egress.py::test_backup_egress_ownership_pruned_when_our_routes_are_already_gone": [
+  "run /sbin/ifconfig -f inet:cidr sync0 inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 0.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n add -inet 128.0.0.0/1 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
+ ],
  "test_backup_egress.py::test_backup_egress_partial_install_adds_missing_only": [
   "run /sbin/route -n get -inet 10.168.9.1 | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /usr/bin/netstat -rn -f inet | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
@@ -1019,6 +1028,23 @@
   "run /usr/sbin/ngctl msg vmac_vtnet0: getconfig | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
   "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
   "run /usr/sbin/ngctl msg vmac_vtnet0: getstats | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
+ ],
+ "test_vmac.py::test_a_master_rebuilds_at_once_after_scrubbing_a_leftover_beside_its_half_graph": [
+  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /sbin/kldload -n ng_ether | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /sbin/kldload -n ng_patch | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl shutdown '[00000001]:' | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl shutdown '[00000003]:' | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl -f - | capture_output=True check=False errors='replace' input='mkpeer vtnet0: patch upper in\\nname vtnet0:upper vmac_vtnet0\\nconnect vtnet0: vmac_vtnet0: lower out\\nmsg vmac_vtnet0: setconfig { count=2 csum_flags=0 relative_offset=0 ops=[ { mode=1 value=0x00005e00 length=4 offset=6 } { mode=1 value=0x0195 length=2 offset=10 } ] }\\n' quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl msg vmac_vtnet0: getconfig | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
+  "run /usr/sbin/ngctl msg vtnet0: getautosrc | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
  ],
  "test_vmac.py::test_a_restart_on_a_master_adopts_without_a_mutation": [
   "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",

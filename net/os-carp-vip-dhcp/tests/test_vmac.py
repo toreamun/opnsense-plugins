@@ -439,6 +439,19 @@ def test_an_unnamed_leftover_on_the_hooks_is_scrubbed(ng, caplog, role):
     assert sum("unnamed patch node" in r.getMessage() for r in _warnings(caplog)) == 1
 
 
+def test_a_master_rebuilds_at_once_after_scrubbing_a_leftover_beside_its_half_graph(ng):
+    # Our named node holds only upper and an unnamed leftover holds lower: the teardown
+    # removes both, so the same pass must see nothing of ours left and build afresh.
+    ng.add_patch(NODE, "vtnet0", hooks=("in",))
+    ng.nodes["<unnamed>"] = vm_node("patch")
+    ng.link("<unnamed>", "out", "vtnet0", "lower")
+    e = _egress()
+
+    e.reconcile(True)
+    assert "<unnamed>" not in ng.nodes
+    assert _built(ng) and e.status() == "built"
+
+
 # ---- ownership by signature, removal by ID, another CARP group, markers ----
 
 @pytest.mark.parametrize("hook, peer_hook, ours", [

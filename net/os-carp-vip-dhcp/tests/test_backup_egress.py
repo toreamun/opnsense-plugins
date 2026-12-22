@@ -185,6 +185,22 @@ def test_backup_egress_ownership_pruned_after_removal(lk, monkeypatch):
     assert RouteCommand.CHANGE not in fake.verbs          # never overwrote it
 
 
+def test_backup_egress_ownership_pruned_when_our_routes_are_already_gone(lk, monkeypatch):
+    # The master finds none of our routes (something else removed them): the old peer is
+    # no longer ours either, so a route that later appears via it is foreign and kept.
+    rec, fake = _backup(lk, monkeypatch, "enforce",
+                        backup_egress=_becfg(interface="sync0"),
+                        ifaces={"sync0": ("10.168.9.2", 30)})
+    rec.reconcile_backup_egress(False)             # backup: install via peer .1 (own .1)
+    fake.routes.pop("0.0.0.0/1")
+    fake.routes.pop("128.0.0.0/1")                 # removed behind our back
+    rec.reconcile_backup_egress(True)              # master: nothing of ours -> .1 retired
+
+    fake.routes["0.0.0.0/1"] = "10.168.9.1"        # a foreign route appears at the old peer
+    rec.reconcile_backup_egress(True)
+    assert fake.routes.get("0.0.0.0/1") == "10.168.9.1"
+
+
 def test_backup_egress_collision_warns_once_and_rearms(lk, monkeypatch, caplog):
     # A persistent foreign /1 warns once (not per tick); once it clears and re-collides a
     # second warning fires -- rising-edge parity with the unresolved-gateway gate.

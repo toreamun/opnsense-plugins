@@ -110,7 +110,7 @@ namespace {
     {
         global $scratch;
         $vips = '';
-        foreach (['192.0.2.10', '192.0.2.11', '192.0.2.12'] as $i => $address) {
+        foreach (['192.0.2.10', '192.0.2.11', '192.0.2.12', '2001:db8::10'] as $i => $address) {
             $vhid = $i + 1;
             $vips .= "<vip uuid=\"{$vhid}1111111-1111-4111-8111-111111111111\"><interface>wan</interface>"
                 . "<mode>carp</mode><subnet>$address</subnet><subnet_bits>24</subnet_bits><vhid>$vhid</vhid></vip>";

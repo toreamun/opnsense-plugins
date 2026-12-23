@@ -264,10 +264,20 @@ class CarpVipDhcpStatus extends AbstractStatus
     {
         $id = KeeperFiles::keeperId($requestIp);
         $heartbeat = trim((string)@file_get_contents(KeeperFiles::runFile($id, 'hb')));   // missing file -> ''
-        $problem = $this->heartbeatProblem($id, $heartbeat);
-        if ($problem !== null) {
-            return $problem;
-        }
+        // The first one counts: a cause comes before what follows from it.
+        return $this->heartbeatProblem($id, $heartbeat)
+            ?? $this->dhcpProblem($heartbeat)
+            ?? $this->rewriteProblem($heartbeat, $unremovedReported)
+            ?? $this->leaseProblem($heartbeat, $requestIp, $nudgeInterval);
+    }
+
+    /**
+     * What the keeper says is wrong with its DHCP, on either node.
+     *
+     * @return array{reason: string, certain: bool}|null
+     */
+    private function dhcpProblem(string $heartbeat): ?array
+    {
         if (strpos($heartbeat, 'MISMATCH') !== false) {
             return self::certain(gettext('ISP handed a different address than the VIP'));
         }
@@ -283,10 +293,19 @@ class CarpVipDhcpStatus extends AbstractStatus
                 $m[1]
             ));
         }
-        // Send from the lease MAC while master (experimental; the token is there only
-        // when it is on). A rewrite that could not be removed may still be active on
-        // any node; on the master it must be active, or an ISP that checks the source
-        // MAC drops the traffic. On a backup a refusal is shown on the Status page.
+        return null;
+    }
+
+    /**
+     * Send from the lease MAC while master (experimental; the token is there only when it is
+     * on). A rewrite that could not be removed may still be active on any node; on the master
+     * it must be active, or an ISP that checks the source MAC drops the traffic. On a backup a
+     * refusal is shown on the Status page.
+     *
+     * @return array{reason: string, certain: bool}|null
+     */
+    private function rewriteProblem(string $heartbeat, bool $unremovedReported): ?array
+    {
         // unknown on a confirmed master: the role was read but the CARP groups on the
         // interface were not, so the keeper builds nothing and removes the rewrite after a
         // few probes. (With an unreadable role the heartbeat has no master=1.)
@@ -320,6 +339,16 @@ class CarpVipDhcpStatus extends AbstractStatus
                 ));
             }
         }
+        return null;
+    }
+
+    /**
+     * A master without its lease, or one whose gateway has stopped answering.
+     *
+     * @return array{reason: string, certain: bool}|null
+     */
+    private function leaseProblem(string $heartbeat, string $requestIp, int $nudgeInterval): ?array
+    {
         if (strpos($heartbeat, 'bound=' . $requestIp . ' ') !== false) {
             $reason = $this->arpReachabilityReason($heartbeat, $nudgeInterval);
             // A new master still has the reply from its last time as master, until the gateway answers.

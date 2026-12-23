@@ -40,6 +40,8 @@ foreach (
         ['clientIdentifier', ['clientIdentifier' => 'options']],
         ['carpVip', ['carpVip' => '192.0.2.99']],
         ['carpVip', ['carpVip' => '']],
+        ['carpVip', ['carpVip' => '2001:db8::10']],
+        ['vmacEgress', ['vmacEgress' => '1']],
         ['hostname', ['hostname' => 'two words']],
         ['chaddrOverride', ['chaddrOverride' => 'no mac']],
         ['chaddrOverride', ['chaddrOverride' => '0011.2233.4455']],
@@ -48,6 +50,18 @@ foreach (
     same(save_on(KEEPER_A, $fields), ["keeper.$field"], 'refused: ' . json_encode($fields));
 }
 same(saved(KEEPER_A, 'chaddrOverride'), null, 'a refused save stores nothing');
+
+// A value stored before it was refused: said when its own keeper is edited, not another one.
+$dotted = ['chaddrOverride' => '0011.2233.4455'] + FIRST;
+same(save_on(KEEPER_A, ['description' => 'x'], $dotted), ['keeper.chaddrOverride'], 'its own keeper is edited');
+same(save_on(KEEPER_B, ['description' => 'x'], $dotted), 'saved', 'the other keeper is edited');
+$model = new CarpVipDhcp();
+same(count($model->performValidation()), 0, 'nothing changed: nothing to refuse');
+$refused = [];
+foreach ($model->performValidation(true) as $message) {
+    $refused[] = $message->getField();
+}
+same($refused, ['keepers.keeper.' . KEEPER_A . '.chaddrOverride'], 'validating all of it finds the stored fault');
 
 // What two keepers may not share, whichever of them is edited.
 foreach (

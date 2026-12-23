@@ -232,11 +232,31 @@ namespace {
         check(str_contains($message, $want), "the first look should say '$want', said '$message'");
     }
 
+    // Several faults at once: the cause is said, not what follows from it, whatever their order.
+    $faults = [
+        'different address' => 'MISMATCH',
+        'configuration error' => 'cfgerr=1',
+        'VLAN priority' => 'pcperr=EINVAL',
+        'not active on the master' => 'vmac=refused:other',
+        'not holding the lease' => 'demote_now=1',
+    ];
+    while ($faults !== []) {
+        $message = lasting('bound=- master=1 ' . implode(' ', array_reverse($faults)));
+        $want = array_key_first($faults);
+        check(str_contains($message, $want), "'$want' comes first, said '$message'");
+        array_shift($faults);
+        foreach (array_keys($faults) as $later) {
+            check(!str_contains($message, $later), "'$later' is not said beside '$want'");
+        }
+    }
+
     // What a start passes through is not said at the first look.
     check(firstLook(null) === '', 'no heartbeat yet');
     check(firstLook($healthy, 36000, 5) === '', 'a heartbeat from before the start is not a stalled daemon');
     check(firstLook('bound=- master=0 cfgerr=1', 60, 5) === '', 'an error from before the start is not said');
-    check(firstLook('bound=' . VIP . ' master=1 vmac=unknown') === '', 'a rewrite that is being built');
+    foreach (['unknown', 'unavailable:ngctl', 'refused:other', 'failed:teardown'] as $state) {
+        check(firstLook('bound=' . VIP . " master=1 vmac=$state") === '', "a rewrite that may still settle: $state");
+    }
     check(
         firstLook('bound=' . VIP . ' master=1 nudge=1 arpok=' . (time() - 9000)) === '',
         'a new master has the reply from its last time as master until the gateway answers'

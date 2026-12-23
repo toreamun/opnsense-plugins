@@ -156,26 +156,58 @@ class CarpVipDhcp extends BaseModel
     public function performValidation($validateFullModel = false)
     {
         $messages = parent::performValidation($validateFullModel);
+        $ours = [
+            ...$this->optionMessages(),
+            ...$this->fieldMessages((bool)$validateFullModel),
+            ...$this->conflictMessages(),
+            ...$this->vmacEgressMessages(),
+        ];
+        foreach ($ours as $message) {
+            $messages->appendMessage($message);
+        }
+        return $messages;
+    }
+
+    /**
+     * Send Options and Request Options that do not parse, and a Client identifier From Send
+     * Options without its line there.
+     *
+     * @return list<Message>
+     */
+    private function optionMessages(): array
+    {
+        $messages = [];
         foreach ($this->keepers->keeper->iterateItems() as $keeper) {
             $base = $keeper->__reference;
             list($send, $request) = self::parsedOptions($keeper);
             foreach ($send['errors'] as $error) {
-                $messages->appendMessage(new Message($error, $base . '.sendOptions'));
+                $messages[] = new Message($error, $base . '.sendOptions');
             }
             foreach ($request['errors'] as $error) {
-                $messages->appendMessage(new Message($error, $base . '.requestOptions'));
+                $messages[] = new Message($error, $base . '.requestOptions');
             }
             $codes = array_column($send['options'], 0);
             if (
                 (string)$keeper->clientIdentifier === 'options'
                 && !in_array(self::CLIENT_IDENTIFIER_OPTION, $codes, true)
             ) {
-                $messages->appendMessage(new Message(
+                $messages[] = new Message(
                     gettext('From Send Options needs a dhcp-client-identifier line in Send Options.'),
                     $base . '.clientIdentifier'
-                ));
+                );
             }
         }
+        return $messages;
+    }
+
+    /**
+     * What a field may not hold, for the fields this save changes, or for all of them.
+     *
+     * @return list<Message>
+     */
+    private function fieldMessages(bool $validateFullModel): array
+    {
+        $messages = [];
         foreach ($this->getFlatNodes() as $key => $node) {
             if (!$validateFullModel && !$node->isFieldChanged()) {
                 continue;
@@ -183,22 +215,31 @@ class CarpVipDhcp extends BaseModel
             $name = $node->getInternalXMLTagName();
             $value = (string)$node;
             if ($name === 'chaddrOverride' && str_contains($value, '.')) {
-                $messages->appendMessage(new Message(
+                $messages[] = new Message(
                     gettext('Write the MAC address in pairs, as in 00:11:22:33:44:55.'),
                     $key
-                ));
+                );
             }
             if ($name === 'carpVip' && $value !== '' && !filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-                $messages->appendMessage(new Message(
+                $messages[] = new Message(
                     gettext('This plugin supports IPv4 DHCP only; select an IPv4 CARP virtual IP.'),
                     $key
-                ));
+                );
             }
         }
+        return $messages;
+    }
 
-        // What at most one keeper may have: two keepers on one VIP or alias would flap it, and
-        // there is a single default route to enforce (observe is unlimited). Checked for
-        // disabled keepers too, so the conflict shows when it is made, not when one is enabled.
+    /**
+     * What at most one keeper may have: two keepers on one VIP or alias would flap it, and
+     * there is a single default route to enforce (observe is unlimited). Checked for disabled
+     * keepers too, so the conflict shows when it is made, not when one is enabled.
+     *
+     * @return list<Message>
+     */
+    private function conflictMessages(): array
+    {
+        $messages = [];
         $unique = [
             'carpVip' => gettext('Another keeper already manages this CARP virtual IP.'),
             'aliasName' => gettext('Another keeper already syncs this firewall alias.'),
@@ -219,18 +260,25 @@ class CarpVipDhcp extends BaseModel
                 }
                 // On each of them: core drops a message about another keeper than the one saved.
                 foreach ($references as $reference) {
-                    $messages->appendMessage(new Message($message, "$reference.$name"));
+                    $messages[] = new Message($message, "$reference.$name");
                 }
             }
         }
-
-        // Send from the lease MAC while master (experimental): its requirements.
-        list($vips, $ifaces) = self::vipsAndInterfaces();
-        foreach (VmacEgressRules::errors(self::keepersForVmacRules($this), $vips, $ifaces) as $error) {
-            $messages->appendMessage(new Message($error[1], $error[0]));
-        }
-
         return $messages;
+    }
+
+    /**
+     * Send from the lease MAC while master (experimental): its requirements.
+     *
+     * @return list<Message>
+     */
+    private function vmacEgressMessages(): array
+    {
+        list($vips, $interfaces) = self::vipsAndInterfaces();
+        return array_map(
+            fn($error) => new Message($error[1], $error[0]),
+            VmacEgressRules::errors(self::keepersForVmacRules($this), $vips, $interfaces)
+        );
     }
 
     /**

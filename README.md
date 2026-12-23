@@ -56,7 +56,7 @@ Five steps; only the install command needs a root shell, the rest is GUI. Start 
   fetch -o - https://raw.githubusercontent.com/toreamun/opnsense-plugins/main/install.sh | sh -s -- os-carp-vip-dhcp vX.Y.Z
   ```
 - **Uninstall:** `pkg delete os-carp-vip-dhcp` stops the daemons and removes the package and its runtime files. The keeper settings stay in `config.xml` (so a reinstall finds them again) and the keeper logs are kept.
-- **Help:** [open an issue](https://github.com/toreamun/opnsense-plugins/issues) with the keeper log (**Interfaces ‣ Virtual IPs DHCP ‣ Log**) and your ISP/line type. Report security issues privately as described in [SECURITY.md](SECURITY.md).
+- **Help and feedback:** [open an issue](https://github.com/toreamun/opnsense-plugins/issues). Questions and "it works on my line" are as welcome as bugs. The keeper log (**Interfaces ‣ Virtual IPs DHCP ‣ Log**) and your ISP/line type help, but open one anyway if you do not have them. Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 > **Trust note on the one-liner.** The bootstrap script runs as root before it can verify itself (trust-on-first-use over GitHub TLS; the signature check it performs lives inside the as-yet-unverified script). The [manual install](#manual-install) path verifies everything before anything runs.
 

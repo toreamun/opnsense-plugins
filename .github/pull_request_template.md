@@ -1,11 +1,6 @@
 <!-- markdownlint-disable-file MD041 -->
-## What and why
+<!-- Small fixes and drafts are welcome. Write as much or as little as you like. -->
 
-## Tested
+**What does this change, and why?**
 
-## Checklist
-
-- [ ] I have read the [findings](https://github.com/toreamun/opnsense-plugins/blob/main/net/os-carp-vip-dhcp/docs/findings.md#before-a-change)
-      for the part this changes. They are:
-- [ ] The tests cover the situations those findings describe.
-- [ ] What this work taught us is in the findings, and the RFC and duty matrices match the new behaviour.
+**How did you try it?** (It is fine if you could not.)

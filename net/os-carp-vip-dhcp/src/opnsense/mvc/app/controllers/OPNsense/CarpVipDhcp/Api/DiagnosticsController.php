@@ -33,6 +33,8 @@ use OPNsense\Core\Backend;
  */
 class DiagnosticsController extends ApiControllerBase
 {
+    use DeniesReadOnlyUser;
+
     /**
      * Return keeper status as a structured payload.
      * @return array<string, mixed>
@@ -91,6 +93,7 @@ class DiagnosticsController extends ApiControllerBase
         if (!$this->request->isPost()) {
             return ['status' => 'failed'];
         }
+        $this->throwReadOnly();
         (new Backend())->configdRun('carpvipdhcp clear_log');
         return ['status' => 'ok'];
     }

@@ -39,7 +39,7 @@ claim to be tested, not as proof.
   change rewrote: those name the release, and the test that pins the behaviour;
   every other `.py` file without a directory is also in `leasekeeper/`, except
   `lease_keeper.py` and `keeperconf.py`, which are one directory up with `follow_update.php`.
-  `DhcpOptions.php` is `src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/DhcpOptions.php`. Template
+  `DhcpOptions.php` and `FollowUpdate.php` are in `src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/`. Template
   `keeper.conf` is `src/opnsense/service/templates/OPNsense/CarpVipDhcp/keeper.conf`, the
   model is `src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/CarpVipDhcp.xml`. All paths are
   relative to `net/os-carp-vip-dhcp/`, except "repo `README.md`", the repository README.
@@ -204,7 +204,7 @@ Retransmission timing of DISCOVER is TMR-11.
 | IRB-2 | xid. RFC 2131 s4.4.2 [Page 39]: "The client generates and records a random transaction identifier". | New xid (`dhclient.c:634`) | New xid (`dhcpclient.py:init_reboot`) | MATCH | MATCH | - | - | - |
 | IRB-3 | When INIT-REBOOT is used. RFC 2131 s3.2 [Page 17], "may": "If a client remembers and wishes to reuse a previously allocated network address, a client may choose to omit some of the steps described in the previous section." | When a lease is recorded, at start and on every link-up (`dhclient.c:618-648`, `dhclient.c:567-568`, `dhclient.c:302-309`) | Once per process, on the first acquire, for the configured address, whether or not this node held a lease for it (`dhcpclient.py:acquire`, latch `dhcpclient.py:__init__`) | DEVIATION (the RFC precondition is a remembered lease) | DEVIATION | `dhcpclient.py:acquire`: "We do not track lease expiry across a restart -- the server arbitrates the requested address"; repo `README.md:188`: INIT-REBOOT first "surfaces exactly this in the log as *reachable but refused*" | none | keep |
 | IRB-4 | Retransmission and no answer. RFC 2131 s3.2 [Page 19-20], example: "might retransmit the DHCPREQUEST message four times, for a total delay of 60 seconds, before restarting the initialization procedure." s3.2 [Page 20], MAY: "the client MAY choose to use the previously allocated network address and configuration parameters for the remainder of the unexpired lease." | Goes to INIT after `reboot_timeout` 10 s (`clparse.c:80`, `dhclient.c:1546-1553`) | 2 attempts, 4 s wait each, one pause of about 2 s, then DISCOVER (`constants.py:INIT_REBOOT_ATTEMPTS`, `constants.py:ACQUIRE_REPLY_TIMEOUT`, `dhcpclient.py:init_reboot`, `dhcpclient.py:acquire`); about 10 s in all | MATCH (the 60 s is an example) | MATCH | - | - | - |
-| IRB-5 | A follow starts a new keeper, which repeats the exchange. No RFC text. | No such event | After an accepted follow, `follow_update.php` removes the old address (`follow_update.php`) and restarts the keeper (`follow_update.php`). The new process sends INIT-REBOOT for the address the old one was just ACKed for, with a new xid. | n/a | DEVIATION | none | none | open |
+| IRB-5 | A follow starts a new keeper, which repeats the exchange. No RFC text. | No such event | After an accepted follow, `follow_update.php` removes the old address and restarts the keeper (`FollowUpdate.php`). The new process sends INIT-REBOOT for the address the old one was just ACKed for, with a new xid. | n/a | DEVIATION | none | none | open |
 
 ## DHCPREQUEST in RENEWING
 

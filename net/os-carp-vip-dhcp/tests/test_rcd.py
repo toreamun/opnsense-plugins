@@ -82,16 +82,21 @@ def test_start_of_all_without_a_configuration_is_no_error(tmp_path):
 
 
 # A process table: "<pid> <parent> <command line>" per living process. pgrep and ps read it,
-# and a kill with the signal in $DIES_ON removes the line.
+# and a kill with the signal in $DIES_ON removes the line. A process is root's unless its pid
+# is in $OTHER_USERS.
 _FAKE_PROCESSES = """
 pgrep() {
-    awk -v pat="$2" '{ line = $0; sub(/^[0-9]+ [0-9]+ /, "", line) }
+    others=" $OTHER_USERS "
+    [ "$1 $2" = "-U 0" ] && shift 2 || others=
+    awk -v pat="$2" -v others="$others" 'index(others, " " $1 " ") { next }
+                   { line = $0; sub(/^[0-9]+ [0-9]+ /, "", line) }
                      line ~ pat { print $1; found = 1 } END { exit !found }' "$TABLE"
 }
 ps() {
     for last; do :; done
     case "$*" in
         *ppid=*) awk -v pid="$last" '$1 == pid { print $2 }' "$TABLE" ;;
+        *ruid=*) case " $OTHER_USERS " in *" $last "*) echo 1001 ;; *) echo "    0" ;; esac ;;
         *args=*) sed -n "s/^$last [0-9]* //p" "$TABLE" ;;
     esac
 }
@@ -264,6 +269,23 @@ def test_a_stop_leaves_a_process_that_got_an_old_pid(tmp_path, args, process):
 def test_an_old_pid_in_use_by_another_process_does_not_stop_a_start(tmp_path):
     assert _rcd_with_processes(tmp_path, ("start", "192_0_2_10"), "never", _OTHER_DAEMON).returncode == 0
     assert len(_launches(tmp_path)) == 1
+
+
+@pytest.mark.parametrize("process", [_SUPERVISOR, _SUPERVISOR_BEFORE_ITS_FIRST_FORK, _KEEPER])
+@pytest.mark.parametrize("pidfile", [False, True])
+def test_a_process_of_another_user_is_no_keeper(tmp_path, process, pidfile):
+    # Any local user can give a process a keeper's title or command line: it kept the keeper
+    # from starting, and nothing renewed the lease.
+    run = _rcd_with_processes if pidfile else _rcd_without_pidfiles
+    others = f"OTHER_USERS='4242 4243'\n{_FAKE_PROCESSES}"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(globals(), "_FAKE_PROCESSES", others)
+        for command in ("start", "stop", "restart"):
+            assert run(tmp_path, (command, "192_0_2_10"), "never", process).returncode == 0
+        assert run(tmp_path, ("stop",), "never", process).returncode == 0
+        assert run(tmp_path, ("status",), "never", process).returncode != 0
+    assert len(_launches(tmp_path)) == 2   # the start and the restart
+    assert not (tmp_path / "processes.log").exists()
 
 
 def test_starting_a_keeper_that_already_runs_succeeds(tmp_path):

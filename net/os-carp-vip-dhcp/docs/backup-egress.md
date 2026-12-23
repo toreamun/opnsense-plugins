@@ -174,8 +174,9 @@ active locally, so the recommended VIP gateway is not caught by this guard.
   warning until the table is readable again, when it is removed. Self-correcting once
   readable.
 - **Master without a lease + healthy backup:** the backup routes via a master
-  that itself cannot reach the internet, a short black-hole until CARP demotes
-  the lease-less master. Self-correcting.
+  that itself cannot reach the internet, a black hole until the master has a lease again.
+  Nothing demotes a master that has lost its lease today
+  ([finding](findings.md#fail-over-on-loss-is-never-triggered)).
 
 ## Config fields
 

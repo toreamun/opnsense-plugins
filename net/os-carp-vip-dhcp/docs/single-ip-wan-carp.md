@@ -147,14 +147,14 @@ The leased public address *is* the CARP VIP's own address (the "direct" model). 
 follow the plugin rewrites the VIP and re-applies it **add-before-remove**, so the vhid
 never loses its address on that node. Point Source NAT and any address-dependent rule
 at the plugin-managed **firewall Host alias** rather than a hardcoded IP - the plugin
-updates the alias content live on a follow, so rules track the address without a ruleset
-reload. *(A CARP advertisement's HMAC covers the VIP addresses (not their prefix length), so during a
+updates the alias content live on a follow, so rules track the address; it reloads the filter
+and keeps the states. *(A CARP advertisement's HMAC covers the VIP addresses (not their prefix length), so during a
 follow the two nodes briefly advertise different addresses; if they adopted the new address more than ~3 s
 apart the backup could stop validating the master's adverts and promote - a transient
-**dual-master** (lab-confirmed). The keeper closes this: it passively observes the peer's
-DHCP ACK on the shared chaddr and follows within the same exchange, so both nodes converge
-well under the ~3 s CARP timeout. Falls back to independent convergence if the peer's ACK
-isn't visible.)*
+**dual-master** (lab-confirmed). A backup that has held the lease since its keeper started
+can see the peer's DHCP ACK on the shared chaddr and then follows in the same exchange. One that has
+not, the usual state of a backup, ignores that ACK, and is expected to follow only after it has
+briefly become master ([finding](findings.md#two-addresses-for-three-seconds-give-two-masters)).)*
 
 An alternative binds the public address as an **IP-alias VIP on top of a CARP VIP that
 carries a stable private *election* address** (same vhid, hence the same virtual MAC, so they
@@ -247,7 +247,7 @@ sequenceDiagram
 > **The failover speed is something _we_ set, not the ISP.** CARP declares a master
 > dead after ~3 missed advertisements, so with `advbase 1` the switch is ~1-3 s
 > (lower `advbase` = faster, at the cost of more advertisement chatter). The ISP
-> only has to relearn the VIP's MAC on the new port (gratuitous ARP), which is
+> only has to relearn the virtual MAC on the new port (from the CARP advertisements), which is
 > near-instant. This covers the *failover* relearn: the virtual MAC is identical on
 > both nodes, so the gateway's ARP entry stays valid and only the switch relearns the
 > port. A separate, steady-state hazard - the gateway letting the VIP's ARP entry
@@ -261,7 +261,7 @@ sequenceDiagram
 > data both **before and after** a mid-connection cable-pull (`pfsync` had synced the
 > state; outbound NAT to the VIP keeps it portable across nodes, so the promoted node
 > continued the same connection), and the switch relearns the virtual MAC from the new
-> master's gratuitous ARP with no special switch config ([section 9](#s9) has the lab caveat
+> master's CARP advertisements with no special switch config ([section 9](#s9) has the lab caveat
 > on faithful failure injection).
 
 ---
@@ -320,7 +320,7 @@ are examples, substitute your own.*
 >   your VIP; the question it answers is "does this line lease to a second MAC at all") and
 >   watch the reply in _Interfaces ‣ Diagnostics ‣ Packet Capture_ (or
 >   `tcpdump -ni <wan> 'udp port 67 or udp port 68 or (vlan 0 and (udp port 67 or udp port 68))'`):
->   an `OFFER` to the probe MAC = good, silence = MAC-bound. Keep the `vlan 0` half of
+>   an `OFFER` to the probe MAC = good; silence, also after several tries, suggests a MAC-bound line. Keep the `vlan 0` half of
 >   the filter: some upstreams send replies 802.1Q priority-tagged, and a bare port
 >   filter silently misses those. A `DISCOVER` takes no lease, so it leaves the live line
 >   untouched. (OPNsense's `dhclient` has **no `-r`/release** flag; for a maximally clean
@@ -372,7 +372,7 @@ are examples, substitute your own.*
 > to check it by hand. A new gateway must lie inside the lease's subnet (when the lease has a mask). A VIP set to `/32`
 > keeps its prefix (in this single-IP design the VIP needs the ISP's mask, so do not use
 > `/32` here). If the ACK carries no subnet mask it leaves the prefix and gateway
-> alone, and logs a warning to fix them by hand. Changing the VIP prefix re-adds the CARP
+> alone and, when the router changed, logs a warning to fix them by hand. Changing the VIP prefix re-adds the CARP
 > address, which costs a short CARP failover (a few seconds on the test bench).
 
 > **Why link-local for the node IPs.** Link-local (`169.254.0.0/16`,
@@ -417,7 +417,8 @@ address change without touching a single rule.
 > you want to reference it in rules before the keeper runs): on start the plugin **adopts** a
 > matching pre-existing alias - it must be type **Host** - stamps its marker, and drives the
 > content from then on. Point Source NAT (and anything address-dependent)
-> at it and those rules follow the address **with no ruleset reload**. **Do not hand-edit
+> at it and those rules follow the address; the plugin reloads
+> the filter and keeps the states. **Do not hand-edit
 > it.** Editing the alias out-of-band does not reach the live pf table until a full
 > `filter reload` (a plain `refresh_aliases` leaves the table stale), and the plugin
 > reconciles it back anyway. Let the plugin drive it. (Likewise, disabling the keeper's
@@ -482,7 +483,8 @@ the keeper) only need doing once.
      its MAC is the virtual MAC. Leave it like this in a default setup.
    - If the **Hostname field on the WAN interface** was set (_Interfaces ‣ [WAN]_, DHCP client
      section; not the system hostname), the normal WAN sent that text as the client identifier
-     instead. Put the same text in the keeper's **DHCP hostname**, set **Client identifier** to
+     instead (not if it used the advanced DHCP settings: there only a `dhcp-client-identifier`
+     line sets it). Put the same text in the keeper's **DHCP hostname**, set **Client identifier** to
      **From Send Options**, and add the line `dhcp-client-identifier "the same text"` to
      **Send Options**.
    - Only if normal WAN DHCP keeps running on the same interface next to the keeper (one ISP
@@ -812,8 +814,8 @@ Order matters, and the FIB-touching steps should be done on a node while it is t
    `force_down`) if you are keeping it, then set the WAN keeper's **Own default route by
    CARP role** to `observe` and check the log shows the decisions you expect (withdraw as
    backup). Switch it to `enforce`; the backup withdraws the default it could not use anyway.
-   Do not save `force_down` on the node that is currently master: OPNsense would drop its
-   default on the next routing reconfigure while no keeper owns it yet.
+   Do not save `force_down` on the node that is currently master: OPNsense then no longer
+   puts its default back if it is lost, while no keeper owns it yet.
 2. Fail over (for example put the master in persistent CARP maintenance mode) so the node
    you just configured becomes master; confirm it installs the default and traffic flows.
 3. Repeat step 1 on the other node, which is now the backup, then leave maintenance mode so
@@ -932,8 +934,9 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
   address; with another keeper's VIP on the interface, none); a new gateway must lie inside the
   lease's subnet. A VIP set to `/32` keeps its prefix. A change of prefix costs a short CARP failover, because the CARP address is
   re-added. The one gap:
-  if the ACK carries **no subnet mask**, it leaves the prefix and gateway alone and logs a
-  warning to fix them by hand. (**Enforce reservation** pins the address and does none of this.)
+  if the ACK carries **no subnet mask**, it leaves the prefix and gateway alone (a `/32`
+  VIP can still get a new gateway) and, when the router
+  changed, logs a warning to fix them by hand. (**Enforce reservation** pins the address and does none of this.)
 - **Identical client identifier across nodes:** if the server keys on option 61 (Client
   Identifier) instead of `chaddr` and the two nodes present different ones, they can get
   *different* addresses. With **Default** both nodes derive it from the same virtual MAC; a
@@ -971,16 +974,18 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
   not help when the fault is upstream (the ISP's DHCP server is down, or the reservation
   is gone): both nodes send from the same MAC and client identity, so the peer gets the
   same answer. A demotion raises the CARP demotion counter, which moves *every* VIP of the
-  node, not only the WAN VIP. Turn the option on only if the faults you expect are of the
-  first kind.
+  node, not only the WAN VIP. **Known fault:** OPNsense asks for the keeper's verdict only at
+  boot, so today the option does not demote a node when the lease is lost or the keeper stops,
+  and a node can stay demoted after a reboot
+  ([finding](findings.md#fail-over-on-loss-is-never-triggered)). Leave it off until that is fixed.
 - **Stopping the service is not the same as disabling a keeper:** disabling/removing a
   keeper and pressing Apply drops it from `keeper.conf`, so the CARP eligibility hook
   ignores it - no demotion. Stopping the whole *service*, by contrast, freezes the
   heartbeats; a keeper with **Enforce reservation and fail over on loss** then reads as failed once its
-  heartbeat is ten minutes old, and the node demotes, handing the VIP to the peer. A
-  keeper that hangs is treated the same way. To take a node out of rotation on purpose that may be
-  what you want; to pause a keeper **without** a failover, disable the keeper - don't
-  stop the service.
+  heartbeat is ten minutes old, and the node would demote if OPNsense asked (see the known
+  fault above). A keeper that hangs is treated the same way. To take a node out of rotation on
+  purpose, use CARP maintenance mode; to pause a keeper **without** a failover, disable the
+  keeper - don't stop the service.
 - **When nodes reboot:** a reboot of one node is an ordinary failover. If it was the
   master, the backup takes over within seconds and its keeper takes the lease; the
   rebooting node comes back as backup and stays quiet. With preemption on, the preferred
@@ -1056,7 +1061,7 @@ the integrated field run.
 | RFC 1918 per-node WAN IPs (the alternative, needs the extra no-NAT rule) | **Lab-validated** - CARP elected master/backup correctly with private `/30` node IPs and a public VIP in a different subnet |
 | Backup's gateway monitor = DOWN, master's = UP | **Lab-validated** - mechanism is CARP backup-state VIP suppression, **not** dpinger's source address. It explains why the backup has no internet of its own; it is **not** a safe trigger for an automatic default switch ([section 7.1](#s7-1)) |
 | A client's TCP connection survives a master failover (`pfsync` + NAT to VIP) | **Lab-validated** - bytes flowed on the same connection before *and* after a mid-connection cable-pull. Note the physical+VM caveat: WAN-device-anchored states do not sync, LAN-anchored ones do ([section 9](#s9)) |
-| The switch relearns the VIP's MAC on failover | **Lab-validated** - the bridge relearns from the new master's gratuitous ARP; no special switch config, extra bridge, or NIC driver needed |
+| The switch relearns the VIP's MAC on failover | **Lab-validated** - the bridge relearns from the new master's frames from the virtual MAC (CARP advertisements); no special switch config, extra bridge, or NIC driver needed |
 | Default pinned to `WAN_ISP`, giving seamless failover with no routing switch | **Field-validated** - the promoted node routed straight out the VIP the moment it took the VIP; no gateway switching involved ([section 7](#s7)) |
 | Own default route by CARP role (`defaultRouteMode = enforce`), fail-stop | **Field-validated on a live single-IP pair** - both nodes made fail-stop (`force_down` + `enforce` + FIB-following origination), and a controlled failover moved the default in ~20-50 ms with the WAN up throughout ([section 8](#s8)) |
 | Built-in backup egress (backup routes its own internet via the master, role-driven `/1`-split) | **Field-deployed on a live single-IP pair** - running with `defaultRouteMode = enforce` + `/1`-split; the role-driven install/withdraw (and no egress loop on promotion) was validated on a two-node bench ([backup-egress.md](backup-egress.md)) |

@@ -63,6 +63,36 @@ final class FollowedAddress
     }
 
     /**
+     * Whether the old address is a keeper's: only that follows the ISP. An earlier run or HA
+     * sync may have moved the keeper already, with its VIP or alone. With both on the new
+     * address, a VIP that still has the old one is not the keeper's.
+     *
+     * @param array<string, mixed> $config
+     */
+    public static function isKeepers(array $config, string $oldIp, string $newIp): bool
+    {
+        if (self::hasKeeper($config, $oldIp)) {
+            return true;
+        }
+        $anothers = self::carpVips($config, $oldIp) !== [] && self::carpVips($config, $newIp) !== [];
+        return self::hasKeeper($config, $newIp) && !$anothers;
+    }
+
+    /**
+     * Whether a keeper has the address, enabled or not.
+     *
+     * @param array<string, mixed> $config
+     */
+    private static function hasKeeper(array $config, string $ip): bool
+    {
+        $keepers = (array)($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'] ?? []);
+        if (isset($keepers['carpVip'])) {
+            $keepers = [$keepers];   // a single keeper that is not in a list, as for the VIPs
+        }
+        return in_array($ip, array_column($keepers, 'carpVip'), true);
+    }
+
+    /**
      * Give every keeper on the old address the new one, enabled or not.
      *
      * @param array<string, mixed> $config

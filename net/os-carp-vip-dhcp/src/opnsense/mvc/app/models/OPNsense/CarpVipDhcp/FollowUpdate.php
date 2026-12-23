@@ -127,6 +127,11 @@ final class FollowUpdate
         $oldIp = $this->request->oldIp;
         $newIp = $this->request->newIp;
 
+        if (!FollowedAddress::isKeepers($config, $oldIp, $newIp)) {
+            ScriptLog::report(LOG_WARNING, "no keeper with address {$oldIp}; nothing is changed");
+            return 0;
+        }
+
         // The interface is read first; a retry (or the peer) may already have moved the VIP:
         // then it is found by the new address, so the gateway is still repointed.
         $this->vipInterface = FollowedAddress::vipInterface($config, $oldIp)

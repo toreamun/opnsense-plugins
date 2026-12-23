@@ -97,7 +97,7 @@ function follow($arguments, $case = [])
     return [$status, $trace, $output, [
         $after['virtualip']['vip'][0]['subnet'] ?? null,
         (string)($after['virtualip']['vip'][0]['subnet_bits'] ?? ''),
-        $after['OPNsense']['CarpVipDhcp']['keepers']['keeper'][0]['carpVip'],
+        $after['OPNsense']['CarpVipDhcp']['keepers']['keeper'][0]['carpVip'] ?? null,
         $after['OPNsense']['Gateways']['gateway_item'][0]['gateway'],
         $after['OPNsense']['Gateways']['gateway_item'][0]['monitor'],
     ]];
@@ -186,13 +186,43 @@ same(follow([OLD, OLD]), [0, [], '', [OLD, '24', OLD, OLD_GW, OLD_GW]], 'nothing
 $unknown = config('203.0.113.5', '203.0.113.5');
 same(
     follow([OLD, NEW_IP], ['config' => $unknown]),
-    [0, ['locked: ' . LOG . 'warning: no CARP VIP or keeper with address ' . OLD], '', ['203.0.113.5', '24', '203.0.113.5', OLD_GW, OLD_GW]],
+    [
+        0, ['locked: ' . LOG . 'warning: no keeper with address ' . OLD . '; nothing is changed'], '',
+        ['203.0.113.5', '24', '203.0.113.5', OLD_GW, OLD_GW],
+    ],
     'an address nothing has'
 );
 same(
     follow([OLD, NEW_IP], ['another_run' => true]),
     [0, ['locked: ' . LOG . 'warning: another follow_update is already running; skipping'], '', [OLD, '24', OLD, OLD_GW, OLD_GW]],
     'another run has the lock'
+);
+
+// Only the address of a keeper follows the ISP.
+$notOurs = 'locked: ' . LOG . 'warning: no keeper with address ' . OLD . '; nothing is changed';
+$left = [OLD, '24', '203.0.113.5', OLD_GW, OLD_GW];
+same(follow($everything, ['config' => config(keeper: '203.0.113.5')]), [0, [$notOurs], '', $left], 'a CARP VIP no keeper has');
+$noKeepers = config();
+$noKeepers['OPNsense']['CarpVipDhcp']['keepers'] = '';
+same(array_slice(follow($everything, ['config' => $noKeepers]), 0, 3), [0, [$notOurs], ''], 'no keepers at all');
+$single = config();
+$single['OPNsense']['CarpVipDhcp']['keepers']['keeper'] = $single['OPNsense']['CarpVipDhcp']['keepers']['keeper'][0];
+same(
+    follow([OLD, NEW_IP], ['config' => $single]),
+    [0, $addressOnly, MOVED, $movedConfig],
+    'a single keeper that is not in a list'
+);
+same(
+    follow($everything, ['config' => config(keeper: NEW_IP)]),
+    [0, $allSteps, MOVED . ' (prefix /21) and WAN gateway ' . OLD_GW . ' -> ' . NEW_GW, $allMoved],
+    'HA sync brought the keeper but not its VIP'
+);
+$both = config(keeper: NEW_IP);
+$both['virtualip']['vip'][] = ['mode' => 'carp', 'interface' => 'opt1', 'subnet' => NEW_IP, 'subnet_bits' => '21'];
+same(
+    follow($everything, ['config' => $both]),
+    [0, [$notOurs], '', [OLD, '24', NEW_IP, OLD_GW, OLD_GW]],
+    'the keeper and its VIP are moved: a VIP that has the old address is another'
 );
 
 // Arguments that are refused, before anything is touched.

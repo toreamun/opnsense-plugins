@@ -36,7 +36,8 @@ final class FollowedAddress
      * length. A change is marked only when there is one: a gateway-only update must not
      * re-add the CARP address (a prefix change does, and costs a CARP failover).
      *
-     * @return array [bool the VIP was changed, bool its prefix length was changed]
+     * @param array<string, mixed> $config
+     * @return array{bool, bool} whether the VIP was changed, and whether its prefix length was
      */
     public static function moveVip(array &$config, string $oldIp, string $newIp, ?int $newBits): array
     {
@@ -64,6 +65,7 @@ final class FollowedAddress
     /**
      * Give every keeper on the old address the new one, enabled or not.
      *
+     * @param array<string, mixed> $config
      * @return bool whether a keeper was changed
      */
     public static function moveKeepers(array &$config, string $oldIp, string $newIp): bool
@@ -91,6 +93,8 @@ final class FollowedAddress
     /**
      * The interface key of the CARP VIP on this address ('' when the VIP names none), or
      * null when there is no such VIP.
+     *
+     * @param array<string, mixed> $config
      */
     public static function vipInterface(array $config, string $ip): ?string
     {
@@ -105,8 +109,8 @@ final class FollowedAddress
      * ones. A record is pipe-separated key=value fields in no fixed order; a field matches
      * whole, so 192.0.2.1 is not found in 192.0.2.10.
      *
-     * @param array $wanted 'key=value' strings
-     * @param array $stale  'key=value' strings
+     * @param list<string> $wanted 'key=value' strings
+     * @param list<string> $stale  'key=value' strings
      */
     public static function isRendered(string $keeperConf, array $wanted, array $stale): bool
     {
@@ -122,6 +126,9 @@ final class FollowedAddress
     /**
      * The CARP VIPs on this address, with their index in the list. A single VIP that is not
      * in a list is accepted too (config.inc makes it a list).
+     *
+     * @param array<string, mixed> $config
+     * @return array<int|string, array<string, mixed>>
      */
     private static function carpVips(array $config, string $ip): array
     {

@@ -25,6 +25,7 @@
 namespace OPNsense\CarpVipDhcp;
 
 use OPNsense\Base\BaseModel;
+use OPNsense\Base\FieldTypes\BaseField;
 use OPNsense\Base\Messages\Message;
 use OPNsense\Core\Config;
 
@@ -48,8 +49,12 @@ class CarpVipDhcp extends BaseModel
     private const UNPARSEABLE_SEND_ENCODED = '0:00';
     private const UNPARSEABLE_REQUEST_ENCODED = '0';
 
-    /** Each keeper's option texts and their encoded form when the model was loaded, by uuid. */
-    private $loadedOptions = [];
+    /**
+     * Each keeper's option texts and their encoded form when the model was loaded, by uuid.
+     *
+     * @var array<int|string, array<string, string>>
+     */
+    private array $loadedOptions = [];
 
     /**
      * Keepers still in the form of model 1.3.0 (their migration was refused, or HA sync
@@ -58,6 +63,8 @@ class CarpVipDhcp extends BaseModel
      * Every load does this, so the dialog shows what is in force, a save of any keeper
      * keeps it, and the migration only has to store it.
      * {@inheritdoc}
+     *
+     * @return void
      */
     protected function init()
     {
@@ -100,8 +107,12 @@ class CarpVipDhcp extends BaseModel
         }
     }
 
-    /** The option texts of a keeper and their encoded form. */
-    private static function optionFields($keeper)
+    /**
+     * The option texts of a keeper and their encoded form.
+     *
+     * @return array<string, string>
+     */
+    private static function optionFields(BaseField $keeper): array
     {
         return [
             'send' => (string)$keeper->sendOptions,
@@ -116,8 +127,13 @@ class CarpVipDhcp extends BaseModel
      * dhcp-client-identifier line belongs in Send Options only when the Client
      * identifier is From Send Options; otherwise the keeper sends its own 61 or
      * none.
+     *
+     * @return array{
+     *     array{options: list<array{int, string}>, errors: list<string>},
+     *     array{codes: list<int>, errors: list<string>}
+     * }
      */
-    private static function parsedOptions($keeper)
+    private static function parsedOptions(BaseField $keeper): array
     {
         $refused = (string)$keeper->clientIdentifier === 'options' ? [] : [
             self::CLIENT_IDENTIFIER_OPTION =>
@@ -221,8 +237,12 @@ class CarpVipDhcp extends BaseModel
      * Each keeper as VmacEgressRules takes it. "changed": the fields the rules depend
      * on that this save changes (a new keeper's fields count as changed), so only what
      * is being saved is judged.
+     *
+     * @return list<array{
+     *     ref: string, vmacEgress: bool, enabled: bool, carpVip: string, chaddrOverride: string, changed: list<string>
+     * }>
      */
-    private static function keepersForVmacRules($model)
+    private static function keepersForVmacRules(self $model): array
     {
         $keepers = [];
         foreach ($model->keepers->keeper->iterateItems() as $keeper) {
@@ -247,8 +267,10 @@ class CarpVipDhcp extends BaseModel
     /**
      * The configured virtual IPs and interfaces (key => device and address type), as
      * the keeper.conf template reads them, for VmacEgressRules.
+     *
+     * @return array{list<array<string, string>>, array<string, array<string, string>>}
      */
-    private static function vipsAndInterfaces()
+    private static function vipsAndInterfaces(): array
     {
         $config = Config::getInstance()->object();
         $vips = [];

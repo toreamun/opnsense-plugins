@@ -60,6 +60,9 @@ class CarpVipDhcpStatus extends AbstractStatus
         $this->internalLocation = '/ui/carpvipdhcp/';
     }
 
+    /**
+     * @return void
+     */
     public function collectStatus()
     {
         try {
@@ -150,6 +153,8 @@ class CarpVipDhcpStatus extends AbstractStatus
 
     /**
      * The enabled keepers in the configuration whose CARP VIP is gone (see KeeperHealth).
+     *
+     * @return list<string>
      */
     private function keepersWithoutCarpVip(): array
     {
@@ -168,6 +173,8 @@ class CarpVipDhcpStatus extends AbstractStatus
     /**
      * The keeper.conf record of every enabled keeper, as [key => value]. keeper.conf only
      * lists enabled, resolvable keepers, so each line is one that should be up.
+     *
+     * @return list<array<string, string>>
      */
     private function keeperRecords(): array
     {
@@ -201,6 +208,8 @@ class CarpVipDhcpStatus extends AbstractStatus
 
     /**
      * A problem that is told at once.
+     *
+     * @return array{reason: string, certain: bool}
      */
     private static function certain(string $reason): array
     {
@@ -209,6 +218,8 @@ class CarpVipDhcpStatus extends AbstractStatus
 
     /**
      * A problem that is told only when it lasts (see hasLasted).
+     *
+     * @return array{reason: string, certain: bool}
      */
     private static function maybePassing(string $reason): array
     {
@@ -219,6 +230,8 @@ class CarpVipDhcpStatus extends AbstractStatus
      * The problem when the keeper has written no heartbeat since it started, or none for
      * too long; null when its last heartbeat says how it is now. The file outlives a stop,
      * so a heartbeat from before the start is from another run.
+     *
+     * @return array{reason: string, certain: bool}|null
      */
     private function heartbeatProblem(string $id, string $heartbeat): ?array
     {
@@ -244,6 +257,8 @@ class CarpVipDhcpStatus extends AbstractStatus
      * null if the keeper is healthy, otherwise what is wrong and whether that is certain.
      * Mirrors the CARP service-status hook's heartbeat semantics (MISMATCH / bound==)
      * and adds staleness detection for a dead or stuck daemon.
+     *
+     * @return array{reason: string, certain: bool}|null
      */
     private function keeperProblem(string $requestIp, int $nudgeInterval, bool $unremovedReported): ?array
     {

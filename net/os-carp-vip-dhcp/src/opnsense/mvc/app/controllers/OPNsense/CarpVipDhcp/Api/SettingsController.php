@@ -34,6 +34,9 @@ class SettingsController extends ApiMutableModelControllerBase
     protected static $internalModelClass = 'OPNsense\CarpVipDhcp\CarpVipDhcp';
     protected static $internalModelName = 'carpvipdhcp';
 
+    /**
+     * @return array<string, mixed>
+     */
     public function searchKeeperAction()
     {
         return $this->searchBase(
@@ -42,26 +45,46 @@ class SettingsController extends ApiMutableModelControllerBase
         );
     }
 
+    /**
+     * @param string|null $uuid null for a new keeper
+     * @return array<string, mixed>
+     */
     public function getKeeperAction($uuid = null)
     {
         return $this->getBase('keeper', 'keepers.keeper', $uuid);
     }
 
+    /**
+     * @return array<string, mixed>
+     */
     public function addKeeperAction()
     {
         return $this->addBase('keeper', 'keepers.keeper');
     }
 
+    /**
+     * @param string $uuid
+     * @return array<string, mixed>
+     */
     public function setKeeperAction($uuid)
     {
         return $this->setBase('keeper', 'keepers.keeper', $uuid);
     }
 
+    /**
+     * @param string $uuid
+     * @return array<string, mixed>
+     */
     public function delKeeperAction($uuid)
     {
         return $this->delBase('keepers.keeper', $uuid);
     }
 
+    /**
+     * @param string $uuid
+     * @param string|null $enabled '1' or '0', null to switch
+     * @return array<string, mixed>
+     */
     public function toggleKeeperAction($uuid, $enabled = null)
     {
         return $this->toggleBase('keepers.keeper', $uuid, $enabled);

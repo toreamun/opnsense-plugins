@@ -44,6 +44,7 @@ class ServiceController extends ApiMutableServiceControllerBase
     /**
      * Reconfigure as usual, then create/refresh the firewall aliases that mirror
      * each keeper's VIP address, so rules pointed at them are ready to use.
+     * @return array<string, mixed>
      */
     public function reconfigureAction()
     {

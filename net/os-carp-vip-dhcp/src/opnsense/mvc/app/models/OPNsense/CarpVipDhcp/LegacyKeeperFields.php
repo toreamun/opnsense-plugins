@@ -41,12 +41,12 @@ class LegacyKeeperFields
      * checkboxes ('1' = on). Follow and demote never went together (the model
      * refused it), so follow wins if a hand-edited config has both.
      */
-    public static function leasePolicy($followIp, $demoteOnLeaseLoss)
+    public static function leasePolicy(string $followIp, string $demoteOnLeaseLoss): string
     {
-        if ((string)$followIp === '1') {
+        if ($followIp === '1') {
             return 'follow';
         }
-        return (string)$demoteOnLeaseLoss === '1' ? 'failover' : 'enforce';
+        return $demoteOnLeaseLoss === '1' ? 'failover' : 'enforce';
     }
 
     /**
@@ -62,11 +62,15 @@ class LegacyKeeperFields
      *  - any other client-id -> options, with dhcp-client-identifier "<text>":
      *    quoted, so it stays text bytes as before (never read as hex);
      *  - a vendor class -> a dhcp-class-identifier "<text>" line.
+     *
+     * @return array{clientIdentifier: string, sendOptions: string, sendOptionsEncoded: string}
      */
-    public static function identity($vendorClass, $clientId, $sendOptions, $sendOptionsEncoded = '')
-    {
-        $vendorClass = (string)$vendorClass;
-        $clientId = (string)$clientId;
+    public static function identity(
+        string $vendorClass,
+        string $clientId,
+        string $sendOptions,
+        string $sendOptionsEncoded = ''
+    ): array {
         $lines = [];
         $options = [];
         if ($vendorClass !== '') {
@@ -82,13 +86,13 @@ class LegacyKeeperFields
             $lines[] = 'dhcp-client-identifier "' . $clientId . '"';
             $options[] = [61, $clientId];
         }
-        if (trim((string)$sendOptions) !== '') {
-            $lines[] = trim((string)$sendOptions);
+        if (trim($sendOptions) !== '') {
+            $lines[] = trim($sendOptions);
         }
-        $encoded = array_filter([DhcpOptions::encodeSendOptions($options), (string)$sendOptionsEncoded]);
+        $encoded = array_filter([DhcpOptions::encodeSendOptions($options), $sendOptionsEncoded]);
         $readable = max([0, ...array_map(fn($option) => strlen($option[1]), $options)]) <= 255;
-        if ((string)$sendOptionsEncoded === '') {
-            $more = DhcpOptions::parseSendOptions((string)$sendOptions);
+        if ($sendOptionsEncoded === '') {
+            $more = DhcpOptions::parseSendOptions($sendOptions);
             $readable = $readable && !$more['errors'];
             $encoded = [DhcpOptions::encodeSendOptions(array_merge($options, $more['options']))];
         }

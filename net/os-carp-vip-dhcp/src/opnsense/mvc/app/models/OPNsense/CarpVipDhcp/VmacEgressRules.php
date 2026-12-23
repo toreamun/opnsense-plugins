@@ -65,8 +65,10 @@ class VmacEgressRules
      * The device a CARP VIP's interface key maps to, or '' when it does not resolve. (The
      * template's physical_interface answers the key itself then, so that keeper is
      * rendered with an interface that does not exist and cannot send at all.)
+     *
+     * @param array<string, array<string, string>> $interfaces
      */
-    private static function deviceOf($interfaceKey, array $interfaces)
+    private static function deviceOf(string $interfaceKey, array $interfaces): string
     {
         return isset($interfaces[$interfaceKey]['if']) ? (string)$interfaces[$interfaceKey]['if'] : '';
     }
@@ -74,8 +76,12 @@ class VmacEgressRules
     /**
      * The CARP VIP a keeper's carpVip names: [interface key, device, vhid], or null.
      * The last match wins, as in the keeper.conf template (its loop never breaks).
+     *
+     * @param array<array<string, string>> $vips
+     * @param array<string, array<string, string>> $interfaces
+     * @return array{string, string, string}|null
      */
-    private static function carpVipByAddress($address, array $vips, array $interfaces)
+    private static function carpVipByAddress(string $address, array $vips, array $interfaces): ?array
     {
         $found = null;
         foreach ($vips as $vip) {
@@ -94,8 +100,11 @@ class VmacEgressRules
      * The fields of a keeper this save changes that are judged: all of 'changed',
      * less 'enabled' when the keeper is now disabled (switching it off is never
      * refused).
+     *
+     * @param array{enabled?: bool, changed?: list<string>} $keeper
+     * @return list<string>
      */
-    private static function judgedChangedFields(array $keeper)
+    private static function judgedChangedFields(array $keeper): array
     {
         $fields = (array)($keeper['changed'] ?? []);
         if (empty($keeper['enabled'])) {
@@ -105,17 +114,18 @@ class VmacEgressRules
     }
 
     /**
-     * @param array $keepers each ['ref' => model reference, 'vmacEgress' => bool,
-     *                       'enabled' => bool, 'carpVip' => address,
-     *                       'chaddrOverride' => MAC or '', 'changed' => the names of
-     *                       the fields this save changes (of enabled, carpVip,
-     *                       chaddrOverride, vmacEgress)]
-     * @param array $vips    the virtualip.vip entries: 'mode', 'subnet', 'interface', 'vhid'
-     * @param array $interfaces  interface key => ['if' => device, 'ipaddr' => IPv4 type or
-     *                       address, 'ipaddrv6' => IPv6 type or address]
-     * @return array         [field reference, message] for every requirement not met
+     * @param array<array{
+     *     ref: string, vmacEgress?: bool, enabled?: bool, carpVip?: string, chaddrOverride?: string,
+     *     changed?: list<string>
+     * }> $keepers ref: the model reference; changed: the names of the fields this save
+     *     changes (of enabled, carpVip, chaddrOverride, vmacEgress)
+     * @param array<array<string, string>> $vips the virtualip.vip entries: 'mode', 'subnet',
+     *     'interface', 'vhid'
+     * @param array<string, array<string, string>> $interfaces interface key => 'if' (the
+     *     device), 'ipaddr' and 'ipaddrv6' (an address or its type)
+     * @return list<array{string, string}> [field reference, message] for every requirement not met
      */
-    public static function errors(array $keepers, array $vips, array $interfaces)
+    public static function errors(array $keepers, array $vips, array $interfaces): array
     {
         $errors = [];
         $devices = [];
@@ -212,10 +222,10 @@ class VmacEgressRules
      * names of ours count (an interface name may hold '-'), so a stray file cannot
      * inject text into the system status message.
      *
-     * @param array $paths the marker file paths (a glob of UNREMOVED_MARKER_PREFIX in the run directory)
-     * @return array       the node names, sorted, without duplicates
+     * @param array<string> $paths the marker file paths (a glob of UNREMOVED_MARKER_PREFIX in the run directory)
+     * @return list<string> the node names, sorted, without duplicates
      */
-    public static function unremovedNodes(array $paths)
+    public static function unremovedNodes(array $paths): array
     {
         $nodes = [];
         foreach ($paths as $path) {

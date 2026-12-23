@@ -1,7 +1,7 @@
 # PHPStan on the plugin's PHP, with the classes of an OPNsense core checkout beside it
 # (CI: opnsense-core). The configuration is for the framework, not for faults of ours.
 parameters:
-    level: 5
+    level: 6
     paths:
         - net/os-carp-vip-dhcp/src
     fileExtensions: [php, inc]
@@ -11,6 +11,9 @@ parameters:
     ignoreErrors:
         # Model fields are magic properties, built from the model's XML.
         - '#^Access to an undefined property OPNsense\\(CarpVipDhcp\\CarpVipDhcp|Base\\BaseModel|Firewall\\Alias)::\$(keepers|aliases)\.$#'
+        -
+            message: '#^Access to an undefined property OPNsense\\Base\\FieldTypes\\BaseField::\$(clientIdentifier|(send|request)Options(Encoded)?)\.$#'
+            path: net/os-carp-vip-dhcp/src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/CarpVipDhcp.php
         # Core's docblock of performValidation names a class that does not exist.
         - '#(unknown class|invalid return type) OPNsense\\Base\\Group\.$#'
         # Phalcon is a PHP extension.

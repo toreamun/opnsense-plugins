@@ -263,6 +263,7 @@ namespace {
     );
     check(firstLook('bound=' . VIP . ' master=1', 0, -7200) === '', 'started before the clock was set back');
     check(!file_exists($since), 'and that keeper is healthy');
+    check(firstLook($healthy, -86400) === '', 'a heartbeat from before the clock was set back');
     check(firstLook($healthy, 36000, -7200) !== '', 'a clock set back does not hide a stalled daemon');
     @unlink($pid);
 
@@ -281,8 +282,16 @@ namespace {
     check(str_contains(lasting($healthy, -86400), 'daemon stalled'), 'a heartbeat from tomorrow');
     firstLook('bound=192.0.2.100 master=1');
     file_put_contents($since, (string)(time() + 86400));
-    banner();
+    check(banner()[1] === '', 'a note from the future is no sign that it has lasted');
     check((int)file_get_contents($since) <= time(), 'a note from the future starts over');
+
+    // What keeper.conf may look like.
+    $record = 'request=' . VIP . "|iface=vtnet0|arpnudge=120\n";
+    file_put_contents("$dir/keeper.conf", "request=|iface=vtnet1\nodd|$record");
+    check(str_contains(lasting(null), VIP . ' (no heartbeat)'), 'a field without a value is passed over');
+    unlink("$dir/keeper.conf");
+    check(lasting(null) === '', 'no keeper.conf: no keeper is meant to run');
+    file_put_contents("$dir/keeper.conf", $record);
 
     // OPNsense collects every status in one script: nothing may be thrown out of ours.
     Config::$broken = true;

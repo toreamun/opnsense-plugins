@@ -63,6 +63,12 @@ foreach ($model->performValidation(true) as $message) {
 }
 same($refused, ['keepers.keeper.' . KEEPER_A . '.chaddrOverride'], 'validating all of it finds the stored fault');
 
+// Sending from the lease MAC with something in the way: only what this save changes is judged.
+$sending = ['vmacEgress' => '1', 'chaddrOverride' => ''] + FIRST;
+stored('1.5.0', keeper_xml(KEEPER_A, $sending));
+same(count((new CarpVipDhcp())->performValidation()), 0, 'a keeper this save does not change');
+same(post('toggleKeeper', KEEPER_A)['result'], 'Disabled', 'it can be switched off');
+
 // What two keepers may not share, whichever of them is edited.
 foreach (
     [

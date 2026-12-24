@@ -30,6 +30,7 @@ require_once('config.inc');
 require_once('util.inc');
 
 use OPNsense\CarpVipDhcp\ScriptLog;
+use OPNsense\CarpVipDhcp\SyncedAlias;
 use OPNsense\Core\Config;
 use OPNsense\Core\Backend;
 use OPNsense\Firewall\Alias;
@@ -59,16 +60,15 @@ foreach ($mdl->aliases->alias->iterateItems() as $item) {
 
 $created = false;
 $changed = false;
-$marker = 'os-carp-vip-dhcp';
-$managed_desc = 'Managed by os-carp-vip-dhcp (current CARP VIP address)';
 foreach ($wanted as $name => $ip) {
     if (isset($existing[$name])) {
         $item = $existing[$name];
-        if (strpos((string)$item->description, $marker) === false) {
+        if (!SyncedAlias::isOurs((string)$item->description)) {
             // A same-named alias exists that the plugin did not create. Adopt it
             // -- stamp the marker and take over its content -- so an operator can
             // pre-create the alias and stage NAT/rules that reference it before
-            // the keeper first runs. Only a Host alias, though: taking over a
+            // the keeper first runs (naming it in a keeper takes the right to edit
+            // aliases: SettingsController). Only a Host alias, though: taking over a
             // Network/URL/port/etc. alias would change its meaning, so those are
             // left untouched with a warning.
             if ((string)$item->type !== 'host') {
@@ -79,7 +79,7 @@ foreach ($wanted as $name => $ip) {
                 ));
                 continue;
             }
-            $item->description = $managed_desc;
+            $item->description = SyncedAlias::DESCRIPTION;
             $item->content = $ip;
             $changed = true;
             ScriptLog::report(LOG_NOTICE, sprintf("alias sync: adopted pre-existing Host alias '%s'", $name));
@@ -95,7 +95,7 @@ foreach ($wanted as $name => $ip) {
         $item->name = $name;
         $item->type = 'host';
         $item->content = $ip;
-        $item->description = $managed_desc;
+        $item->description = SyncedAlias::DESCRIPTION;
         $created = true;
     }
 }

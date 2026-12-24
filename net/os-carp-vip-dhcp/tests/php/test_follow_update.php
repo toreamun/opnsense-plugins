@@ -90,7 +90,10 @@ function follow($arguments, $case = [])
     $end = array_pop($trace);
     same($end, strtok(end($trace) ?: 'free:', ' ') . ' end', 'the lock at the end of: ' . implode(' ', $arguments));
     // What is logged as a report is on stderr too, for whoever runs the script by hand.
-    foreach (array_filter(explode("\n", $errors)) as $line) {
+    $reports = array_filter(explode("\n", $errors));
+    $logged = preg_grep('/ log carpvipdhcp \w+: (?!(running )?newwanip hooks)/', $trace);   // those two: the log only
+    same(count($reports), count($logged), 'as many lines on stderr as reports in the log');
+    foreach ($reports as $line) {
         same(count(preg_grep('/ log carpvipdhcp \w+: ' . preg_quote($line, '/') . '$/', $trace)) > 0, true, "on stderr: $line");
     }
     $after = json_decode((string)@file_get_contents("$dir/config.json"), true);

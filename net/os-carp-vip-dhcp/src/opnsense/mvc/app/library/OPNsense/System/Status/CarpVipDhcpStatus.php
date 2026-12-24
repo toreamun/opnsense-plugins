@@ -265,10 +265,18 @@ class CarpVipDhcpStatus extends AbstractStatus
         $id = KeeperFiles::keeperId($requestIp);
         $heartbeat = trim((string)@file_get_contents(KeeperFiles::runFile($id, 'hb')));   // missing file -> ''
         // The first one counts: a cause comes before what follows from it.
-        return $this->heartbeatProblem($id, $heartbeat)
-            ?? $this->dhcpProblem($heartbeat)
-            ?? $this->rewriteProblem($heartbeat, $unremovedReported)
-            ?? $this->leaseProblem($heartbeat, $requestIp, $nudgeInterval);
+        $problem = $this->heartbeatProblem($id, $heartbeat) ?? $this->dhcpProblem($heartbeat);
+        if ($problem !== null) {
+            return $problem;
+        }
+
+        $rewrite = $this->rewriteProblem($heartbeat, $unremovedReported);
+        $lease = $this->leaseProblem($heartbeat, $requestIp, $nudgeInterval);
+        if ($rewrite !== null && $lease !== null && $lease['certain']) {
+            // A rewrite that may still settle does not hold back that the lease is lost.
+            return self::certain("{$rewrite['reason']}; {$lease['reason']}");
+        }
+        return $rewrite ?? $lease;
     }
 
     /**

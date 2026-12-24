@@ -182,6 +182,8 @@ namespace {
         . '<carpVip>192.0.2.99</carpVip></keeper></keepers></CarpVipDhcp></OPNsense>'
         . '<virtualip><vip><mode>carp</mode><subnet>192.0.2.10</subnet></vip></virtualip></opnsense>';
     check(str_contains(lasting($healthy), '192.0.2.99 (its CARP VIP does not exist'), 'a keeper without its VIP');
+    @unlink($since);
+    check(str_contains(banner()[1], '192.0.2.99 (its CARP VIP does not exist'), 'and it is said at the first look');
 
     $vips = '<virtualip><vip><mode>carp</mode><subnet>192.0.2.10</subnet></vip></virtualip>';
     Config::$xml = '<opnsense><OPNsense><CarpVipDhcp><keepers><keeper><enabled>0</enabled>'
@@ -196,6 +198,7 @@ namespace {
     }
     check(lasting('bound=' . VIP . ' master=1 arpok=' . (time() - 9000)) === '', 'no nudge: arpok is not judged');
     check(str_contains(lasting('bound=192.0.2.100 master=1'), 'not holding'), 'the whole address must match');
+    check(lasting('bound=- nudge=0') === '', 'a node that has not said its role is no confirmed master');
 
     // The limit for a silent gateway follows the keeper's own nudge interval.
     file_put_contents("$dir/keeper.conf", 'request=' . VIP . "|iface=vtnet0|arpnudge=900\n");
@@ -227,6 +230,8 @@ namespace {
         'different address' => firstLook('MISMATCH got=192.0.2.77 want=' . VIP),
         'configuration error' => firstLook('bound=- master=0 cfgerr=1'),
         'VLAN priority' => firstLook('bound=' . VIP . ' master=1 pcperr=EINVAL'),
+        'not active on the master (failed:build); ' => firstLook('bound=- master=1 demote_now=1 vmac=failed:build'),
+        '(unknown); not holding the lease' => firstLook('bound=- master=1 demote_now=1 vmac=unknown'),
     ];
     foreach ($certain as $want => $message) {
         check(str_contains($message, $want), "the first look should say '$want', said '$message'");
@@ -238,7 +243,6 @@ namespace {
         'configuration error' => 'cfgerr=1',
         'VLAN priority' => 'pcperr=EINVAL',
         'not active on the master' => 'vmac=refused:other',
-        'not holding the lease' => 'demote_now=1',
     ];
     while ($faults !== []) {
         $message = lasting('bound=- master=1 ' . implode(' ', array_reverse($faults)));

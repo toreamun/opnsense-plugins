@@ -168,6 +168,7 @@ def _literal(line, width=116):
         pieces.append(rest[:cut + 1])
         rest = rest[cut + 1:]
     pieces.append(rest)
+
     if len(pieces) == 1:
         return f"    {line!r},"
     return "    (" + "\n     ".join(repr(p) for p in pieces) + "),"

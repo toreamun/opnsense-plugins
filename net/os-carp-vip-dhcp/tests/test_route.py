@@ -230,6 +230,18 @@ def test_reconcile_withdraws_existing_default(lk, monkeypatch, master, bound, ga
     assert fake.gw is None and RouteCommand.DELETE in fake.verbs
 
 
+def test_a_lost_lease_also_removes_a_default_through_another_line(lk, monkeypatch):
+    # Enforce is made for one WAN: it owns the destination 0/0, whoever put the route there. With
+    # a second line (LTE) that is a known limit, told in the guide. A change here must be meant.
+    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW)
+    rec.reconcile(True, True, GW)
+    fake.gw, fake.route_iface = GW2, "ue0"   # OPNsense switched the default to the other line
+
+    rec.reconcile(True, False, GW)
+
+    assert fake.gw is None
+
+
 # ---- unreadable role: fail-safe install, fail-closed withdraw ----
 
 def test_unreadable_role_never_installs(lk, monkeypatch):

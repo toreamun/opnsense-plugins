@@ -118,7 +118,7 @@
                     <Default>60</Default>
                     <MinimumValue>0</MinimumValue>
                     <MaximumValue>3600</MaximumValue>
-                    <ValidationMessage>Ignore leases shorter than must be 0 (off) to 3600 seconds.</ValidationMessage>
+                    <ValidationMessage>Ignore leases shorter than: 0 (off) to 3600 seconds.</ValidationMessage>
                     <Required>N</Required>
                 </minLeaseTime>
 

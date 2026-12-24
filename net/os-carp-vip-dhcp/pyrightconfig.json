@@ -1,3 +1,14 @@
 {
-  "extraPaths": ["src/opnsense/scripts/OPNsense/CarpVipDhcp"]
+  "pythonVersion": "3.13",
+  "extraPaths": [
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp"
+  ],
+  "reportUnnecessaryTypeIgnoreComment": "error",
+  "strict": [
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/capture.py",
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/capture_bpf.py",
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/codec.py",
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/heartbeat.py",
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/wire.py"
+  ]
 }

@@ -6,12 +6,15 @@ on the difference (route/status branch on None; FollowPolicy re-drives on a rais
 so both are pinned here alongside the ifconfig() helper. Comments over docstrings.
 """
 # pylint: disable=missing-function-docstring
+import ast
+import ipaddress
+import re
 import subprocess
 import types
+from pathlib import Path
 
 import pytest
-
-from leasekeeper import syscmd  # sys.path via conftest  # type: ignore
+from leasekeeper import syscmd  # sys.path via conftest
 
 
 def _cp(returncode=0, stdout=""):
@@ -85,11 +88,12 @@ def test_run_arms_timeout_and_captures_text(monkeypatch):
     monkeypatch.setattr(syscmd.subprocess, "run", capture)
     syscmd.run(["/sbin/route", "-n", "get", "default"])
     assert seen["cmd"] == ["/sbin/route", "-n", "get", "default"]
-    assert seen["kw"]["timeout"] == syscmd.SUBPROC_TIMEOUT
+    assert seen["kw"]["timeout"] == syscmd.COMMAND_TIMEOUT
     assert seen["kw"]["capture_output"] is True
     assert seen["kw"]["text"] is True
     assert seen["kw"]["check"] is False
     assert seen["kw"]["errors"] == "replace"   # non-UTF-8 output must not raise into the loop
+
     syscmd.run(["/x"], timeout=2)
     assert seen["kw"]["timeout"] == 2   # caller override is honoured
 
@@ -103,6 +107,7 @@ def test_spawn_launches_detached_with_devnull_stdio(monkeypatch):
     monkeypatch.setattr(syscmd.subprocess, "Popen", fake_popen)
     syscmd.spawn(["/usr/local/sbin/configctl", "x"])
     assert seen["cmd"] == ["/usr/local/sbin/configctl", "x"]
+
     # Detached into its own session, all stdio to /dev/null: the follow dispatch
     # must survive this daemon's own restart and leak nothing into the log.
     assert seen["kw"]["start_new_session"] is True
@@ -151,3 +156,133 @@ def test_ifconfig_none_on_launch_failure(monkeypatch):
         raise OSError("no ifconfig")
     monkeypatch.setattr(syscmd.subprocess, "run", boom)
     assert syscmd.ifconfig() is None
+
+
+_PROGRAM = re.compile(r"/(?:s?bin|usr/s?bin|usr/local/s?bin)/[A-Za-z0-9_.-]+")
+_SRC = Path(__file__).resolve().parent.parent / "src"
+
+
+def program_paths(src):
+    """(line, text) of every string constant in `src` that is or starts with the
+    absolute path of a program."""
+    return [(n.lineno, n.value) for n in ast.walk(ast.parse(src))
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and _PROGRAM.match(n.value)]
+
+
+@pytest.mark.parametrize("call, argv, text, parsed", [
+    (lambda: syscmd.route_get("default"), ["/sbin/route", "-n", "get", "-inet", "default"],
+     "    gateway: 192.0.2.1\n  interface: vtnet0\n", {"gateway": "192.0.2.1", "interface": "vtnet0"}),
+    (syscmd.inet_routes, ["/usr/bin/netstat", "-rn", "-f", "inet"],
+     "Destination  Gateway  Flags  Netif\n0.0.0.0/1  192.0.2.1  UGS  vtnet0\n",
+     {ipaddress.ip_network("0.0.0.0/1"): "192.0.2.1"}),
+    (lambda: syscmd.iface_ipv4("vtnet0"), ["/sbin/ifconfig", "-f", "inet:cidr", "vtnet0", "inet"],
+     "\tinet 192.0.2.88/24 broadcast 192.0.2.255\n", ("192.0.2.88", 24)),
+], ids=["route_get", "inet_routes", "iface_ipv4"])
+def test_a_reading_operation_parses_a_success_and_reads_any_failure_as_none(monkeypatch, call, argv, text, parsed):
+    # A non-zero exit is unreadable even when it printed something: the callers tell
+    # "unknown, defer" (None) from "read, nothing there" (an empty value).
+    results = [_cp(0, text), _cp(1, text), None]
+    seen = []
+
+    def fake_run(cmd, **kw):
+        seen.append((cmd, kw.get("quiet", False)))
+        return results.pop(0)
+    monkeypatch.setattr(syscmd, "run", fake_run)
+
+    assert call() == parsed     # ran, exit 0: the parsed value
+    assert call() is None       # ran, non-zero exit
+    assert call() is None       # could not run
+    assert seen == [(argv, False)] * 3   # not quiet: syscmd.run logs a launch failure
+
+
+def test_program_paths_are_written_only_in_syscmd():
+    # The programs the plugin runs are named once, in syscmd (IFCONFIG, ROUTE, ...):
+    # a path written anywhere else is a second copy that can drift.
+    found = [f"{path.relative_to(_SRC)}:{line}: {text}" for path in sorted(_SRC.rglob("*.py"))
+             if path.name != "syscmd.py" for line, text in program_paths(path.read_text(encoding="utf-8"))]
+    assert not found, "program path outside syscmd.py:\n" + "\n".join(found)
+
+
+def test_the_program_path_rule_sees_what_it_should():
+    src = ('A = "/sbin/route"\n'
+           'B = ["/usr/local/sbin/configctl", "-d"]\n'
+           '# "/sbin/ifconfig" in a comment\n'
+           'C = "/usr/local/etc/carpvipdhcp/keeper.conf"\n'
+           'D = "see /sbin/route"\n')
+    assert program_paths(src) == [(1, "/sbin/route"), (2, "/usr/local/sbin/configctl")]
+
+
+_PROGRAMS = {name for name, value in vars(syscmd).items()
+             if name.isupper() and isinstance(value, str) and value.startswith("/")}
+_MODULES = {name for name, value in vars(syscmd).items() if isinstance(value, types.ModuleType)}
+_CMD_ROOT = _SRC / "opnsense/scripts/OPNsense/CarpVipDhcp"
+
+
+def _is_syscmd(module):
+    return module in ("syscmd", "leasekeeper.syscmd")
+
+
+def command_building_imports(src):
+    """The names `src` imports from syscmd that let it build a command line itself:
+    run, spawn, the program paths and any module syscmd holds (subprocess); "*" for a
+    star import, "syscmd" for the module."""
+    names = set()
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.ImportFrom) and _is_syscmd(node.module):
+            names.update(a.name for a in node.names
+                         if a.name in ("run", "spawn", "*") or a.name in _PROGRAMS or a.name in _MODULES)
+        elif isinstance(node, ast.ImportFrom) and any(a.name == "syscmd" for a in node.names):
+            names.add("syscmd")   # the whole module: everything in it is reachable
+        elif isinstance(node, ast.Import) and any(_is_syscmd(a.name) for a in node.names):
+            names.add("syscmd")
+    return names
+
+
+def test_only_syscmd_builds_command_lines():
+    # Every module asks syscmd for a named operation (route_get, ngctl, ...); none
+    # imports run/spawn or a program path to build a command line of its own.
+    found = {}
+    for path in sorted(_CMD_ROOT.rglob("*.py")):
+        if path.name != "syscmd.py":
+            names = command_building_imports(path.read_text(encoding="utf-8"))
+            if names:
+                found[path.relative_to(_CMD_ROOT).as_posix()] = names
+
+    assert not found, f"command lines built outside syscmd.py: {found}"
+
+
+def test_the_command_building_rule_sees_what_it_should():
+    src = ("from .syscmd import ROUTE, run, ifconfig, COMMAND_TIMEOUT\n"
+           "from leasekeeper.syscmd import spawn\n"
+           "from .notsyscmd import run as other\n"
+           "from .route import RouteCommand\n")
+    assert command_building_imports(src) == {"ROUTE", "run", "spawn"}
+    assert command_building_imports("from leasekeeper import syscmd\n") == {"syscmd"}
+    assert command_building_imports("from . import syscmd\n") == {"syscmd"}
+    assert command_building_imports("import leasekeeper.syscmd\n") == {"syscmd"}
+    assert command_building_imports("from .syscmd import *\n") == {"*"}
+    assert command_building_imports("from .syscmd import subprocess\n") == {"subprocess"}   # a module: raw access
+
+
+_PROCESS_STARTERS = re.compile(
+    r"\b(?:import (?:[\w.]+, *)*(?:subprocess|pty)\b|from (?:subprocess|pty) import"
+    r"|from os import .*\b(?:system|popen|fork|exec\w*|spawn\w*|posix_spawn\w*)\b"
+    r"|os\.(?:system|popen|fork|exec\w*|spawn\w*|posix_spawn\w*)\()")
+
+
+def test_only_syscmd_starts_processes():
+    # Every command goes through syscmd, where the tests' recorder and real-command
+    # guard sit: a module that starts a process itself would bypass both.
+    found = [f"{path.relative_to(_SRC)}:{n}: {line.strip()}" for path in sorted(_SRC.rglob("*.py"))
+             if path.name != "syscmd.py"
+             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+             if _PROCESS_STARTERS.search(line) and not line.lstrip().startswith("#")]
+    assert not found, "a process started outside syscmd.py:\n" + "\n".join(found)
+
+
+def test_the_process_starter_rule_sees_what_it_should():
+    starters = ["import subprocess", "import os, subprocess", "from subprocess import run", "import pty",
+                "from os import path, popen", "os.system('x')", "os.fork()", "os.execv(p, a)",
+                "os.posix_spawn(p, a, e)"]
+    others = ["os.getpid()", "subprocess_like = 1", "from os import path", "import os, re"]
+    assert [line for line in starters + others if _PROCESS_STARTERS.search(line)] == starters

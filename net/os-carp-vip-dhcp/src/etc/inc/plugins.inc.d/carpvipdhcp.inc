@@ -7,22 +7,32 @@
  */
 function carpvipdhcp_services()
 {
-    $services = [];
+    // Core calls this without a try, so anything thrown here would take down the list of
+    // every service. \Throwable: a class that cannot be loaded (its file is missing in the
+    // middle of an upgrade) is an \Error, not an \Exception.
     try {
-        $model = new \OPNsense\CarpVipDhcp\CarpVipDhcp();
-    } catch (\Exception $e) {
-        return $services;
+        return carpvipdhcp_keeper_services();
+    } catch (\Throwable $e) {
+        error_log($e);
+        return [];
     }
+}
+
+/** The rows of carpvipdhcp_services(), one per enabled keeper. */
+function carpvipdhcp_keeper_services()
+{
+    $services = [];
+    $model = new \OPNsense\CarpVipDhcp\CarpVipDhcp();
     foreach ($model->keepers->keeper->iterateItems() as $keeper) {
         if ((string)$keeper->enabled !== '1') {
             continue;
         }
         $ip = (string)$keeper->carpVip;
-        $id = preg_replace('/[^A-Za-z0-9]/', '_', $ip);
+        $id = \OPNsense\CarpVipDhcp\KeeperFiles::keeperId($ip);
         $services[] = [
             'name' => 'carpvipdhcp',
             'description' => gettext('CARP-VIP DHCP keeper') . ' (' . $ip . ')',
-            'pidfile' => "/var/run/carpvipdhcp-{$id}.pid",
+            'pidfile' => \OPNsense\CarpVipDhcp\KeeperFiles::runFile($id, 'pid'),
             'id' => $id,
             // Per-keeper actions (id passed through), so each Services overview
             // row controls only its own keeper -- not all of them.

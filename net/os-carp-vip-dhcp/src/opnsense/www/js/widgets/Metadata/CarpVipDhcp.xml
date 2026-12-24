@@ -11,6 +11,8 @@
             <notheld>not held</notheld>
             <standby>standby</standby>
             <standbytip>A CARP backup sends no DHCP; it takes over the lease when promoted</standbytip>
+            <configerror>configuration error</configerror>
+            <configerrortip>The keeper sends no DHCP until its settings are fixed; its log says why.</configerrortip>
             <mismatch>mismatch</mismatch>
             <stopped>stopped</stopped>
             <off>off</off>

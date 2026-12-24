@@ -1,27 +1,33 @@
-"""Shared test fakes for the route and daemon suites.
+"""Shared test fakes for the route and keeper suites.
 
 FakeRoute is an in-memory stand-in for /sbin/route + /usr/bin/netstat +
 /sbin/ifconfig (monkeypatched onto subprocess.run) plus the WAN gateway
-constants both suites use. It lives here, not in test_route.py, so test_daemon.py
-can share it without importing another test module. FakeNgctl is the same kind of
-stand-in for /usr/sbin/ngctl and /sbin/kldload (option E, leasekeeper/vmac.py).
+constants both suites use. It lives here, not in test_route.py, so the keeper
+test modules can share it without importing another test module. FakeNgctl is the same kind of
+stand-in for /usr/sbin/ngctl and /sbin/kldload (the source-MAC rewrite, leasekeeper/vmac.py).
 """
 # pylint: disable=missing-function-docstring
 import types
 from dataclasses import dataclass, field
 
 from leasekeeper.route import RouteCommand
-from leasekeeper.vmac import _parse_config
+from leasekeeper.vmac import _parse_getconfig
 
-GW = "185.41.66.1"
-GW2 = "185.41.66.9"
+
+GW = "198.51.100.1"
+GW2 = "198.51.100.9"
 CGNAT_GW = "100.64.4.1"   # the production case: a 100.64/10 single-IP CGNAT WAN
+
+
+def _reply(rc, out, err=""):
+    """A subprocess.run result, as the fakes of route, netstat, ifconfig and ngctl return it."""
+    return types.SimpleNamespace(returncode=rc, stdout=out, stderr=err)
 
 
 class FakeRoute:  # pylint: disable=too-many-instance-attributes
     """In-memory stand-in for /sbin/route + /usr/bin/netstat + /sbin/ifconfig: a
     dest->nexthop table (dest 'default' or a CIDR), a verb log, and per-interface
-    (addr, prefixlen) for backup-egress peer derivation. `gw` is the default's
+    (addr, bits) for backup-egress peer derivation. `gw` is the default's
     nexthop, kept as a property so the default-route tests read it unchanged."""
 
     def __init__(self, initial=None, *, broken=(), lying=(), none=(),  # pylint: disable=too-many-arguments
@@ -33,7 +39,7 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
         self.broken = set(broken)  # verbs that fail with a genuine (non-benign) error
         self.lying = set(lying)    # verbs that exit 0 but do NOT mutate the FIB
         self.none = set(none)      # verbs whose run() could not launch at all (returns None)
-        self.ifaces = dict(ifaces or {})   # iface -> (addr, prefixlen)
+        self.ifaces = dict(ifaces or {})   # iface -> (addr, bits)
         self.netstat_fails = netstat_fails  # netstat -rn exits non-zero (unreadable table)
         self.local_ips = set(local_ips)     # addresses a `route get` resolves to lo0 (own IPs)
 
@@ -53,16 +59,16 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
         prog = cmd[0]
         if prog.endswith("netstat"):
             if self.netstat_fails:
-                return self._reply(1, "", "netstat: routing table unavailable")
-            return self._reply(0, self._netstat_body())
+                return _reply(1, "", "netstat: routing table unavailable")
+            return _reply(0, self._netstat_body())
         if prog.endswith("ifconfig"):
-            # Only route._iface_ipv4 shells ifconfig here, always as
+            # Only syscmd.iface_ipv4 (for the backup egress) shells ifconfig here, always as
             # `ifconfig -f inet:cidr <iface> inet` -> iface is the token before "inet".
             iface = cmd[cmd.index("inet") - 1] if "inet" in cmd else cmd[-1]
             return self._ifconfig(iface)
-        return self._route(cmd)
+        return self.run_route(cmd)
 
-    def _route(self, cmd):  # pylint: disable=too-many-branches
+    def run_route(self, cmd):  # pylint: disable=too-many-branches
         # ["/sbin/route","-n",verb,"-inet",dest[,gw]]; single return to keep the verb
         # branches readable without tripping too-many-return-statements.
         verb, dest = cmd[2], cmd[4]
@@ -92,13 +98,14 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
         elif verb == RouteCommand.DELETE:
             existed = self.routes.pop(dest, None) is not None
             rc, err = (0, "") if existed else (1, "not in table")
-        return self._reply(rc, out, err)
+
+        return _reply(rc, out, err)
 
     def _netstat_body(self):
         lines = ["Routing tables", "", "Internet:",
                  "Destination        Gateway            Flags     Netif"]
         for dest, gw in self.routes.items():
-            shown = dest[:-3] if dest.endswith("/32") else dest  # FreeBSD prints host routes bare
+            shown = dest.removesuffix("/32")  # FreeBSD prints host routes bare
             lines.append(f"{shown}        {gw}        UGS       vlan0")
         return "\n".join(lines) + "\n"
 
@@ -106,21 +113,25 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
         # Mirrors `ifconfig -f inet:cidr`: the address prints as A.B.C.D/NN.
         info = self.ifaces.get(iface)
         if info is None:
-            return self._reply(1, "", f"ifconfig: interface {iface} does not exist")
-        addr, prefixlen = info
-        body = f"{iface}: flags=8843<UP>\n\tinet {addr}/{prefixlen} broadcast 0.0.0.0\n"
-        return self._reply(0, body)
-
-    @staticmethod
-    def _reply(rc, out, err=""):
-        return types.SimpleNamespace(returncode=rc, stdout=out, stderr=err)
+            return _reply(1, "", f"ifconfig: interface {iface} does not exist")
+        addr, bits = info
+        body = f"{iface}: flags=8843<UP>\n\tinet {addr}/{bits} broadcast 0.0.0.0\n"
+        return _reply(0, body)
 
     @property
     def verbs(self):
         return [c[2] for c in self.calls if c[0].endswith("route")]
 
 
-# ---- netgraph (option E, vmac.py) ----
+def fake_route(lk, monkeypatch, initial=None, **fake_kw):
+    """A FakeRoute with subprocess.run routed through it: the setup shared by the
+    reconciler factories of test_route and test_backup_egress."""
+    fake = FakeRoute(initial, **fake_kw)
+    monkeypatch.setattr(lk.subprocess, "run", fake.run)
+    return fake
+
+
+# ---- netgraph (the source-MAC rewrite, vmac.py) ----
 
 @dataclass
 class NgKnobs:
@@ -148,7 +159,7 @@ class NgKnobs:
 @dataclass
 class NgNode:
     """One netgraph node: its type, its hooks {local: (peer name, peer type, peer
-    hook)}, a patch node's config (vmac._parse_config shape), its stats, and its
+    hook)}, a patch node's config (vmac._parse_getconfig shape), its stats, and its
     netgraph ID (0 until FakeNgctl first shows it; kept across a rename)."""
     type: str
     hooks: dict = field(default_factory=dict)
@@ -208,16 +219,16 @@ class FakeNgctl:
         if self.knobs.missing:
             return None
         if cmd[0].endswith("kldload"):
-            return _ng_reply(1 if self.knobs.kldload_fails else 0, "", "kldload: can't load")
+            return _reply(1 if self.knobs.kldload_fails else 0, "", "kldload: can't load")
         if cmd[0].endswith("kldstat"):
-            return _ng_reply(1 if self.knobs.patch_unloaded else 0, "")
+            return _reply(1 if self.knobs.patch_unloaded else 0, "")
         handlers = {"list": lambda _a: self._list(),
                     "show": lambda a: self._show(a[0].rstrip(":")),
                     "msg": lambda a: self._msg(a[0].rstrip(":"), a[1]),
                     "shutdown": lambda a: self._shutdown(a[0].rstrip(":")),
                     "-f": lambda a: self._script(script or "")}
         handler = handlers.get(cmd[1])
-        return handler(cmd[2:]) if handler else _ng_reply(1, "", f"ngctl: unknown command {cmd[1]}")
+        return handler(cmd[2:]) if handler else _reply(1, "", f"ngctl: unknown command {cmd[1]}")
 
     def _id(self, name):
         """The node's netgraph ID as ngctl prints it (8 hex digits), assigned on first use."""
@@ -228,50 +239,52 @@ class FakeNgctl:
 
     def _list(self):
         if self.knobs.show == "list-fails":
-            return _ng_reply(1, "", "ngctl: send msg: No buffer space available")
+            return _reply(1, "", "ngctl: send msg: No buffer space available")
         if self.knobs.show == "garbled-list":
-            return _ng_reply(0, "ngctl: truncated\n")
+            return _reply(0, "ngctl: truncated\n")
         out = f"There are {len(self.nodes)} total nodes:\n"
-        for name, node in list(self.nodes.items()):
+        for name, node in self.nodes.items():
             out += f"  Name: {name:<15} Type: {node.type:<15} ID: {self._id(name)}   Num hooks: {len(node.hooks)}\n"
-        return _ng_reply(0, out)
+        return _reply(0, out)
 
     def _show(self, name):
         node = self.nodes.get(name)
         if node is None:
-            return _ng_reply(71, "", _NG_MISSING)
+            return _reply(71, "", _NG_MISSING)
         if self.knobs.show == "fails" and node.type == "patch":
-            return _ng_reply(1, "", "ngctl: send msg: No buffer space available")
+            return _reply(1, "", "ngctl: send msg: No buffer space available")
         if self.knobs.show == ("garbled" if node.type == "patch" else "garbled-ether"):
-            return _ng_reply(0, "ngctl: truncated\n")
+            return _reply(0, "ngctl: truncated\n")
         if node.type == "ether" and self.knobs.ether_reads is not None:
             if self.knobs.ether_reads <= 0:
-                return _ng_reply(1, "", "ngctl: send msg: No buffer space available")
+                return _reply(1, "", "ngctl: send msg: No buffer space available")
             self.knobs.ether_reads -= 1
+
         out = f"  Name: {name:<15} Type: {node.type:<15} ID: {self._id(name)}   Num hooks: {len(node.hooks)}\n"
         if node.hooks:
             out += ("  Local hook      Peer name       Peer type    Peer ID         Peer hook      \n"
                     "  ----------      ---------       ---------    -------         ---------      \n")
             for local, (peer, ptype, phook) in node.hooks.items():
                 out += f"  {local:<15} {peer:<15} {ptype:<12} {self._id(peer)}        {phook:<15}\n"
-        return _ng_reply(0, out)
+        return _reply(0, out)
 
     def _msg(self, name, what):
         node = self.nodes.get(name)
         if node is None:
-            return _ng_reply(71, "", _NG_MISSING)
+            return _reply(71, "", _NG_MISSING)
         head = f'Rec\'d response "{what}" (2) from "[d]:":\n'
         if what == "getautosrc":
-            return _ng_reply(0, head + "Args:\t0\n")
+            return _reply(0, head + "Args:\t0\n")
         if what == "getstats":
-            fields = " ".join(f"{k}={v}" for k, v in zip(("Received", "Patched", "Dropped"), node.stats) if v)
-            return _ng_reply(0, head + (f"Args:\t{{ {fields} }}\n" if fields else "Args:\t{}\n"))
+            names = ("Received", "Patched", "Dropped")
+            fields = " ".join(f"{k}={v}" for k, v in zip(names, node.stats, strict=True) if v)
+            return _reply(0, head + (f"Args:\t{{ {fields} }}\n" if fields else "Args:\t{}\n"))
         if what == "getconfig":
             # As FreeBSD prints it: decimal values, zero fields left out, its own order.
             count, _csum, _rel, ops = node.config or (0, 0, 0, ())
             body = " ".join(f"{{ offset={o} length={n} mode={m} value={v} }}" for o, n, m, v in ops)
-            return _ng_reply(0, head + f"Args:\t{{ count={count} ops=[ {body} ] }}\n")
-        return _ng_reply(1, "", f"ngctl: {what}: unknown")
+            return _reply(0, head + f"Args:\t{{ count={count} ops=[ {body} ] }}\n")
+        return _reply(1, "", f"ngctl: {what}: unknown")
 
     def _shutdown(self, name):
         if name.startswith("[") and name.endswith("]"):     # [<hex id>]: the node with that ID
@@ -280,33 +293,35 @@ class FakeNgctl:
         elif ":" in name:               # a path, <node>:<hook>: the peer across that hook
             here, hook = name.split(":")
             name = self.nodes.get(here, NgNode("")).hooks.get(hook, (None,))[0]
+
         node = self.nodes.get(name)
         if node is None:
-            return _ng_reply(71, "", "ngctl: shutdown: No such file or directory")
+            return _reply(71, "", "ngctl: shutdown: No such file or directory")
         if not self.knobs.shutdown_lies:
             for peer, _ptype, phook in node.hooks.values():
                 self.nodes[peer].hooks.pop(phook, None)
             del self.nodes[name]
-        return _ng_reply(0, "")
+        return _reply(0, "")
 
     def _script(self, script):
         mode, _, count = self.knobs.script.partition(":")
         if mode == "lying":
-            return _ng_reply(0, "")
+            return _reply(0, "")
         if mode == "hang":                         # once: the next build runs normally
             self.knobs.script = f"fail:{count}"
             self._script(script)
             self.knobs.script = ""
             return None
+
         apply = {"mkpeer": self._mkpeer, "name": self._name, "connect": self._connect,
                  "msg": self._setconfig}
         for n, line in enumerate(script.strip().splitlines()):
             words = line.split()
             if mode == "fail" and n >= int(count):
-                return _ng_reply(1, "", f"ngctl: line {n + 1}: send msg: File exists")
+                return _reply(1, "", f"ngctl: line {n + 1}: send msg: File exists")
             if not apply.get(words[0], lambda _w: False)(words):
-                return _ng_reply(1, "", f"ngctl: line {n + 1}: {line}: failed")
-        return _ng_reply(0, "")
+                return _reply(1, "", f"ngctl: line {n + 1}: {line}: failed")
+        return _reply(0, "")
 
     def _mkpeer(self, words):          # mkpeer <e>: patch upper in
         ether = words[1].rstrip(":")
@@ -323,7 +338,7 @@ class FakeNgctl:
             return False                # the name is taken: the unnamed node stays on upper
         node = self.nodes.pop(peer)
         self.nodes[words[2]] = node
-        for p, _t, ph in node.hooks.values():
+        for p, _target, ph in node.hooks.values():
             self.nodes[p].hooks[ph] = (words[2], "patch", self.nodes[p].hooks[ph][2])
         return True
 
@@ -338,9 +353,5 @@ class FakeNgctl:
         node = self.nodes.get(words[1].rstrip(":"))
         if node is None or words[2] != "setconfig":
             return False
-        node.config = _parse_config(" ".join(words[3:]))
+        node.config = _parse_getconfig(" ".join(words[3:]))
         return True
-
-
-def _ng_reply(rc, out, err=""):
-    return types.SimpleNamespace(returncode=rc, stdout=out, stderr=err)

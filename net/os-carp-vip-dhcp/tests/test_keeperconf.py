@@ -1,4 +1,4 @@
-"""keeperconf.keeper_records: the name-keyed keeper.conf reader.
+"""keeperconf.read_keeper_records: the name-keyed keeper.conf reader.
 
 The format is one line per keeper, pipe-separated KEY=VALUE fields in no fixed
 order. These tests pin the robustness that motivated the name-keyed format:
@@ -11,6 +11,7 @@ import os
 import re
 
 import pytest
+
 
 _PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _SCRIPT_DIR = os.path.join(
@@ -30,7 +31,7 @@ keeperconf = _load_keeperconf()
 
 
 def _records(text):
-    return list(keeperconf.keeper_records_text(text))
+    return list(keeperconf.keeper_records_from_text(text))
 
 
 def test_fields_are_keyed_by_name_not_position():
@@ -70,7 +71,7 @@ def test_lines_without_request_and_comments_are_skipped():
 
 def test_missing_file_yields_nothing(tmp_path):
     # the file-reading wrapper: an absent/unreadable file yields nothing.
-    assert not list(keeperconf.keeper_records(str(tmp_path / "absent.conf")))
+    assert not list(keeperconf.read_keeper_records(str(tmp_path / "absent.conf")))
 
 
 @pytest.mark.parametrize("raw", ["300:73656372657431", "73656372657431", "60:zz73656372657431",
@@ -96,7 +97,7 @@ _CID = [(61, bytes.fromhex("0100005e000108"))]
 
 @pytest.mark.parametrize("mode, send_opts, want", [
     ("default", [], None),
-    ("default", _CID, None),          # the duplicate is option_problem's to refuse
+    ("default", _CID, None),          # the duplicate is outbound_option_problem's to refuse
     ("none", [], None),
     ("none", _CID, "option 61 in Send Options"),
     ("options", _CID, None),
@@ -141,6 +142,7 @@ def test_keeper_conf_key_names_agree_across_readers():
     template = _read_plugin_file(
         "src/opnsense/service/templates/OPNsense/CarpVipDhcp/keeper.conf")
     emitted = set(re.findall(r"(\w+)=\{\{", template))
+
     # Guard the regex itself: the template really does emit the core keys.
     assert {"request", "iface", "chaddr", "defaultroutemode"} <= emitted
 
@@ -150,11 +152,12 @@ def test_keeper_conf_key_names_agree_across_readers():
     def py_get_keys(rel):                   # Python readers: `rec.get("key"...)`
         return set(re.findall(r'rec\.get\("(\w+)"', _read_plugin_file(rel)))
 
-    def php_field_keys(rel):                # PHP readers: `$field` / `$want_fields` / `$stale_fields`
-        # Anchor to the field comparison (or the lists of wanted/stale fields) so a
-        # heartbeat literal like 'bound=' elsewhere in the file is not mistaken for a key.
-        return set(re.findall(r'\$(?:field|want_fields|stale_fields)\b[^;\n]*?["\'](\w+)=',
-                              _read_plugin_file(rel)))
+    def php_field_keys(rel):                # PHP readers: `$record['key']` / `$fresh_fields` / `$stale_fields`
+        # Anchor to the record (or the lists of fresh/stale fields) so a heartbeat
+        # literal like 'bound=' elsewhere in the file is not mistaken for a key.
+        text = _read_plugin_file(rel)
+        return set(re.findall(r"\$record\['(\w+)'\]", text)) | \
+            set(re.findall(r'\$(?:fresh_fields|stale_fields)\b[^;\n]*?["\'](\w+)=', text))
 
     readers = {
         # The rc.d service and the CARP status hook both source this one parser.
@@ -169,6 +172,7 @@ def test_keeper_conf_key_names_agree_across_readers():
         "follow_update.php": php_field_keys(
             "src/opnsense/scripts/OPNsense/CarpVipDhcp/follow_update.php"),
     }
+
     for name, consumed in readers.items():
         assert consumed, f"{name}: extracted no keys (regex or format drift?)"
         missing = consumed - emitted

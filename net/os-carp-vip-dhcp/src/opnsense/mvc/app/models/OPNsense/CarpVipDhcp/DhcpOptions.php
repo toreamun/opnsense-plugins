@@ -51,7 +51,7 @@ class DhcpOptions
      * server identifier, parameter request list), the
      * relay agent option, pad/end, and the hostname (the Hostname field).
      */
-    private const RESERVED = [
+    private const REFUSED_CODES = [
         0 => 'pad',
         12 => 'host-name (option 12) is set by the Hostname field',
         50 => 'the keeper sets the requested address (option 50)',
@@ -65,10 +65,10 @@ class DhcpOptions
     ];
 
     /** Characters allowed in a value: core's set plus "/" and minus "\". */
-    private const VALUE_CHARS = '/^[a-zA-Z0-9 .,:_+\-\/]*$/D';
+    private const VALUE_CHARS_PATTERN = '/^[a-zA-Z0-9 .,:_+\-\/]*$/D';
 
     /** Colon-separated hex octets, one or two digits each, as dhclient reads them. */
-    private const HEX_VALUE = '/^[0-9a-fA-F]{1,2}(:[0-9a-fA-F]{1,2})*$/D';
+    private const HEX_VALUE_PATTERN = '/^[0-9a-fA-F]{1,2}(:[0-9a-fA-F]{1,2})*$/D';
 
     /**
      * Option name => [code, dhclient format]; the code is the position in core's
@@ -77,7 +77,7 @@ class DhcpOptions
      * at commit 05a5ab8f83a697cca893554e8ebd2c65764271e8, which lists the options
      * of FreeBSD dhclient (sbin/dhclient/tables.c).
      */
-    private static $names = [
+    private static $optionsByName = [
         'subnet-mask' => [1, 'I'],
         'time-offset' => [2, 'l'],
         'routers' => [3, 'IA'],
@@ -335,11 +335,11 @@ class DhcpOptions
     ];
 
     /**
-     * Parse Send Options text. $fieldOptions maps more codes to the reason they
+     * Parse Send Options text. $extraRefusedCodes maps more codes to the reason they
      * are refused (options another field of the keeper sets). Returns
      * ['options' => [[code, bytes], ...] in the order given, 'errors' => [message, ...]].
      */
-    public static function parseSendOptions($text, array $fieldOptions = [])
+    public static function parseSendOptions($text, array $extraRefusedCodes = [])
     {
         $options = [];
         $errors = [];
@@ -351,17 +351,17 @@ class DhcpOptions
             }
             $parts = preg_split('/\s+/', $line, 2);
             $name = $parts[0];
-            if (!isset(self::$names[$name])) {
-                $errors[] = self::unknownName($name);
+            if (!isset(self::$optionsByName[$name])) {
+                $errors[] = self::unknownNameError($name);
                 continue;
             }
-            list($code, $format) = self::$names[$name];
-            $reason = self::RESERVED[$code] ?? $fieldOptions[$code] ?? null;
+            list($code, $format) = self::$optionsByName[$name];
+            $reason = self::REFUSED_CODES[$code] ?? $extraRefusedCodes[$code] ?? null;
             if ($reason !== null) {
                 $errors[] = sprintf('%s: %s.', $name, $reason);
                 continue;
             }
-            list($bytes, $error) = self::valueBytes($name, $code, $format, $parts[1] ?? '');
+            list($bytes, $error) = self::parseValueBytes($name, $code, $format, $parts[1] ?? '');
             if ($error === null && isset($seen[$code])) {
                 $error = sprintf('Option %d (%s) is set more than once.', $code, $name);
             }
@@ -388,11 +388,11 @@ class DhcpOptions
                 $errors[] = sprintf('%s: Request Options takes one option name per line, no commas.', $line);
                 continue;
             }
-            if (!isset(self::$names[$line])) {
-                $errors[] = self::unknownName($line);
+            if (!isset(self::$optionsByName[$line])) {
+                $errors[] = self::unknownNameError($line);
                 continue;
             }
-            $code = self::$names[$line][0];
+            $code = self::$optionsByName[$line][0];
             if (!in_array($code, $codes, true)) {
                 $codes[] = $code;
             }
@@ -419,7 +419,7 @@ class DhcpOptions
     /** The option code for a name, or null when the name is unknown. */
     public static function code($name)
     {
-        return isset(self::$names[$name]) ? self::$names[$name][0] : null;
+        return isset(self::$optionsByName[$name]) ? self::$optionsByName[$name][0] : null;
     }
 
     /** Trimmed, non-empty lines (any of \r\n, \n, \r ends a line). */
@@ -436,7 +436,7 @@ class DhcpOptions
     }
 
     /** The message for a name that is not in the option table. */
-    private static function unknownName($name)
+    private static function unknownNameError($name)
     {
         return sprintf("Unknown option name '%s'. Use the names from the interface page, or option-N.", $name);
     }
@@ -446,7 +446,7 @@ class DhcpOptions
      * double quotes around allowed characters; a format-X option also takes
      * colon-separated hex. Other formats are refused.
      */
-    private static function valueBytes($name, $code, $format, $value)
+    private static function parseValueBytes($name, $code, $format, $value)
     {
         if ($format !== 't' && $format !== 'X') {
             return [null, sprintf("Option '%s' (format %s) is not supported in Send Options yet.", $name, $format)];
@@ -462,7 +462,7 @@ class DhcpOptions
         if (strpos($inner, '"') !== false) {
             return [null, sprintf('%s: a value has one pair of double quotes around the whole text.', $name)];
         }
-        if (!preg_match(self::VALUE_CHARS, $inner)) {
+        if (!preg_match(self::VALUE_CHARS_PATTERN, $inner)) {
             return [null, sprintf(
                 '%s: character not supported yet. Allowed: letters, digits, space and . , : _ + - /',
                 $name
@@ -478,7 +478,7 @@ class DhcpOptions
                 $name,
                 $name
             )];
-        } elseif (preg_match(self::HEX_VALUE, $inner)) {
+        } elseif (preg_match(self::HEX_VALUE_PATTERN, $inner)) {
             $bytes = '';
             foreach (explode(':', $inner) as $octet) {
                 $bytes .= chr(hexdec($octet));

@@ -1,0 +1,172 @@
+"""The Status page's JavaScript (status.volt) run under node on what status.py reads from
+the heartbeat the keeper writes: writer, reader and page in one chain."""
+# pylint: disable=missing-function-docstring
+import json
+import os
+import re
+import shutil
+import subprocess
+import xml.etree.ElementTree as ET
+
+import pytest
+import status  # sys.path via conftest
+from leasekeeper.heartbeat import mismatch_line
+
+
+_OPNSENSE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "opnsense")
+_APP = os.path.join(_OPNSENSE, "mvc", "app")
+_VOLT = os.path.join(_APP, "views", "OPNsense", "CarpVipDhcp", "status.volt")
+_WIDGETS = os.path.join(_OPNSENSE, "www", "js", "widgets")
+_NUDGE_SCRIPT = os.path.join(_OPNSENSE, "scripts", "OPNsense", "CarpVipDhcp", "nudge_now.sh")
+_DIAGNOSTICS = os.path.join(_APP, "controllers", "OPNsense", "CarpVipDhcp", "Api", "DiagnosticsController.php")
+_NODE = shutil.which("node") or shutil.which("nodejs")
+
+# real_time: node is a real program, and its first start on a busy machine takes seconds.
+pytestmark = [pytest.mark.skipif(not _NODE and os.environ.get("CI") != "true", reason="needs node"),
+              pytest.mark.real_time]
+
+
+def _function(volt, name):
+    """The source of `function name(...) { ... }` in the page, braces balanced."""
+    start = volt.index(f"function {name}(")
+    depth, i = 0, volt.index("{", start)
+    while True:
+        depth += {"{": 1, "}": -1}.get(volt[i], 0)
+        i += 1
+        if depth == 0:
+            return volt[start:i]
+
+
+def _page():
+    """The page's text with its translation calls rendered to the text itself."""
+    with open(_VOLT, encoding="utf-8") as f:
+        volt = f.read()
+    return re.sub(r"\{\{ lang\._\('((?:[^'\\]|\\.)*)'\) \}\}", lambda m: m.group(1).replace('"', '\\"'), volt)
+
+
+def _run_node(script):
+    assert _NODE, "node is required in CI"
+    res = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    return res.stdout
+
+
+def _run_page_function(name, record, *, constants=(), each=False):
+    """What the page's function answers for the record; each: a JSON list, one answer per
+    record in the list, from one start of node."""
+    page = _page()
+    call = f"JSON.stringify({json.dumps(record)}.map((r) => {name}(r)))" if each else f"{name}({json.dumps(record)})"
+    parts = [page[(start := page.index(f"const {c} = {{")):page.index("};", start) + 2] for c in constants]
+    parts += [_function(page, "orDash"), _function(page, name)]
+    return _run_node("\n".join(parts) + f"\nprocess.stdout.write({call});")
+
+
+def test_a_mismatch_shows_the_address_the_keeper_got():
+    record = status.parse_heartbeat_text(mismatch_line(1_700_000_000, "192.0.2.77", "192.0.2.10"))
+    record.update(running=True, request="192.0.2.10", config_error=False)
+
+    cell = _run_page_function("leaseCell", record)
+
+    assert "mismatch" in cell and "192.0.2.77" in cell
+
+
+# ---- the ARP nudge button ----
+
+def _read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def _nudge_statuses():
+    """Every status the nudge call can answer: nudge_now.sh's and the controller's own."""
+    controller = _read(_DIAGNOSTICS)
+    action = controller[controller.index("function nudgeAction("):]
+    return set(re.findall(r'"status": "(\w+)"', _read(_NUDGE_SCRIPT))) | \
+        set(re.findall(r"'status' => '(\w+)'", action[:action.index("\n    }")]))
+
+
+def test_every_nudge_status_but_ok_has_a_message_of_its_own():
+    statuses = _nudge_statuses()
+    assert {"ok", "not_running", "failed"} <= statuses
+    texts = json.loads(_run_page_function("nudgeFailureText", [{"status": s} for s in sorted(statuses)],
+                                          constants=["nudgeFailures"], each=True))
+    texts = dict(zip(sorted(statuses), texts, strict=True))
+
+    assert texts.pop("ok") == ""
+    assert all(texts.values()) and len(set(texts.values())) == len(texts), texts
+
+
+@pytest.mark.parametrize("answer", [None, {}, {"status": "a status from a newer script"}])
+def test_an_answer_the_page_cannot_read_is_shown_as_a_failed_nudge(answer):
+    failed = _run_page_function("nudgeFailureText", {"status": "failed"}, constants=["nudgeFailures"])
+    assert failed
+    assert _run_page_function("nudgeFailureText", answer, constants=["nudgeFailures"]) == failed
+
+
+def test_the_nudge_button_shows_the_message():
+    page = _page()
+    click = page[page.index("'.nudge_now', function"):]
+    click = click[:click.index("\n    });")]
+    assert "nudgeFailureText(data)" in click and "BootstrapDialog" in click
+
+
+# ---- no rows to show ----
+
+def test_missing_status_data_is_an_error_and_not_an_empty_configuration():
+    empty = _run_page_function("noKeepersRow", {"keepers": []})
+    assert "No keepers configured." in empty
+    for data in ({"error": "no data"}, {"keepers": None}, {"keepers": {}}):
+        row = _run_page_function("noKeepersRow", data)
+        assert "Could not read the keeper status" in row and "No keepers configured" not in row
+    assert "no data" in _run_page_function("noKeepersRow", {"error": "no data"})
+    assert _run_page_function("noKeepersRow", {"keepers": [{}]}) == ""
+
+
+# ---- the dashboard widget says the same as the page ----
+
+# Just enough jQuery for the widget's cell builders: an element with text, class and attributes.
+_JQUERY = """
+class BaseTableWidget {}
+function $(html) {
+    const e = {body: '', attrs: {}};
+    e.text = (t) => { e.body = t; return e; };
+    e.addClass = (c) => { e.attrs.class = c; return e; };
+    e.attr = (k, v) => { e.attrs[k] = v; return e; };
+    e.prop = () => '<span ' + JSON.stringify(e.attrs) + '>' + e.body + '</span>';
+    return e;
+}
+"""
+
+
+def _widget_lease_cell(record):
+    metadata = ET.parse(os.path.join(_WIDGETS, "Metadata", "CarpVipDhcp.xml"))
+    translations = {t.tag: t.text for t in metadata.iterfind("carpvipdhcp/translations/*")}
+    widget = _read(os.path.join(_WIDGETS, "CarpVipDhcp.js")).replace("export default class", "class")
+    return _run_node(f"{_JQUERY}\n{widget}\nconst w = new CarpVipDhcp();\nw.translations = {json.dumps(translations)};"
+                     f"\nprocess.stdout.write(w._leaseSpan({json.dumps(record)}));")
+
+
+@pytest.mark.parametrize("state, page_text, widget_text", [
+    ({"running": False, "config_error": True}, "not held", "stopped"),   # the page has a Service column
+    ({"config_error": True, "mismatch": True}, "configuration error", "configuration error"),
+    ({"config_error": True, "carp_state": "BACKUP"}, "configuration error", "configuration error"),
+    ({"mismatch": True, "mismatch_got": "192.0.2.77"}, "mismatch", "mismatch"),
+    ({"bound_ip": "192.0.2.10"}, "held", "held"),
+    ({"carp_state": "BACKUP"}, "standby", "standby"),
+    ({"carp_state": "MASTER"}, "not held", "not held"),
+])
+def test_the_widget_and_the_page_judge_a_keeper_alike(state, page_text, widget_text):
+    record = {"running": True, "request": "192.0.2.10", **state}
+    for cell, text in ((_run_page_function("leaseCell", record), page_text), (_widget_lease_cell(record), widget_text)):
+        shown = re.sub(r"<[^>]*>", "", cell)
+        assert shown.split(":")[0] == text
+
+
+@pytest.mark.parametrize("path", [_VOLT, os.path.join(_WIDGETS, "CarpVipDhcp.js")])
+def test_the_page_and_the_widget_read_only_fields_status_py_writes(tmp_path, path):
+    # A field with another name reads as undefined in JavaScript: an empty cell, no error.
+    conf = tmp_path / "keeper.conf"
+    conf.write_text("request=192.0.2.10|iface=vtnet0|chaddr=00:00:5e:00:01:01|vhid=1\n")
+    written = status.read_keeper_statuses({}, {}, str(conf), str(tmp_path))[0]
+    read = set(re.findall(r"\bk\.(\w+)", _read(path)))
+    assert len(read) > 8
+    assert not read - set(written)

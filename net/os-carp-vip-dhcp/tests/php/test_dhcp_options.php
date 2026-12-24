@@ -7,6 +7,7 @@
  * Prints every failure and exits non-zero if there was one.
  */
 
+require __DIR__ . '/strict.php';
 require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/DhcpOptions.php';
 
 use OPNsense\CarpVipDhcp\DhcpOptions;

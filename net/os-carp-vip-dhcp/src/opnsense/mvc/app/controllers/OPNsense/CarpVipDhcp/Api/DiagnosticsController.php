@@ -62,11 +62,11 @@ class DiagnosticsController extends ApiControllerBase
         // INFO hides DEBUG but still shows WARNING/ERROR. Empty = show everything
         // (including DEBUG). The log page defaults its selector to INFO.
         $level = $this->request->getPost('level', 'striptags', '');
-        $filter_funct = null;
+        $levelFilter = null;
         if (!empty($level)) {
             $ranks = ['DEBUG' => 10, 'INFO' => 20, 'WARNING' => 30, 'ERROR' => 40, 'CRITICAL' => 50];
             $min = $ranks[$level] ?? 0;
-            $filter_funct = function ($record) use ($ranks, $min) {
+            $levelFilter = function ($record) use ($ranks, $min) {
                 return ($ranks[$record['level'] ?? ''] ?? 0) >= $min;
             };
         }
@@ -78,7 +78,7 @@ class DiagnosticsController extends ApiControllerBase
             $records,
             ['timestamp', 'keeper', 'vhid', 'level', 'message'],
             null,
-            $filter_funct
+            $levelFilter
         );
     }
 
@@ -99,21 +99,21 @@ class DiagnosticsController extends ApiControllerBase
      * Ask a keeper to send an immediate ARP nudge (POST-only, state-changing).
      * Useful when troubleshooting a suspected stale gateway ARP entry: the
      * daemon fires within a second and the result shows up in the log page.
-     * @param string $id the keeper's request address (IPv4)
+     * @param string $requestIp the keeper's request address (IPv4)
      * @return array
      */
-    public function nudgeAction($id = '')
+    public function nudgeAction($requestIp = '')
     {
         if (!$this->request->isPost()) {
             return ['status' => 'failed'];
         }
-        // Keeper ids are IPv4 request addresses (same validation as the model
+        // A keeper is named by its IPv4 request address (same validation as the model
         // and follow_update.php); the shell script re-sanitizes to [A-Za-z0-9_]
         // as a second line of defence.
-        if (filter_var((string)$id, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+        if (filter_var((string)$requestIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
             return ['status' => 'invalid'];
         }
-        $raw = trim((string)(new Backend())->configdpRun('carpvipdhcp nudge', [$id]));
+        $raw = trim((string)(new Backend())->configdpRun('carpvipdhcp nudge', [$requestIp]));
         $data = json_decode($raw, true);
         return is_array($data) ? $data : ['status' => 'failed'];
     }

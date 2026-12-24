@@ -8,6 +8,7 @@
  *     php net/os-carp-vip-dhcp/tests/php/test_legacy_fields.php
  */
 
+require __DIR__ . '/strict.php';
 require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/DhcpOptions.php';
 require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/LegacyKeeperFields.php';
 

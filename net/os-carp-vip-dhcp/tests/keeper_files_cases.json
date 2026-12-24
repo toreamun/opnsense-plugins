@@ -1,0 +1,17 @@
+{
+  "_doc": "One keeper's id and run files, as every language must name them (tests/test_keeper_files.py for Python and sh, tests/php/test_keeper_files.php for PHP). ASCII only: a request is an address.",
+  "run_dir": "/var/run",
+  "cases": [
+    {"request": "100.64.4.7", "id": "100_64_4_7"},
+    {"request": "192.0.2.10", "id": "192_0_2_10"},
+    {"request": "00:00:5e:00:01:fe", "id": "00_00_5e_00_01_fe"},
+    {"request": "fe80::1%em0", "id": "fe80__1_em0"},
+    {"request": "a b/../c", "id": "a_b____c"},
+    {"request": "", "id": ""}
+  ],
+  "kinds": {
+    "pid": "carpvipdhcp-{id}.pid",
+    "child.pid": "carpvipdhcp-{id}.child.pid",
+    "hb": "carpvipdhcp-{id}.hb"
+  }
+}

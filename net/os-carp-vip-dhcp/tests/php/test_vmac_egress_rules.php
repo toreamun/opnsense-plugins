@@ -16,6 +16,7 @@ if (!function_exists('gettext')) {
     }
 }
 
+require __DIR__ . '/strict.php';
 require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/VmacEgressRules.php';
 
 use OPNsense\CarpVipDhcp\VmacEgressRules;
@@ -54,7 +55,7 @@ function errors($keepers, $vips, $ifaces)
 {
     return array_map(function ($e) {
         return $e[0] . ': ' . $e[1];
-    }, VmacEgressRules::check($keepers, $vips, $ifaces));
+    }, VmacEgressRules::errors($keepers, $vips, $ifaces));
 }
 
 /* Exactly one error, on $field, whose message contains $needle. */
@@ -81,11 +82,11 @@ foreach (['dhcp', 'pppoe'] as $type) {
     check(errors([keeper($k, '100.64.4.102', false, '02:00:00:00:00:01')], $oneVip, $ifaces) === [], "off on a $type WAN with an override: accepted");
 }
 
-// D4: a Client MAC override.
+// A Client MAC override.
 refused('override', errors([keeper($k, '100.64.4.102', true, '02:00:00:00:00:01')], $oneVip, $wanStatic), "$k.vmacEgress", 'Client MAC override');
 
-// D6: the node's own WAN address leased; every dynamic type, and a static one passes.
-foreach (VmacEgressRules::DYNAMIC_TYPES as $type) {
+// The node's own WAN address leased; every dynamic type, and a static one passes.
+foreach (VmacEgressRules::DYNAMIC_IPV4_TYPES as $type) {
     $ifaces = $wanStatic;
     $ifaces['wan']['ipaddr'] = $type;
     refused("$type WAN", errors([keeper($k, '100.64.4.102')], $oneVip, $ifaces), "$k.vmacEgress", 'static address');
@@ -170,7 +171,7 @@ check(errors([keeper($k, '100.64.4.102'), keeper($k2, '100.64.4.103')], $twoOnWa
 
 // IPv6: an address from DHCPv6 or SLAAC is the node's own too; static, none and
 // tracking another interface are fine. A dynamic IPv4 type is reported first.
-foreach (VmacEgressRules::DYNAMIC_TYPES_V6 as $type) {
+foreach (VmacEgressRules::DYNAMIC_IPV6_TYPES as $type) {
     $ifaces = $wanStatic;
     $ifaces['wan']['ipaddrv6'] = $type;
     refused("$type IPv6 WAN", errors([keeper($k, '100.64.4.102')], $oneVip, $ifaces), "$k.vmacEgress", 'static IPv6 address');
@@ -194,17 +195,17 @@ $ifaces = $wanStatic;
 $ifaces['wan']['ipaddr'] = 'dhcp';
 check(count(errors([keeper($k, '100.64.4.102', true, '02:00:00:00:00:01')], [vip('100.64.4.102', 'wan', '149'), vip('100.64.4.50', 'wan', '150')], $ifaces)) === 3, 'override, other vhid and DHCP: three errors');
 
-// leftoverNodes: the marker files the shell side leaves for removals it could not confirm,
+// unremovedNodes: the marker files the shell side leaves for removals it could not confirm,
 // as the system status reads them. Sorted, once each, and nothing that is not a marker
 // of a node name of ours.
 $p = '/var/run/carpvipdhcp-vmac.left.';
-check(VmacEgressRules::leftoverNodes([]) === [], 'no markers: none');
-check(VmacEgressRules::leftoverNodes([$p . 'vmac_vtnet0', $p . 'vmac_igb0_100', $p . 'vmac_vtnet0']) === ['vmac_igb0_100', 'vmac_vtnet0'], 'sorted, once each');
-check(VmacEgressRules::leftoverNodes(['carpvipdhcp-vmac.left.vmac_vtnet0']) === ['vmac_vtnet0'], 'a bare file name counts too');
-check(VmacEgressRules::leftoverNodes([$p . 'vtnet0', $p . 'vmac_<b>x</b>', $p . 'vmac_a b', $p . 'vmac_', '/var/run/other.vmac_vtnet0', '/var/run/x/carpvipdhcp-vmac.leftvmac_a']) === [], 'anything else is ignored');
-check(VmacEgressRules::leftoverNodes([$p . 'vmac_' . str_repeat('a', 27)]) === [], 'a name longer than netgraph allows is ignored');
-check(VmacEgressRules::leftoverNodes([$p . 'vmac_wan-a0']) === ['vmac_wan-a0'], 'an interface name may hold a hyphen');
-check(VmacEgressRules::leftoverNodes(['/var/run/carpvipdhcp-vmac.LEFT.vmac_vtnet0', '/var/run/carpvipdhcp-xxxx.left.vmac_vtnet0']) === [], 'another prefix of the same length is not a marker');
+check(VmacEgressRules::unremovedNodes([]) === [], 'no markers: none');
+check(VmacEgressRules::unremovedNodes([$p . 'vmac_vtnet0', $p . 'vmac_igb0_100', $p . 'vmac_vtnet0']) === ['vmac_igb0_100', 'vmac_vtnet0'], 'sorted, once each');
+check(VmacEgressRules::unremovedNodes(['carpvipdhcp-vmac.left.vmac_vtnet0']) === ['vmac_vtnet0'], 'a bare file name counts too');
+check(VmacEgressRules::unremovedNodes([$p . 'vtnet0', $p . 'vmac_<b>x</b>', $p . 'vmac_a b', $p . 'vmac_', '/var/run/other.vmac_vtnet0', '/var/run/x/carpvipdhcp-vmac.leftvmac_a']) === [], 'anything else is ignored');
+check(VmacEgressRules::unremovedNodes([$p . 'vmac_' . str_repeat('a', 27)]) === [], 'a name longer than netgraph allows is ignored');
+check(VmacEgressRules::unremovedNodes([$p . 'vmac_wan-a0']) === ['vmac_wan-a0'], 'an interface name may hold a hyphen');
+check(VmacEgressRules::unremovedNodes(['/var/run/carpvipdhcp-vmac.LEFT.vmac_vtnet0', '/var/run/carpvipdhcp-xxxx.left.vmac_vtnet0']) === [], 'another prefix of the same length is not a marker');
 
 echo "$checks checks, $failures failures\n";
 exit($failures ? 1 : 0);

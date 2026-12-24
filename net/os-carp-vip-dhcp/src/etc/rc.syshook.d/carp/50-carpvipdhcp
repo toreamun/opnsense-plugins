@@ -13,23 +13,21 @@
 # and CARP transitions are rare. The keeper's own poll remains the fallback if
 # this signal is ever missed.
 #
-# First, on any state but MASTER, remove the source-MAC rewrite (option E, vmac.sh) on
-# this interface: guard 1, independent of the keeper and of keeper.conf, so a keeper
+# First, on any state but MASTER, remove the source-MAC rewrite (vmac.sh) on this
+# interface: the first guard, independent of the keeper and of keeper.conf, so a keeper
 # that is dead, stopped, disabled or deleted cannot leave its rewrite on a backup.
 # Teardown only, never a build; inert when ng_patch is not loaded.
 
-scripts=/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp
-if [ -f "${scripts}/vmac.sh" ]; then
-    . "${scripts}/vmac.sh"
+scripts_dir=/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp
+if [ -f "${scripts_dir}/vmac.sh" ]; then
+    . "${scripts_dir}/vmac.sh"
     carpvipdhcp_vmac_carp_event "$1" "$2"
 fi
 
-for pf in /var/run/carpvipdhcp-*.child.pid; do
-    [ -f "${pf}" ] || continue
-    pid=$(cat "${pf}" 2>/dev/null)
-    case "${pid}" in
-        '' | *[!0-9]*) continue ;;
-    esac
+. "${scripts_dir}/keeperconf.sh"     # the keeper file names
+# shellcheck disable=SC2046 # unquoted on purpose: the '*' id is a glob
+for pf in $(carpvipdhcp_run_file '*' child.pid); do
+    pid=$(carpvipdhcp_keeper_pid "${pf}") || continue
     kill -USR2 "${pid}" 2>/dev/null
 done
 

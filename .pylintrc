@@ -1,6 +1,10 @@
 # Pylint config: PROJECT-WIDE conventions only. Local deviations from the
 # default design limits are annotated inline at the deviation site, so the
 # strict defaults keep applying everywhere else.
+[MAIN]
+# The one Python target, as .python-version names it (tests/test_python_target.py).
+py-version=3.13
+
 [FORMAT]
 # Aligned with the flake8 settings in setup.cfg (OPNsense practice).
 max-line-length=120

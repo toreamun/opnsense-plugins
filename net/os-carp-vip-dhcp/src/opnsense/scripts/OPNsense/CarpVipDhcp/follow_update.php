@@ -13,8 +13,8 @@
  *
  * The daemon also passes the old/new gateway when the lease's router differs
  * from the configured gateway (or, with no single configured gateway, from the
- * previous lease's router, on an address follow only), and the new prefix length when the lease's subnet
- * mask differs from the VIP's prefix: the WAN gateway and the VIP's subnet_bits
+ * last router the ISP named, on an address follow only), and the new prefix length
+ * when the lease's subnet mask differs from the VIP's prefix: the WAN gateway and the VIP's subnet_bits
  * are updated too and routing is reapplied, so outbound keeps working (parity
  * with a plain DHCP interface). "-" (or an empty string) marks a part that does
  * not change; old_ip == new_ip with a new prefix or gateway is a network-only
@@ -35,8 +35,12 @@ require_once("config.inc");
 require_once("util.inc");
 require_once("interfaces.inc");
 
+use OPNsense\CarpVipDhcp\KeeperFiles;
+use OPNsense\CarpVipDhcp\ScriptLog;
+use OPNsense\CarpVipDhcp\WanGateway;
+
 if ($argc < 3) {
-    fwrite(STDERR, "usage: follow_update.php <old_ip> <new_ip>\n");
+    ScriptLog::report(LOG_ERR, "usage: follow_update.php <old_ip> <new_ip>");
     exit(1);
 }
 $old_ip = $argv[1];
@@ -44,7 +48,7 @@ $new_ip = $argv[2];
 
 foreach ([$old_ip, $new_ip] as $ip) {
     if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-        fwrite(STDERR, "invalid IPv4 argument: {$ip}\n");
+        ScriptLog::report(LOG_ERR, "invalid IPv4 argument: {$ip}");
         exit(1);
     }
 }
@@ -52,25 +56,25 @@ foreach ([$old_ip, $new_ip] as $ip) {
 // the VIP's new prefix length. The configd action always passes 5 params and
 // pads a shorter call with empty strings; the daemon sends "-" for a part that
 // does not change (configctl drops an empty argument). Both mean "unchanged".
-$arg = function ($i) use ($argc, $argv) {
+$optional_arg = function ($i) use ($argc, $argv) {
     return ($argc > $i && $argv[$i] !== '' && $argv[$i] !== '-') ? $argv[$i] : null;
 };
-$old_gw = $arg(3);
-$new_gw = $arg(4);
+$old_gw = $optional_arg(3);
+$new_gw = $optional_arg(4);
 if ($old_gw !== null || $new_gw !== null) {
     foreach ([$old_gw, $new_gw] as $g) {
         if ($g === null || !filter_var($g, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-            fwrite(STDERR, "invalid gateway argument: " . ($g ?? '(missing)') . "\n");
+            ScriptLog::report(LOG_ERR, "invalid gateway argument: " . ($g ?? '(missing)'));
             exit(1);
         }
     }
 }
-$bits_arg = $arg(5);
+$bits_arg = $optional_arg(5);
 $new_bits = null;
 if ($bits_arg !== null) {
     $new_bits = (int)$bits_arg;
     if ((string)$new_bits !== $bits_arg || $new_bits < 1 || $new_bits > 32) {
-        fwrite(STDERR, "invalid prefix bits: {$bits_arg}\n");
+        ScriptLog::report(LOG_ERR, "invalid prefix bits: {$bits_arg}");
         exit(1);
     }
 }
@@ -86,17 +90,17 @@ if ($old_ip === $new_ip && $new_gw === null && $new_bits === null) {
 // so this one can simply bow out. The lock releases automatically on exit.
 $lockfh = fopen('/var/run/carpvipdhcp-follow_update.lock', 'c');
 if ($lockfh === false || !flock($lockfh, LOCK_EX | LOCK_NB)) {
-    fwrite(STDERR, "another follow_update is already running; skipping\n");
+    ScriptLog::report(LOG_WARNING, "another follow_update is already running; skipping");
     exit(0);
 }
 
 global $config;
 $vip_changed = false;
 $keeper_changed = false;
-$old_vip_iface = '';
+$vip_interface = '';
 
-// A single VIP deserializes as one associative array, not a list of one
-// (the same quirk the keeper section below handles). Normalize to a list so
+// Accept a single VIP that is not in a list too (config.inc makes it a list; the
+// keeper section below has the same case). Normalize to a list so
 // the loops here and the already-migrated re-check see actual VIP entries;
 // write_config serializes a one-element list back to identical XML.
 if (isset($config['virtualip']['vip']['mode'])) {
@@ -104,11 +108,31 @@ if (isset($config['virtualip']['vip']['mode'])) {
 }
 $bits_changed = false;
 
+// Only the address of a keeper follows the ISP. An earlier run or HA sync may have moved the
+// keeper already, with its VIP or alone. With both on the new address, a VIP that still has
+// the old one is not the keeper's.
+$keepers = (array)($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'] ?? []);
+if (isset($keepers['carpVip'])) {
+    $keepers = [$keepers];   // a single keeper that is not in a list, as for the VIPs
+}
+$keeper_ips = array_column($keepers, 'carpVip');
+$carp_ips = [];
+foreach (($config['virtualip']['vip'] ?? []) ?: [] as $vip) {
+    if (($vip['mode'] ?? '') === 'carp') {
+        $carp_ips[] = $vip['subnet'] ?? '';
+    }
+}
+$anothers = in_array($old_ip, $carp_ips, true) && in_array($new_ip, $carp_ips, true);
+if (!in_array($old_ip, $keeper_ips, true) && (!in_array($new_ip, $keeper_ips, true) || $anothers)) {
+    ScriptLog::report(LOG_WARNING, "no keeper with address {$old_ip}; nothing is changed");
+    exit(0);
+}
+
 // 1. Rewrite the CARP VIP whose current subnet is old_ip.
 if (isset($config['virtualip']['vip']) && is_array($config['virtualip']['vip'])) {
     foreach ($config['virtualip']['vip'] as $idx => $vip) {
         if (($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $old_ip) {
-            $old_vip_iface = $vip['interface'] ?? '';
+            $vip_interface = $vip['interface'] ?? '';
             // Mark a change only when there is one: a gateway-only update must not
             // re-add the CARP address (a prefix change does, and costs a CARP failover).
             if ($old_ip !== $new_ip) {
@@ -125,10 +149,10 @@ if (isset($config['virtualip']['vip']) && is_array($config['virtualip']['vip']))
 }
 // A retry (or the peer) may already have moved the VIP: find its interface by the
 // new address, so the gateway below is still repointed.
-if ($old_vip_iface === '') {
+if ($vip_interface === '') {
     foreach ($config['virtualip']['vip'] ?? [] as $vip) {
         if (($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $new_ip) {
-            $old_vip_iface = $vip['interface'] ?? '';
+            $vip_interface = $vip['interface'] ?? '';
             break;
         }
     }
@@ -151,53 +175,14 @@ if (isset($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'])) {
 }
 
 // 2b. Repoint the WAN gateway on the VIP's interface (the enabled IPv4 entry whose
-// current gateway is old_gw) to the new gateway. Current OPNsense keeps the
-// gateways in its Gateways model (OPNsense/Gateways/gateway_item); an older
-// configuration keeps them in the legacy gateways/gateway_item list. Look in both.
-// A single entry deserializes as one associative array (the same quirk as the
-// VIPs and keepers above), so normalize each to a list first.
-// An explicit monitor address equal to the old gateway moves with it, or dpinger
-// keeps probing the dead address and marks the gateway down. A gateway already on
+// current gateway is old_gw) to the new gateway, with its monitor. A gateway already on
 // new_gw (a retry, or HA sync got there first) still needs routing reapplied below.
-$gw_changed = false;
-$gw_current = false;
-$repoint = function (array &$items) use ($old_vip_iface, $old_gw, $new_gw, &$gw_changed, &$gw_current) {
-    if (isset($items['@attributes']) || isset($items['gateway']) || isset($items['interface'])) {
-        $items = [$items];
-    }
-    foreach ($items as $gidx => $gw) {
-        if (
-            !is_array($gw) || ($gw['interface'] ?? '') !== $old_vip_iface
-            || ($gw['ipprotocol'] ?? 'inet') !== 'inet' || ($gw['disabled'] ?? '0') === '1'
-        ) {
-            continue;
-        }
-        if (($gw['gateway'] ?? '') === $old_gw) {
-            $items[$gidx]['gateway'] = $new_gw;
-            if (($gw['monitor'] ?? '') === $old_gw) {
-                $items[$gidx]['monitor'] = $new_gw;
-            }
-            $gw_changed = true;
-        } elseif (($gw['gateway'] ?? '') === $new_gw) {
-            $gw_current = true;
-            // The gateway may have been corrected by hand without its monitor.
-            if (($gw['monitor'] ?? '') === $old_gw) {
-                $items[$gidx]['monitor'] = $new_gw;
-                $gw_changed = true;
-            }
-        }
-    }
-};
-if ($new_gw !== null && $old_vip_iface !== '') {
-    if (isset($config['OPNsense']['Gateways']['gateway_item'])
-            && is_array($config['OPNsense']['Gateways']['gateway_item'])) {
-        $repoint($config['OPNsense']['Gateways']['gateway_item']);
-    }
-    if (isset($config['gateways']['gateway_item']) && is_array($config['gateways']['gateway_item'])) {
-        $repoint($config['gateways']['gateway_item']);
-    }
-    if (!$gw_changed && !$gw_current) {
-        fwrite(STDERR, "warning: no enabled IPv4 gateway on {$old_vip_iface} with address {$old_gw} to repoint\n");
+$gw_entry_changed = false;
+$gw_already_moved = false;
+if ($new_gw !== null && $vip_interface !== '') {
+    list($gw_entry_changed, $gw_already_moved) = WanGateway::repoint($config, $vip_interface, $old_gw, $new_gw);
+    if (!$gw_entry_changed && !$gw_already_moved) {
+        ScriptLog::report(LOG_WARNING, "warning: no enabled IPv4 gateway on {$vip_interface} with address {$old_gw} to repoint");
         // A network-only update (same address, no new prefix) has nothing else to do,
         // and restarting the keepers would only bring one that sees the same mismatch
         // and asks again: stop here.
@@ -207,7 +192,7 @@ if ($new_gw !== null && $old_vip_iface !== '') {
     }
 }
 
-if (!$vip_changed && !$keeper_changed && !$gw_changed) {
+if (!$vip_changed && !$keeper_changed && !$gw_entry_changed) {
     // Nothing referenced old_ip. Either there is genuinely nothing to do, or a
     // previous run (or the peer node) already migrated the config to new_ip and
     // this is a retry. If a CARP VIP already carries new_ip, fall through and
@@ -219,15 +204,15 @@ if (!$vip_changed && !$keeper_changed && !$gw_changed) {
             $already_migrated = true;
             // The retry must also run the notification tail below (a crashed
             // original may have died before it), so learn the interface here.
-            $old_vip_iface = $vip['interface'] ?? '';
+            $vip_interface = $vip['interface'] ?? '';
             break;
         }
     }
     if (!$already_migrated) {
-        fwrite(STDERR, "no CARP VIP or keeper with address {$old_ip}\n");
+        ScriptLog::report(LOG_WARNING, "no CARP VIP or keeper with address {$old_ip}");
         exit(0);
     }
-    fwrite(STDERR, "already at {$new_ip}; re-applying derived state (idempotent retry)\n");
+    ScriptLog::report(LOG_NOTICE, "already at {$new_ip}; re-applying derived state (idempotent retry)");
 } else {
     // Only a keeper change without a VIP change means a missing VIP (a gateway-only
     // change on an already-moved VIP is fine).
@@ -236,7 +221,7 @@ if (!$vip_changed && !$keeper_changed && !$gw_changed) {
         // rendered by resolving the keeper's carpVip against a matching VIP, so
         // without a VIP the keeper is dropped from the render (lease-keeping stops).
         // Surface it rather than silently restart into an empty table.
-        fwrite(STDERR, "warning: keeper referenced {$old_ip} but no CARP VIP has that subnet\n");
+        ScriptLog::report(LOG_WARNING, "warning: keeper referenced {$old_ip} but no CARP VIP has that subnet");
     }
 
     write_config("carpvipdhcp: follow ISP address {$old_ip} -> {$new_ip}");
@@ -248,7 +233,7 @@ $out = array();
 $rc = 0;
 exec('/usr/local/opnsense/scripts/interfaces/reconfigure_vips.php 2>&1', $out, $rc);
 if ($rc !== 0) {
-    fwrite(STDERR, "reconfigure_vips failed (rc={$rc}): " . implode(' | ', $out) . "\n");
+    ScriptLog::report(LOG_ERR, "reconfigure_vips failed (rc={$rc}): " . implode(' | ', $out));
     exit(1);
 }
 
@@ -256,8 +241,8 @@ if ($rc !== 0) {
 // interface as a runtime alias, so repeated follows would accumulate stale VIPs
 // (harmless -- nothing leases the old address -- but untidy). Best-effort remove
 // it; never fatal (a reboot would clear it anyway).
-if ($old_vip_iface !== '' && $old_ip !== $new_ip) {
-    $dev = get_real_interface($old_vip_iface);
+if ($vip_interface !== '' && $old_ip !== $new_ip) {
+    $dev = get_real_interface($vip_interface);
     if (!empty($dev)) {
         exec('/sbin/ifconfig ' . escapeshellarg($dev) . ' -alias ' . escapeshellarg($old_ip) . ' 2>&1');
     }
@@ -267,7 +252,7 @@ if ($old_vip_iface !== '' && $old_ip !== $new_ip) {
 // re-adds the VIP but does not touch the default route). The config change above
 // is what persists; this reapply installs the new default route. Also when the
 // gateway was already moved (a retry, or HA sync): its routing may not be applied.
-if ($gw_changed || $gw_current) {
+if ($gw_entry_changed || $gw_already_moved) {
     require_once("system.inc");
     if (function_exists('system_routing_configure')) {
         system_routing_configure();
@@ -287,25 +272,25 @@ if ($gw_changed || $gw_current) {
 // race). Restarting on a stale render would rebind the daemon to old_ip, or let
 // it see the old prefix again, so the follow fires again and the restart loops.
 // Reload+verify (crossing the mtime second) before restarting.
-$keeperconf = '/usr/local/etc/carpvipdhcp/keeper.conf';
-$want_fields = ["request={$new_ip}"];
+$keeper_conf = '/usr/local/etc/carpvipdhcp/keeper.conf';
+$fresh_fields = ["request={$new_ip}"];
 if ($new_bits !== null) {
-    $want_fields[] = "vipbits={$new_bits}";
+    $fresh_fields[] = "vipbits={$new_bits}";
 }
 // A moved gateway (now, or by an earlier run this one retries): a stale render
 // still names the old one (a fresh one names the new gateway, or none when the
 // interface has several).
-$stale_fields = ($gw_changed || $gw_current) ? ["wangw={$old_gw}"] : [];
+$stale_fields = ($gw_entry_changed || $gw_already_moved) ? ["wangw={$old_gw}"] : [];
 $rendered_ok = false;
 for ($i = 0; $i < 10; $i++) {
     exec('/usr/local/sbin/configctl template reload OPNsense/CarpVipDhcp 2>&1');
-    $conf = @file_get_contents($keeperconf);
+    $conf = @file_get_contents($keeper_conf);
     if ($conf !== false) {
         foreach (explode("\n", $conf) as $line) {
             // keeper.conf is pipe-separated key=value fields in no fixed order;
             // match each field by name (exact, so 1.2.3.4 does not match 1.2.3.40).
             $fields = explode('|', $line);
-            if (count(array_diff($want_fields, $fields)) === 0
+            if (count(array_diff($fresh_fields, $fields)) === 0
                     && count(array_intersect($stale_fields, $fields)) === 0) {
                 $rendered_ok = true;
                 break 2;
@@ -315,7 +300,7 @@ for ($i = 0; $i < 10; $i++) {
     sleep(1);
 }
 if (!$rendered_ok) {
-    fwrite(STDERR, "keeper.conf never reflected " . implode(' ', $want_fields) . " after reload; not restarting\n");
+    ScriptLog::report(LOG_ERR, "keeper.conf never reflected " . implode(' ', $fresh_fields) . " after reload; not restarting");
     exit(1);
 }
 
@@ -332,32 +317,36 @@ fclose($lockfh);
 // node. The daemon is keyed by a filesystem-safe id derived from its request IP,
 // so a follow renames it old_id -> new_id. We must stop old_id and start new_id
 // SEPARATELY: `restart <old_id>` would stop the old daemon but then
-// carpvipdhcp_start (honouring svc_id=old_id) skips the renamed new_ip line in
+// carpvipdhcp_start (honouring only_keeper_id=old_id) skips the renamed new_ip line in
 // keeper.conf -> 0 keepers started -> nothing renews the lease -> the WAN
-// silently blackholes at the next expiry. Same _id() mapping as the rc script.
-$old_id = preg_replace('/[^A-Za-z0-9]/', '_', $old_ip);
-$new_id = preg_replace('/[^A-Za-z0-9]/', '_', $new_ip);
-$out = array();
-$rc = 0;
-exec('/usr/local/etc/rc.d/carpvipdhcp stop ' . escapeshellarg($old_id) . ' 2>&1', $out, $rc);
-$out2 = array();
-$rc2 = 0;
-exec('/usr/local/etc/rc.d/carpvipdhcp start ' . escapeshellarg($new_id) . ' 2>&1', $out2, $rc2);
-if ($rc2 !== 0) {
-    fwrite(STDERR, "keeper start failed (rc={$rc2}): " . implode(' | ', $out2) . "\n");
-    exit(1);
+// silently blackholes at the next expiry. KeeperFiles::keeperId is the mapping the rc
+// script's carpvipdhcp_keeper_id makes too (tests/test_keeper_files.py).
+$old_id = KeeperFiles::keeperId($old_ip);
+$new_id = KeeperFiles::keeperId($new_ip);
+$stop_out = array();
+$stop_rc = 0;
+exec('/usr/local/etc/rc.d/carpvipdhcp stop ' . escapeshellarg($old_id) . ' 2>&1', $stop_out, $stop_rc);
+if ($stop_rc !== 0) {
+    // Not fatal: the new keeper must start either way, or nothing renews the lease.
+    ScriptLog::report(LOG_WARNING, "keeper stop failed (rc={$stop_rc}): " . implode(' | ', $stop_out));
+}
+$start_out = array();
+$start_rc = 0;
+exec('/usr/local/etc/rc.d/carpvipdhcp start ' . escapeshellarg($new_id) . ' 2>&1', $start_out, $start_rc);
+if ($start_rc !== 0) {
+    // The VIP has moved: finish the follow (alias, hooks) and fail at the end.
+    ScriptLog::report(LOG_ERR, "keeper start failed (rc={$start_rc}): " . implode(' | ', $start_out));
 }
 
 // Mirror the new address into any firewall Host alias the keepers manage. Runs in
-// a SEPARATE php process so its MVC Config singleton sees the write_config above
-// (the legacy write here is not visible to a model loaded in this same process).
+// a separate php process, which reads the configuration just saved.
 $out = array();
 $rc = 0;
 exec('/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/manage_alias.php 2>&1', $out, $rc);
 if ($rc !== 0) {
     // Non-fatal: the address has followed and CARP is advertising it; only the
     // firewall alias mirror lags. Surface it so `sync_aliases` can be re-run.
-    fwrite(STDERR, "manage_alias failed (rc={$rc}): " . implode(' | ', $out) . "\n");
+    ScriptLog::report(LOG_WARNING, "manage_alias failed (rc={$rc}): " . implode(' | ', $out));
 }
 
 // Parity with a native address change: run the newwanip hooks for the VIP's
@@ -365,23 +354,26 @@ if ($rc !== 0) {
 // header for why this is the hook chain and not rc.newwanip). Non-fatal: the
 // address has followed either way. Only when the address changed: a prefix or
 // gateway update leaves dynamic DNS and VPN endpoints as they are.
-if ($old_vip_iface !== '' && $old_ip !== $new_ip) {
+if ($vip_interface !== '' && $old_ip !== $new_ip) {
     // Marker BEFORE the hooks: a hook that hangs or gets the action killed
     // must not hide that the chain was reached.
     // The stable 'carpvipdhcp' ident is a greppable contract (the lab
     // regression suite asserts the marker); log_msg would ident differently.
     openlog('carpvipdhcp', LOG_ODELAY, LOG_USER);
-    syslog(LOG_NOTICE, "running newwanip hooks for {$old_vip_iface} after follow {$old_ip} -> {$new_ip}");
+    syslog(LOG_NOTICE, "running newwanip hooks for {$vip_interface} after follow {$old_ip} -> {$new_ip}");
     require_once("plugins.inc");
-    plugins_configure('newwanip', false, array($old_vip_iface));
-    syslog(LOG_NOTICE, "newwanip hooks for {$old_vip_iface} completed");
+    plugins_configure('newwanip', false, array($vip_interface));
+    syslog(LOG_NOTICE, "newwanip hooks for {$vip_interface} completed");
 }
 
 $msg = "updated CARP VIP {$old_ip} -> {$new_ip}";
 if ($bits_changed) {
     $msg .= " (prefix /{$new_bits})";
 }
-if ($gw_changed) {
+if ($gw_entry_changed) {
     $msg .= " and WAN gateway {$old_gw} -> {$new_gw}";
 }
 echo "{$msg}\n";
+if ($start_rc !== 0) {
+    exit(1);
+}

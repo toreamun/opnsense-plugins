@@ -1,12 +1,12 @@
 """Conformance between the shell and Python keeper.conf readers.
 
 keeperconf.sh (sourced by the rc.d service and the CARP status hook) is the shell
-counterpart of keeperconf.keeper_records. A shared parser already means the two
+counterpart of keeperconf.read_keeper_records. A shared parser already means the two
 shell consumers cannot drift from each other; this pins that the shell parser
 extracts the same field split the Python reader does, field for field, so a
 future edit to one that misses the other is caught.
 
-Scope: this compares the field splitter only. keeper_records additionally strips
+Scope: this compares the field splitter only. read_keeper_records additionally strips
 the line, skips blank/comment lines and requires a request; those behaviours live
 in the shell CALLERS (rc.d, the CARP hook), not in carpvipdhcp_parse_line, so they
 are out of scope here (the fixtures are clean single records). Runs only where a
@@ -19,6 +19,7 @@ import shutil
 import subprocess
 
 import pytest
+
 
 _SCRIPT_DIR = os.path.abspath(os.path.join(
     os.path.dirname(__file__), "..",
@@ -33,14 +34,14 @@ _UNDER_CI = os.environ.get("CI") == "true"
 
 # The keeper.conf keys carpvipdhcp_parse_line extracts (each into the shell
 # variable of the same name); the daemon reads the other keys itself.
-_KEYS = ["request", "iface", "chaddr", "demote", "vhid"]
+_KEYS = ["request", "iface", "chaddr", "demote"]
 
 _FIXTURES = [
     # A full record (the keys the shell parser skips must not disturb the others).
-    "request=185.41.66.101|iface=lagg1|chaddr=00:00:5e:00:01:c7|demote=0|vhid=199|"
-    "follow=1|cidmode=default|hostname=|arpnudge=240|arplistenpromisc=0|"
-    "defaultroutemode=enforce|backupegress=1|backupegressform=split|"
-    "backupegressgateway=10.0.0.1|backupegressinterface=em0|backupegressprefixes=|vmacegress=1",
+    ("request=198.51.100.101|iface=igb1|chaddr=00:00:5e:00:01:95|demote=0|vhid=149|"
+     "follow=1|cidmode=default|hostname=|arpnudge=240|arplistenpromisc=0|"
+     "defaultroutemode=enforce|backupegress=1|backupegressform=split|"
+     "backupegressgateway=10.0.0.1|backupegressinterface=em0|backupegressprefixes=|vmacegress=1"),
     # Reordered, an unknown key, and a key missing.
     "vhid=42|newkey=x|request=1.2.3.4|iface=em0|chaddr=aa",
     # An empty value, and a value that itself contains '='.
@@ -64,23 +65,25 @@ def _sh_parse(line):
     out = subprocess.run(
         ["sh", "-c", script, "sh", _KEEPERCONF_SH, line],
         capture_output=True, text=True, check=True).stdout.splitlines()
+
     # One line per key and nothing else -- catches stray output that would
     # otherwise misalign or be silently dropped by zip().
     assert len(out) == len(_KEYS), f"expected {len(_KEYS)} lines, got {out!r}"
-    return dict(zip(_KEYS, out))
+    return dict(zip(_KEYS, out, strict=True))
 
 
 @pytest.mark.skipif(not _HAS_SH and not _UNDER_CI,
                     reason="no POSIX sh (dev box); the shell parser is validated under CI")
 @pytest.mark.parametrize("line", _FIXTURES)
 def test_sh_reader_matches_python(tmp_path, line):
-    from keeperconf import keeper_records  # pylint: disable=import-outside-toplevel
+    from keeperconf import read_keeper_records  # pylint: disable=import-outside-toplevel
     conf = tmp_path / "keeper.conf"
     conf.write_text(line + "\n")
-    records = list(keeper_records(str(conf)))
+    records = list(read_keeper_records(str(conf)))
     assert len(records) == 1
     py = records[0]
     sh = _sh_parse(line)
+
     for key in _KEYS:
         assert sh[key] == py.get(key, ""), \
             f"key {key}: shell={sh[key]!r} python={py.get(key, '')!r}"

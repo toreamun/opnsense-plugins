@@ -6,6 +6,7 @@ import types
 
 from conftest import CHADDR_STR
 
+
 SAGEM = (60, b"sagem")
 TOKEN = (90, bytes(range(10)))
 NATIVE_ORDER = [1, 28, 51, 58, 59, 119, 3, 6, 90, 15, 120, 125]
@@ -14,7 +15,7 @@ NATIVE_ORDER = [1, 28, 51, 58, 59, 119, 3, 6, 90, 15, 120, 125]
 def _keeper(lk, **kw):
     """A Keeper on the canonical test identity, with a capture stand-in that
     records every DHCP send (a real bpf fd is not available here)."""
-    kw.setdefault("hbfile", None)
+    kw.setdefault("heartbeat_path", None)
     keeper = lk.Keeper("eth0", CHADDR_STR, "100.64.4.7", **kw)
     sent = []
     keeper.sent = sent
@@ -37,22 +38,22 @@ def test_raw_option_is_sent_as_code_and_bytes(lk):
 
 def test_request_list_puts_the_operators_order_first(lk):
     # The order native dhclient sends, then the keeper's own codes it lacks (54).
-    assert lk.request_list(NATIVE_ORDER) == NATIVE_ORDER + [54]
+    assert lk.build_param_req_list(NATIVE_ORDER) == [*NATIVE_ORDER, 54]
 
 
 def test_request_list_without_request_options_is_the_keepers_own(lk):
-    assert lk.request_list() == list(lk.PARAM_REQ_LIST)
+    assert lk.build_param_req_list() == list(lk.OWN_REQUEST_CODES)
 
 
 def test_request_list_drops_duplicates(lk):
-    assert lk.request_list([6, 6, 1]) == [6, 1, 3, 51, 54, 58, 59]
+    assert lk.build_param_req_list([6, 6, 1]) == [6, 1, 3, 51, 54, 58, 59]
 
 
 # ---- Send Options in each message type (RFC 2131 table 5) ----
 
 def test_requests_carry_the_send_options_and_request_list(lk):
     keeper = _keeper(lk, send_opts=[SAGEM, TOKEN], request_codes=[119, 6])
-    keeper._dhcp._send_dhcp(lk.SendMsgType.DISCOVER, [])
+    keeper._dhcp._send_expecting_reply(lk.SendMsgType.DISCOVER, [])
     opts = _wire(keeper.sent[0].options)
     assert SAGEM in opts and TOKEN in opts
     assert (lk.DhcpOptName.PARAM_REQ_LIST, [119, 6, 1, 3, 51, 54, 58, 59]) in opts
@@ -76,13 +77,13 @@ def test_send_options_summary_shows_codes_and_lengths_only(lk):
 def test_option_problem(lk):
     no_ids = []
     vendor = [(lk.DhcpOptName.VENDOR_CLASS_ID, "acme")]
-    assert lk.option_problem(no_ids, [SAGEM, TOKEN]) is None
-    assert "reserved option 53" in lk.option_problem(no_ids, [(53, b"\x01")])
-    assert "twice" in lk.option_problem(no_ids, [TOKEN, TOKEN])
-    assert "twice" in lk.option_problem(vendor, [SAGEM])       # the vendor class field sends 60
-    assert "0 bytes" in lk.option_problem(no_ids, [(90, b"")])
-    assert "256 bytes" in lk.option_problem(no_ids, [(90, b"x" * 256)])
-    assert lk.option_problem(no_ids, [(57, b"\x05\xdc")]) is None    # 57 is not reserved
+    assert lk.outbound_option_problem(no_ids, [SAGEM, TOKEN]) is None
+    assert "reserved option 53" in lk.outbound_option_problem(no_ids, [(53, b"\x01")])
+    assert "twice" in lk.outbound_option_problem(no_ids, [TOKEN, TOKEN])
+    assert "twice" in lk.outbound_option_problem(vendor, [SAGEM])  # the vendor class field sends 60
+    assert "0 bytes" in lk.outbound_option_problem(no_ids, [(90, b"")])
+    assert "256 bytes" in lk.outbound_option_problem(no_ids, [(90, b"x" * 256)])
+    assert lk.outbound_option_problem(no_ids, [(57, b"\x05\xdc")]) is None  # 57 is not reserved
 
 
 def test_an_identity_option_too_long_to_encode_is_a_config_error_not_a_crash(lk):
@@ -110,9 +111,10 @@ def test_an_option_too_long_to_encode_is_a_config_error_not_a_crash(lk):
 
 def test_a_keeper_with_a_config_error_sends_no_dhcp(lk, tmp_path, caplog):
     hb = tmp_path / "hb"
-    keeper = _keeper(lk, hbfile=str(hb), send_opts=[(53, b"\x01")])
+    keeper = _keeper(lk, heartbeat_path=str(hb), send_opts=[(53, b"\x01")])
     assert "reserved option 53" in caplog.text
-    keeper._sleep_interruptible = lambda *_a, **_k: False
+
+    keeper._wait_and_serve = lambda *_a, **_k: False
     keeper._maintain_step()
     assert not keeper.sent                       # no DISCOVER, nothing at all
     assert " cfgerr=1" in hb.read_text()         # the banner's cause, on this node
@@ -140,4 +142,4 @@ def test_a_normal_request_neither_errors_nor_warns(lk, caplog):
     keeper = _keeper(lk, send_opts=[SAGEM, TOKEN], request_codes=NATIVE_ORDER)
     assert keeper._config_error is None
     assert "RFC 2131 guarantees" not in caplog.text
-    assert lk.request_size([], [SAGEM, TOKEN], NATIVE_ORDER) < 576
+    assert lk.largest_request_bytes([], [SAGEM, TOKEN], NATIVE_ORDER) < 576

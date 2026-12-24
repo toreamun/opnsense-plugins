@@ -12,17 +12,20 @@ import shutil
 import subprocess
 import sys
 
-import pytest
-
 import ngctl_cli
+import pytest
 from fakes import FakeNgctl, NgKnobs
+
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PLUGIN = os.path.join(_HERE, "..")
 _SCRIPTS = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
 _HAS_SH = shutil.which("sh") is not None
 _UNDER_CI = os.environ.get("CI") == "true"
-pytestmark = pytest.mark.skipif(not _HAS_SH and not _UNDER_CI, reason="needs a POSIX sh")
+
+# The shell scripts run for real (a POSIX sh, the fake ngctl as a subprocess): seconds each.
+pytestmark = [pytest.mark.skipif(not _HAS_SH and not _UNDER_CI, reason="needs a POSIX sh"),
+              pytest.mark.real_time]
 
 WANTED = (2, 0, 0, ((6, 4, 1, 0x00005e00), (10, 2, 1, 0x0195)))
 NODE = "vmac_vtnet0"
@@ -46,6 +49,7 @@ class _Bench:
         self.state = tmp_path / "ng.json"
         ngctl_cli.save(self.state, fake)
         (tmp_path / "run").mkdir()
+
         cli, py = _posix(os.path.join(_HERE, "ngctl_cli.py")), _posix(sys.executable)
         for prog in ("ngctl", "kldstat"):
             self._script(prog, f'exec "{py}" "{cli}" "{_posix(self.state)}" {prog} "$@"')
@@ -67,7 +71,7 @@ class _Bench:
     def run(self, body):
         d = _posix(self.dir)
         script = (f'CARPVIPDHCP_NGCTL="{d}/ngctl" CARPVIPDHCP_KLDSTAT="{d}/kldstat" '
-                  f'CARPVIPDHCP_IFCONFIG="{d}/ifconfig" CARPVIPDHCP_RUN="{d}/run"\n'
+                  f'CARPVIPDHCP_IFCONFIG="{d}/ifconfig" CARPVIPDHCP_RUN_DIR="{d}/run"\n'
                   f'. "{_posix(_SCRIPTS)}/vmac.sh"\n{body}\n')
         return subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False)
 
@@ -177,6 +181,7 @@ def test_a_carp_event_marks_a_removal_it_cannot_confirm(tmp_path):
     b = _Bench(tmp_path, _fake(shutdown_lies=True))
     res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
     assert f"could not remove {NODE}" in res.stdout and _marker(b)
+
     fake = b.after()
     fake.knobs.shutdown_lies = False
     ngctl_cli.save(b.state, fake)
@@ -210,6 +215,7 @@ def test_stop_removes_everything_of_ours_and_nothing_else(tmp_path):
     fake.nodes["vmac_tee0"] = fake.nodes["vtnet0"].__class__("tee")  # foreign, our prefix
     b = _Bench(tmp_path, fake)
     b.ifconfig("vtnet0", MASTER_149)                                # master: removed anyway
+
     res = b.run('carpvipdhcp_vmac_stop_rule')
     after = b.after()
     assert set(after.nodes) == {"vtnet0", "igb0_100", "old0", "vmac_tee0"}
@@ -263,9 +269,11 @@ def test_an_unlisted_stop_tries_every_interface_ifconfig_lists(tmp_path, ether_r
     res = b.run('carpvipdhcp_vmac_stop_rule')
     assert "reading every Ethernet interface ifconfig lists instead" in res.stdout
     assert NODE not in b.after().nodes and _marker(b) is not confirmed
+
     # Unreadable with nothing found: marked at once and named in one log line, without
     # the removal's retries (the keepers wait for this stop).
     assert ("could not read vmac_igb0_100 at keeper stop" in res.stdout) is not confirmed
+
     # No ether node: nothing to read. igb0.100's hooks are as readable as vtnet0's.
     assert not _marker(b, "vmac_lo0") and _marker(b, "vmac_igb0_100") is not confirmed
 
@@ -283,7 +291,7 @@ def test_a_marker_that_cannot_be_written_never_ends_the_caller(tmp_path, call):
     # ':' is a special builtin: a failed redirection on it ends a POSIX sh, which would be
     # the rc.d script (no keeper starts again) or the syshook (no keeper is woken).
     b = _Bench(tmp_path, _fake(shutdown_lies=True))
-    res = b.run(f'CARPVIPDHCP_RUN="{_posix(tmp_path)}/missing"\n{call}\necho "AFTER rc=$?"')
+    res = b.run(f'CARPVIPDHCP_RUN_DIR="{_posix(tmp_path)}/missing"\n{call}\necho "AFTER rc=$?"')
     assert f"could not remove {NODE}" in res.stdout and res.stdout.strip().endswith("AFTER rc=0")
 
 
@@ -298,6 +306,7 @@ def test_a_lying_shutdown_at_stop_is_marked_and_tried_again(tmp_path):
     b = _Bench(tmp_path, _fake(shutdown_lies=True))
     res = b.run('carpvipdhcp_vmac_stop_rule')
     assert f"could not remove {NODE}" in res.stdout and _marker(b)
+
     fake = b.after()
     fake.knobs.shutdown_lies = False
     ngctl_cli.save(b.state, fake)
@@ -352,6 +361,7 @@ def test_a_lying_shutdown_is_never_reported_as_removed(tmp_path):
 def test_a_wired_node_whose_name_cannot_be_read_goes_by_its_hooks(tmp_path, show):
     b = _Bench(tmp_path, _fake(show=show))
     res = b.run('carpvipdhcp_vmac_carp_event 149@vtnet0 BACKUP')
+
     # Found through the ether node's hooks, shut down by that ID; then the name reads
     # "no such node", so the removal is confirmed.
     assert NODE not in b.after().nodes and b.after().nodes["vtnet0"].hooks == {}
@@ -391,9 +401,9 @@ def test_the_shell_functions_leave_no_scratch_variables(tmp_path):
 
 @pytest.mark.parametrize("stale, ether_reads, want", [
     # An earlier read said both sides read fine; now the hooks cannot be read.
-    ("_vm_name_ok=1 _vm_hooks_ok=1 _vm_ids=''", 0, "rc=2"),
+    ("_vm_name_read=1 _vm_hooks_read=1 _vm_ids=''", 0, "rc=2"),
     # An earlier read saw a node ID; now nothing is there.
-    ("_vm_name_ok=1 _vm_hooks_ok=1 _vm_ids=0000abcd", None, "rc=1"),
+    ("_vm_name_read=1 _vm_hooks_read=1 _vm_ids=0000abcd", None, "rc=1"),
 ])
 def test_a_removal_never_acts_on_an_earlier_scan(tmp_path, stale, ether_reads, want):
     knobs = {} if ether_reads is None else {"ether_reads": ether_reads}
@@ -408,13 +418,14 @@ def test_a_removal_never_acts_on_an_earlier_scan(tmp_path, stale, ether_reads, w
 
 # ---- where rc.d and the syshook call the guards ----
 
-def test_rcd_runs_the_stop_rule_on_the_all_keepers_path_only():
+def test_rcd_runs_the_stop_guard_on_the_all_keepers_path_only():
     rcd = _read("etc", "rc.d", "carpvipdhcp")
     stop = rcd[rcd.index("carpvipdhcp_stop()"):rcd.index("carpvipdhcp_restart()")]
-    stop_id = rcd[rcd.index("carpvipdhcp_stop_id()"):rcd.index("carpvipdhcp_status()")]
+    stop_keeper = rcd[rcd.index("carpvipdhcp_stop_keeper()"):rcd.index("carpvipdhcp_status()")]
     start = rcd[rcd.index("carpvipdhcp_start()"):rcd.index("carpvipdhcp_stop()")]
+
     assert stop.index("carpvipdhcp_vmac_stop_rule") > stop.index("_signal_keepers -TERM")
-    assert "vmac" not in stop_id and "vmac" not in start
+    assert "vmac" not in stop_keeper and "vmac" not in start
     assert ". /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/vmac.sh" in rcd
     assert "carpvipdhcp_vmac_stop_rule() { :; }" in rcd     # an upgrade where vmac.sh lands later
 
@@ -429,10 +440,13 @@ def test_the_system_status_reads_the_markers_vmac_sh_writes():
     vmac = _read("opnsense", "scripts", "OPNsense", "CarpVipDhcp", "vmac.sh")
     php = _read("opnsense", "mvc", "app", "library", "OPNsense", "System", "Status", "CarpVipDhcpStatus.php")
     rules = _read("opnsense", "mvc", "app", "models", "OPNsense", "CarpVipDhcp", "VmacEgressRules.php")
-    assert '"${CARPVIPDHCP_RUN}/carpvipdhcp-vmac.left.$1"' in vmac
-    assert ': "${CARPVIPDHCP_RUN:=/var/run}"' in vmac
-    assert "LEFT_PREFIX = 'carpvipdhcp-vmac.left.'" in rules
-    assert "RUN_DIR = '/var/run'" in php and "self::RUN_DIR . '/' . VmacEgressRules::LEFT_PREFIX" in php
+
+    assert '"${CARPVIPDHCP_RUN_DIR}/carpvipdhcp-vmac.left.$1"' in vmac
+    assert ': "${CARPVIPDHCP_RUN_DIR:=/var/run}"' in vmac
+    assert "UNREMOVED_MARKER_PREFIX = 'carpvipdhcp-vmac.left.'" in rules
+    files = _read("opnsense", "mvc", "app", "models", "OPNsense", "CarpVipDhcp", "KeeperFiles.php")
+    assert "RUN_DIR = '/var/run'" in files
+    assert "KeeperFiles::RUN_DIR . '/' . VmacEgressRules::UNREMOVED_MARKER_PREFIX" in php
 
 
 # ---- +POST_DEINSTALL: the backstop after the plugin's scripts are gone ----
@@ -443,9 +457,11 @@ def test_deinstall_sweeps_every_node_of_ours_and_nothing_else(tmp_path):
     fake.add_patch("vmac_old0", "old0", hooks=(), config=WANTED)    # a removed keeper's node
     fake.nodes["vmac_tee0"] = fake.nodes["vtnet0"].__class__("tee")
     b = _Bench(tmp_path, fake)
+
     (tmp_path / "etc").mkdir()
     (tmp_path / "etc" / "keeper.conf").write_text(_record() + "\n")
     (tmp_path / "run" / f"carpvipdhcp-vmac.left.{NODE}").write_text("")
+
     res = _deinstall(tmp_path)
     after = b.after()
     assert set(after.nodes) == {"vtnet0", "igb0_100", "old0", "vmac_tee0"}
@@ -475,6 +491,7 @@ def test_deinstall_warns_when_a_node_will_not_go_and_still_finishes(tmp_path):
     assert "could not remove the source-MAC rewrite" in res.stderr
     assert sum(c[1:2] == ["shutdown"] for c in b.after().calls) == 3   # three rounds, then stop
     assert not (tmp_path / "etc").exists()                             # removal still finishes
+
     with open(os.path.join(_PLUGIN, "+POST_DEINSTALL.post"), encoding="utf-8") as f:
         assert "logger -t carpvipdhcp" in f.read()                     # and the system log
 

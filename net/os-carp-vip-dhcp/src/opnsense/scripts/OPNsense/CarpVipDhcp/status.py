@@ -7,44 +7,48 @@ pidfile and heartbeat file. Output:
     {"carp_demotion": <int|null>, "vlan_mtag_pcp": <int|null>,
      "keepers": [ {per-keeper status}, ... ]}
 
-The heartbeat file is written by lease_keeper.py in one of two forms:
-    <epoch> bound=<ip> lease=<seconds> t1=<seconds> t2=<seconds> src=<server|derived>
-            [master=<0|1>] demote_ok=<0|1> [nudge=<epoch|0> arpok=<epoch|0> [gw=<ip>]]
-            [pcperr=<errno name>] [cfgerr=1]
-    <epoch> MISMATCH got=<ip> want=<ip>
+The heartbeat file is written by the keeper; its format is owned and documented
+by leasekeeper/heartbeat.py. _HEARTBEAT_TOKEN_PARSERS below lists the key=value tokens read
+here; a MISMATCH line is handled apart.
 """
 import json
-import os
 import time
 import xml.etree.ElementTree as ET
 
-from keeperconf import (CONFFILE, identity_settings, keeper_id, keeper_records, parse_request_codes,
-                        parse_send_options)
-from leasekeeper.codec import option_problem
-from leasekeeper.constants import DhcpOpt, DhcpOptName
-from leasekeeper.dhcpclient import _fmt_client_id, _fmt_send_option, _identity_options
-from leasekeeper.ifprobe import carp_roles
-from leasekeeper.syscmd import ifconfig, run
+from keeperconf import (
+    KEEPER_CONF,
+    RUN_DIR,
+    identity_settings,
+    keeper_id,
+    parse_request_codes,
+    parse_send_options,
+    read_keeper_records,
+    run_file,
+)
+from leasekeeper.codec import outbound_option_problem
+from leasekeeper.constants import DhcpOptCode, DhcpOptName
+from leasekeeper.dhcpclient import fmt_client_id, fmt_send_option, identity_options
+from leasekeeper.ifparse import carp_roles_by_iface
+from leasekeeper.syscmd import ifconfig, sysctl
+from leasekeeper.util import process_exists, read_pid
+
 
 CONFIG_XML = "/conf/config.xml"
-RUN_DIR = "/var/run"
 
 # A gateway ARP reply counts as reachability confirmation only while fresh: within
 # this many nudge intervals, but never less than the floor (guards very short
 # intervals). Older = stale -> the GUI shows it as unconfirmed.
-ARP_CONFIRM_INTERVALS = 3
+ARP_CONFIRM_NUDGE_INTERVALS = 3
 ARP_CONFIRM_FLOOR = 90
 
 
-def pid_alive(path):
-    """The live pid recorded in the pidfile, or None (absent/stale/foreign)."""
+def live_pid(path):
+    """The live pid recorded in the pidfile, or None (absent, unreadable or stale)."""
     try:
-        with open(path, encoding="utf-8") as f:
-            pid = int(f.read().strip())
-        os.kill(pid, 0)
-        return pid
-    except (OSError, ValueError):
+        pid = read_pid(path)
+    except OSError:
         return None
+    return pid if pid is not None and process_exists(pid) else None
 
 
 def _epoch_and_age(value):
@@ -54,14 +58,14 @@ def _epoch_and_age(value):
     return epoch, (int(time.time()) - epoch if epoch else None)
 
 
-def _int_token(value):
+def _int_or_none(value):
     try:
         return int(value)
     except ValueError:
         return None
 
 
-def _epoch_pair(value):
+def _epoch_and_age_or_nones(value):
     """(epoch, age) for the nudge=/arpok= tokens; a 0 epoch means 'never yet'
     and a garbled value parses to nothing -- age stays None either way."""
     try:
@@ -73,15 +77,15 @@ def _epoch_pair(value):
 # Heartbeat token dispatch: token -> (result fields, value parser). The parser
 # returns one value per field. Tokens are data, not logic -- adding one is a
 # table row, in lockstep with what leasekeeper/heartbeat.py writes.
-_HB_TOKENS = {
-    "bound": (("bound",), lambda v: (None if v == "-" else v,)),
-    "lease": (("lease",), lambda v: (_int_token(v),)),
-    "t1": (("t1",), lambda v: (_int_token(v),)),
-    "t2": (("t2",), lambda v: (_int_token(v),)),
+_HEARTBEAT_TOKEN_PARSERS = {
+    "bound": (("bound_ip",), lambda v: (None if v == "-" else v,)),
+    "lease": (("lease_seconds",), lambda v: (_int_or_none(v),)),
+    "t1": (("t1",), lambda v: (_int_or_none(v),)),
+    "t2": (("t2",), lambda v: (_int_or_none(v),)),
     "src": (("timing_source",), lambda v: (v,)),
-    "nudge": (("nudge_epoch", "nudge_age"), _epoch_pair),
-    "arpok": (("arp_reply_epoch", "arp_reply_age"), _epoch_pair),
-    "gw": (("gw",), lambda v: (v,)),
+    "nudge": (("nudge_epoch", "nudge_age"), _epoch_and_age_or_nones),
+    "arpok": (("arp_reply_epoch", "arp_reply_age"), _epoch_and_age_or_nones),
+    "gw": (("nudge_gateway",), lambda v: (v,)),
     "pcperr": (("vlan_pcp_error",), lambda v: (v,)),
     "cfgerr": (("config_error",), lambda v: (v == "1",)),
     # vmac=<state[:reason]>: the source-MAC rewrite, e.g. built, native, refused:hooks-taken.
@@ -94,10 +98,10 @@ _HB_TOKENS = {
 def parse_heartbeat_text(raw):
     """Parse heartbeat text into the per-keeper status fields (all None / False
     when the text is empty or malformed) -- the pure parser, no file IO
-    (parse_heartbeat reads the file)."""
-    result = {"bound": None, "lease": None, "t1": None, "t2": None, "timing_source": None,
+    (parse_heartbeat_file reads the file)."""
+    result = {"bound_ip": None, "lease_seconds": None, "t1": None, "t2": None, "timing_source": None,
               "mismatch": False, "mismatch_got": None, "mismatch_want": None,
-              "hb_epoch": None, "hb_age": None, "nudge_epoch": None, "nudge_age": None, "gw": None,
+              "hb_epoch": None, "hb_age": None, "nudge_epoch": None, "nudge_age": None, "nudge_gateway": None,
               "arp_reply_epoch": None, "arp_reply_age": None, "vlan_pcp_error": None,
               "config_error": False, "vmac_state": None, "vmac_reason": None}
     parts = raw.split()
@@ -114,14 +118,14 @@ def parse_heartbeat_text(raw):
             result["mismatch"] = True
             continue
         token, sep, value = part.partition("=")
-        spec = _HB_TOKENS.get(token) if sep else None
+        spec = _HEARTBEAT_TOKEN_PARSERS.get(token) if sep else None
         if spec:
             fields, parse = spec
-            result.update(zip(fields, parse(value)))
+            result.update(zip(fields, parse(value), strict=True))   # each parser returns one value per field
     return result
 
 
-def parse_heartbeat(path):
+def parse_heartbeat_file(path):
     """Parse one heartbeat file into the per-keeper status fields (all None /
     False when the file is absent or unreadable); parsing lives in
     parse_heartbeat_text."""
@@ -133,14 +137,14 @@ def parse_heartbeat(path):
     return parse_heartbeat_text(raw)
 
 
-def carp_states():
-    """Map vhid -> live CARP role token (MASTER/BACKUP/INIT) from ifconfig, for
-    the status JSON. Shares the CARP-line parser with the keeper (ifprobe); the
+def live_carp_roles():
+    """Map (interface, vhid) -> live CARP role token (MASTER/BACKUP/INIT) from ifconfig,
+    for the status JSON. Shares the CARP-line parser with the keeper (ifparse); the
     token is passed through verbatim (any unrecognised state stays visible)."""
-    return carp_roles(ifconfig())
+    return carp_roles_by_iface(ifconfig())
 
 
-def iface_names():
+def iface_descriptions():
     """Map a device (e.g. igb0_vlan100) to its friendly OPNsense interface name (e.g. WAN)."""
     names = {}
     try:
@@ -154,11 +158,11 @@ def iface_names():
         if not device:
             continue
         descr = iface.findtext("descr")
-        names[device] = descr if descr else iface.tag.upper()
+        names[device] = descr or iface.tag.upper()
     return names
 
 
-def _dhcp_identity(rec):
+def _client_id_and_send_options(rec):
     """(client-id bytes or None, send options) for a keeper.conf record, built as
     the daemon builds them (keeperconf resolves the identity for both). Raises
     ValueError for exactly what the daemon refuses as a configuration error: an
@@ -169,12 +173,22 @@ def _dhcp_identity(rec):
         rec.get("cidmode", ""), rec.get("vendorclass", ""), rec.get("clientid", ""), send_opts)
     if problem is not None:
         raise ValueError(problem)
-    id_opts = _identity_options(vendor_class, client_id, rec.get("hostname", ""), rec.get("chaddr", ""))
-    if option_problem(id_opts, send_opts) is not None:
+    id_opts = identity_options(vendor_class, client_id, rec.get("hostname", ""), rec.get("chaddr", ""))
+    if outbound_option_problem(id_opts, send_opts) is not None:
         raise ValueError("unusable DHCP options")
+
     sources = [v for n, v in id_opts if n == DhcpOptName.CLIENT_ID]
-    sources += [v for code, v in send_opts if code == DhcpOpt.CLIENT_ID]
+    sources += [v for code, v in send_opts if code == DhcpOptCode.CLIENT_ID]
     return next(iter(sources), None), send_opts
+
+
+def lease_policy(rec):
+    """The IPv4 lease policy the model stores for this keeper.conf record: follow,
+    failover or enforce. Follow wins over demote, as in LegacyKeeperFields::leasePolicy
+    (a record written before the policy field may carry both flags)."""
+    if rec.get("follow", "0") == "1":
+        return "follow"
+    return "failover" if rec.get("demote", "0") == "1" else "enforce"
 
 
 def client_id_label(rec):
@@ -184,7 +198,7 @@ def client_id_label(rec):
     when it sends none; "invalid" when the daemon refuses the record (it then
     sends no DHCP at all). Never the value itself, which may hold a credential."""
     try:
-        return _fmt_client_id(_dhcp_identity(rec)[0])
+        return fmt_client_id(_client_id_and_send_options(rec)[0])
     except ValueError:
         return "invalid"
 
@@ -194,10 +208,10 @@ def send_options_label(rec):
     "60 (5 bytes), 77 (44 bytes)": never the values, which may hold a credential.
     "" when there are none; "invalid" for exactly what the daemon refuses."""
     try:
-        send_opts = _dhcp_identity(rec)[1]
+        send_opts = _client_id_and_send_options(rec)[1]
     except ValueError:
         return "invalid"
-    return ", ".join(_fmt_send_option(code, len(value)) for code, value in send_opts)
+    return ", ".join(fmt_send_option(code, len(value)) for code, value in send_opts)
 
 
 def request_options_label(setting):
@@ -209,42 +223,41 @@ def request_options_label(setting):
         return "invalid"
 
 
-def vlan_pcp_label(setting):
+def vlan_pcp_value(setting):
     """The configured 802.1p priority as the keeper uses it: None for Disabled (blank)
     and for a value outside 0-7, which the keeper drops. 0 sets none of its own
     either; the GUI shows nothing for None or 0."""
-    pcp = _int_token(setting)
+    pcp = _int_or_none(setting)
     return pcp if pcp in range(8) else None
 
 
-def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
+def read_keeper_statuses(carp_roles, descriptions_by_device, keeper_conf=KEEPER_CONF, run_dir=RUN_DIR):
     """One status entry per keeper.conf line: config, process, CARP role and
-    heartbeat fields, plus the derived arp_confirmed freshness flag. conffile /
+    heartbeat fields, plus the derived arp_confirmed freshness flag. keeper_conf /
     run_dir default to the production paths and are parameters so a caller (a
     test) can point them at a fixture directory without mutating module state."""
     keepers = []
-    for rec in keeper_records(conffile):
-        # Fields are keyed by name (see keeperconf.keeper_records); a missing key
+    for rec in read_keeper_records(keeper_conf):
+        # Fields are keyed by name (see keeperconf.read_keeper_records); a missing key
         # falls back to its default here.
         request = rec.get("request", "")
         iface = rec.get("iface", "")
         chaddr = rec.get("chaddr", "")
         vhid = rec.get("vhid", "")
-        arp_nudge = _int_token(rec.get("arpnudge", "")) or 0
+        arp_nudge_interval = _int_or_none(rec.get("arpnudge", "")) or 0
         kid = keeper_id(request)
-        pid = pid_alive(f"{run_dir}/carpvipdhcp-{kid}.pid")
+        pid = live_pid(run_file(kid, "pid", run_dir))
         entry = {
             "request": request,
             "iface": iface,
-            "iface_name": names.get(iface, iface),
+            "iface_name": descriptions_by_device.get(iface, iface),
             "chaddr": chaddr,
-            "client_id": client_id_label(rec),
+            "client_id_label": client_id_label(rec),
             "vhid": vhid,
-            "carp_state": states.get(vhid) if vhid else None,
-            "demote_on_lease_loss": rec.get("demote", "0") == "1",
-            "follow_ip": rec.get("follow", "0") == "1",
-            "arp_nudge": arp_nudge,
-            "vlan_pcp": vlan_pcp_label(rec.get("vlanpcp", "")),
+            "carp_state": carp_roles.get((iface, vhid)),
+            "lease_policy": lease_policy(rec),
+            "arp_nudge_interval": arp_nudge_interval,
+            "vlan_pcp": vlan_pcp_value(rec.get("vlanpcp", "")),
             "send_options": send_options_label(rec),
             "request_options": request_options_label(rec.get("reqopts", "")),
             # Send from the lease MAC while master (experimental): whether it is on; its
@@ -253,23 +266,21 @@ def read_keepers(states, names, conffile=CONFFILE, run_dir=RUN_DIR):
             "running": pid is not None,
             "pid": pid,
         }
-        entry.update(parse_heartbeat(f"{run_dir}/carpvipdhcp-{kid}.hb"))
+
+        entry.update(parse_heartbeat_file(run_file(kid, "hb", run_dir)))
         age = entry.get("arp_reply_age")
         entry["arp_confirmed"] = (
-            age is not None and age <= max(ARP_CONFIRM_FLOOR, arp_nudge * ARP_CONFIRM_INTERVALS))
+            age is not None and age <= max(ARP_CONFIRM_FLOOR, arp_nudge_interval * ARP_CONFIRM_NUDGE_INTERVALS))
         keepers.append(entry)
     return keepers
 
 
 def sysctl_int(name):
     """An integer sysctl, or None when unreadable."""
-    res = run(["/sbin/sysctl", "-n", name], quiet=True)
+    res = sysctl(name)
     if res is None or res.returncode != 0:
         return None
-    try:
-        return int(res.stdout.strip())
-    except ValueError:
-        return None
+    return _int_or_none(res.stdout.strip())
 
 
 def carp_demotion():
@@ -288,7 +299,7 @@ def main():
     print(json.dumps({
         "carp_demotion": carp_demotion(),
         "vlan_mtag_pcp": vlan_mtag_pcp(),
-        "keepers": read_keepers(carp_states(), iface_names()),
+        "keepers": read_keeper_statuses(live_carp_roles(), iface_descriptions()),
     }))
 
 

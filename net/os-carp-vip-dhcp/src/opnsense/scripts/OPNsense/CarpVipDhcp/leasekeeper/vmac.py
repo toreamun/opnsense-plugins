@@ -14,7 +14,7 @@ Failure mode: the behaviour of today (frames leave from the own MAC). The graph 
 down by three independent guards: this module (every role tick), the CARP syshook (any
 state but MASTER, on that interface) and rc.d stop (everything of ours, rebuilt at start);
 the two in the shell side decide from netgraph alone, never from keeper.conf. An unknown CARP role never builds and
-tears down only after DEFAULT_UNREADABLE_ROLE_STRIKES consecutive unreadable probes, the
+tears down only after UNREADABLE_ROLE_STRIKE_LIMIT consecutive unreadable probes, the
 fail-closed rule route.py uses for the default route.
 
 Inert when off: a disabled VmacEgress runs no command from reconcile() or at keeper
@@ -44,29 +44,26 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import NamedTuple
 
-from .constants import LOGGER_NAME, RECONCILE_HEARTBEAT_INTERVAL
-from .ifprobe import carp_roles
-from .route import DEFAULT_UNREADABLE_ROLE_STRIKES, _UnreadableRole, _log_at
-from .syscmd import run
-from .util import MAC_RE, _RateLimit
+from .constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
+from .ifparse import carp_roles
+from .route import UNREADABLE_ROLE_STRIKE_LIMIT, UnreadableRoleStrikes, pick_log
+from .syscmd import ifconfig, kldload_module, kldstat_module, ngctl
+from .util import MAC_RE, RateLimit, process_exists, read_pid
+
 
 LOG = logging.getLogger(LOGGER_NAME)
 
-NGCTL = "/usr/sbin/ngctl"
-KLDLOAD = "/sbin/kldload"
-KLDSTAT = "/sbin/kldstat"
-IFCONFIG = "/sbin/ifconfig"
-_MODULES = ("ng_ether", "ng_patch")
+_KERNEL_MODULES = ("ng_ether", "ng_patch")
 _NODE_PREFIX = "vmac_"
 _NODE_NAME_MAX = 31                       # NG_NODESIZ (32) less the terminating NUL
-_DHCLIENT_PID = "/var/run/dhclient.{}.pid"
-_LEFT_MARKER = "/var/run/carpvipdhcp-vmac.left.{}"   # a removal not confirmed (here or vmac.sh)
+_DHCLIENT_PIDFILE = "/var/run/dhclient.{}.pid"
+_UNREMOVED_MARKER = "/var/run/carpvipdhcp-vmac.left.{}"   # a removal not confirmed (here or vmac.sh)
 _HOOK_IN = "in"                           # patch hook fed by the ether node's upper
 _HOOK_OUT = "out"                         # patch hook that feeds the ether node's lower
 _ETHER_HOOKS = ("upper", "lower")         # the ether node's hooks the graph takes
 _UNNAMED = "<unnamed>"                    # how ngctl show names a peer without a name
-_SIGNATURE = {"upper": _HOOK_IN, "lower": _HOOK_OUT}   # our patch hook on each ether hook
-_ENOENT = "No such file or directory"     # ngctl's text (exit 71) for a node that is not there
+_HOOK_SIGNATURE = {"upper": _HOOK_IN, "lower": _HOOK_OUT}  # our patch hook on each ether hook
+_ENOENT_TEXT = "No such file or directory"  # ngctl's text (exit 71) for a node that is not there
 BUILD_RETRY_INTERVAL = 60                 # s between build attempts after a failed one
 
 
@@ -87,15 +84,15 @@ class VmacState(StrEnum):
     NO_ETHER_NODE = "refused:no-ether-node"
     HOOKS_TAKEN = "refused:hooks-taken"
     FOREIGN_NODE = "refused:foreign-node"
-    KLDLOAD = "failed:kldload"
-    BUILD = "failed:build"
-    READBACK = "failed:readback"
-    TEARDOWN = "failed:teardown"
-    NGCTL = "unavailable:ngctl"
+    KLDLOAD_FAILED = "failed:kldload"
+    BUILD_FAILED = "failed:build"
+    READBACK_FAILED = "failed:readback"
+    TEARDOWN_FAILED = "failed:teardown"
+    NGCTL_UNAVAILABLE = "unavailable:ngctl"
 
 
 # What each state means for the operator, appended to the line that enters it.
-_WHY = {
+_STATE_EXPLANATIONS = {
     VmacState.NO_VHID: "the keeper has no CARP vhid, so there is no master to gate on",
     VmacState.BAD_VHID: "the CARP vhid is not a number from 1 to 255",
     VmacState.MAC_OVERRIDE: "a Client MAC override is set (not supported with this option)",
@@ -109,29 +106,31 @@ _WHY = {
     VmacState.NO_ETHER_NODE: "the interface has no netgraph ether node (not an Ethernet interface)",
     VmacState.HOOKS_TAKEN: "another netgraph node holds the interface's hooks",
     VmacState.FOREIGN_NODE: "a node of another type already uses the name",
-    VmacState.KLDLOAD: "the kernel modules ng_ether and ng_patch could not load",
-    VmacState.BUILD: "the netgraph build failed",
-    VmacState.READBACK: "the built graph did not read back as wanted; removed",
-    VmacState.TEARDOWN: "the rewrite could not be removed and may still be active; retrying every tick",
-    VmacState.NGCTL: "ngctl could not run",
+    VmacState.KLDLOAD_FAILED: "the kernel modules ng_ether and ng_patch could not load",
+    VmacState.BUILD_FAILED: "the netgraph build failed",
+    VmacState.READBACK_FAILED: "the built graph did not read back as wanted; removed",
+    VmacState.TEARDOWN_FAILED: "the rewrite could not be removed and may still be active; retrying every tick",
+    VmacState.NGCTL_UNAVAILABLE: "ngctl could not run",
 }
 _HEALTHY = (VmacState.BUILT, VmacState.NATIVE)
-_ERRORS = (VmacState.BUILD, VmacState.READBACK, VmacState.TEARDOWN)   # ERROR, the rest WARNING
+
+# Logged as ERROR, the rest as WARNING.
+_ERROR_STATES = (VmacState.BUILD_FAILED, VmacState.READBACK_FAILED, VmacState.TEARDOWN_FAILED)
 
 
 class _Presence(StrEnum):
     """What `ngctl show vmac_<e>:` found. ABSENT is the quiet backup's steady state;
-    HALF is any patch node of ours that is not exactly the wanted graph (one hook, a
+    MISMATCHED is any patch node of ours that is not exactly the wanted graph (one hook, a
     wrong peer, a wrong config); FOREIGN is a node of another type under our name;
     UNREADABLE means ngctl could not run or failed otherwise (no action either way)."""
     ABSENT = "absent"
     BUILT = "built"
-    HALF = "half"
+    MISMATCHED = "mismatched"
     FOREIGN = "foreign"
     UNREADABLE = "unreadable"
 
 
-_OURS = (_Presence.BUILT, _Presence.HALF)   # a patch node of ours that a teardown removes
+_OURS = (_Presence.BUILT, _Presence.MISMATCHED)   # a patch node of ours that a teardown removes
 
 
 class _Peer(NamedTuple):
@@ -141,13 +140,13 @@ class _Peer(NamedTuple):
     hook: str
 
 
-class _Shown(NamedTuple):
+class _ShowReply(NamedTuple):
     """`ngctl show` parsed: the node's type, {local hook: _Peer}, {local hook: the
     peer's netgraph ID} and the node's own ID (8 hex digits, as `ngctl shutdown [id]:`
     takes them; "" when the header has none)."""
     type: str
-    hooks: dict
-    ids: dict
+    hooks: dict[str, _Peer]
+    peer_ids: dict[str, str]
     id: str = ""
 
 
@@ -174,7 +173,7 @@ def _patch_ops(mac):
             (10, 2, 1, int.from_bytes(raw[4:6], "big")))
 
 
-def _setconfig(mac):
+def _setconfig_arg(mac):
     """The `setconfig` argument for `mac`. getconfig prints the values back in decimal
     and drops zero fields, so the read-back compares parsed integers, never text."""
     ops = " ".join(f"{{ mode={mode} value=0x{value:0{length * 2}x} length={length} offset={offset} }}"
@@ -191,15 +190,17 @@ def _build_script(iface, mac):
     return (f"mkpeer {e}: patch upper {_HOOK_IN}\n"
             f"name {e}:upper {node}\n"
             f"connect {e}: {node}: lower {_HOOK_OUT}\n"
-            f"msg {node}: setconfig {_setconfig(mac)}\n")
+            f"msg {node}: setconfig {_setconfig_arg(mac)}\n")
 
 
 _HEADER_RE = re.compile(r"Name:\s+(\S+)\s+Type:\s+(\S+)(?:\s+ID:\s+([0-9A-Fa-f]+))?")
-_FIELD_RE = re.compile(r"(\w+)=(0x[0-9A-Fa-f]+|-?\d+)")
+_INT_FIELD_RE = re.compile(r"(\w+)=(0x[0-9A-Fa-f]+|-?\d+)")
+_OPS_RE = re.compile(r"ops=\[(.*)\]", re.DOTALL)      # the ops list of a getconfig reply
+_BRACED_RE = re.compile(r"\{([^{}]*)\}")         # one { ... } operation in that list
 
 
 def _parse_show(text):
-    """`ngctl show` text -> _Shown, or None without a Name/Type header. Hook rows follow
+    """`ngctl show` text -> _ShowReply, or None without a Name/Type header. Hook rows follow
     the dashed separator line and have five columns (local, peer name, peer type, peer
     id, peer hook)."""
     header = _HEADER_RE.search(text or "")
@@ -212,45 +213,42 @@ def _parse_show(text):
             continue
         parts = line.split()
         if rows and len(parts) == 5:
-            hooks[parts[0]] = _Peer(parts[1], parts[2], parts[4])
-            ids[parts[0]] = parts[3]
-    return _Shown(header.group(2), hooks, ids, header.group(3) or "")
+            local_hook, peer_name, peer_type, peer_id, peer_hook = parts
+            hooks[local_hook] = _Peer(peer_name, peer_type, peer_hook)
+            ids[local_hook] = peer_id
+    return _ShowReply(header.group(2), hooks, ids, header.group(3) or "")
 
 
-def _fields(text):
-    return {k: int(v, 0) for k, v in _FIELD_RE.findall(text)}
+def _parse_int_fields(text):
+    return {k: int(v, 0) for k, v in _INT_FIELD_RE.findall(text)}
 
 
-def _parse_config(text):
+def _parse_getconfig(text):
     """getconfig text -> (count, csum_flags, relative_offset, sorted ops), or None when
     it has no ops list. A zero field is not printed, so a missing one reads as 0."""
-    m = re.search(r"ops=\[(.*)\]", text or "", re.S)
+    m = _OPS_RE.search(text or "")
     if m is None:
         return None
-    head = _fields(text[:m.start()])
+    head = _parse_int_fields(text[:m.start()])
     ops = sorted((f.get("offset", 0), f.get("length", 0), f.get("mode", 0), f.get("value", 0))
-                 for f in map(_fields, re.findall(r"\{([^{}]*)\}", m.group(1))))
+                 for f in map(_parse_int_fields, _BRACED_RE.findall(m.group(1))))
     return head.get("count", 0), head.get("csum_flags", 0), head.get("relative_offset", 0), tuple(ops)
 
 
 def _parse_dropped(text):
     """The Dropped counter of getstats text (a zero counter is not printed)."""
-    return _fields(text or "").get("Dropped", 0)
+    return _parse_int_fields(text or "").get("Dropped", 0)
 
 
-def _ngctl(*args, stdin=None):
-    return run([NGCTL, *args], quiet=True, stdin=stdin)
-
-
-def _enoent(res):
+def _is_enoent(res):
     """True when an ngctl result failed because the node is not there."""
-    return res.returncode != 0 and _ENOENT in (res.stderr or "") + (res.stdout or "")
+    return res.returncode != 0 and _ENOENT_TEXT in (res.stderr or "") + (res.stdout or "")
 
 
 def _patch_module_loaded():
     """True when ng_patch is in the kernel, so a patch node of ours can exist at all.
     Asked with kldstat, which changes nothing (an ngctl call can load ng_socket)."""
-    res = run([KLDSTAT, "-q", "-m", "ng_patch"], quiet=True)
+    res = kldstat_module("ng_patch")
     return res is not None and res.returncode == 0
 
 
@@ -258,14 +256,10 @@ def _dhclient_running(iface):
     """True when OPNsense's DHCP client runs on `iface`: its pid file names a live
     process. The lease files under /var/db are no signal (stale ones remain)."""
     try:
-        with open(_DHCLIENT_PID.format(iface), encoding="ascii") as f:
-            pid = int(f.read().strip())
-        os.kill(pid, 0)
-    except PermissionError:
-        return True        # the process exists (we may not signal it)
-    except (OSError, ValueError, OverflowError):
-        return False
-    return True
+        pid = read_pid(_DHCLIENT_PIDFILE.format(iface))
+    except OSError:
+        return True        # there but unreadable: no proof the client is gone
+    return pid is not None and process_exists(pid)
 
 
 _CARP_UNREADABLE = object()   # _other_carp_vhid: ifconfig could not be read
@@ -275,31 +269,35 @@ def _other_carp_vhid(iface, vhid):
     """Another CARP vhid on `iface` (its traffic would also leave from the lease MAC),
     None when there is none, _CARP_UNREADABLE when ifconfig could not be read (never
     taken for none: a master then handles it as an unreadable role)."""
-    res = run([IFCONFIG, iface], quiet=True)
-    if res is None or res.returncode != 0:
+    out = ifconfig(iface)
+    if out is None:
         return _CARP_UNREADABLE
-    others = sorted(v for v in carp_roles(res.stdout) if v != str(vhid))
-    return others[0] if others else None
+    return min((v for v in carp_roles(out) if v != str(vhid)), default=None)
 
 
-def _clear_marker(node):
+def _clear_marker(node, fail_log):
     """Clear the marker for `node`: a confirmed build, a confirmed absence or a confirmed
-    teardown by this keeper settles what the marker warns about."""
+    teardown by this keeper settles what the marker warns about. A marker that cannot be
+    removed keeps the status warning, so the reason is logged, through the `fail_log`
+    RateLimit: a healthy state clears the marker on every tick."""
     try:
-        os.remove(_LEFT_MARKER.format(node))
-    except OSError:
+        os.remove(_UNREMOVED_MARKER.format(node))
+    except FileNotFoundError:
         pass
+    except OSError as err:
+        fail_log.emit(LOG.warning, "vmac egress: could not clear the marker for %s: %s", node, err)
 
 
-def _set_marker(node):
+def _set_marker(node, fail_log):
     """Leave the marker for `node` (the same file vmac.sh leaves): a teardown this keeper
     could not confirm stays raised in the system status after the keeper is gone (a
     keeper removed by a per-keeper restart has no heartbeat the status reads)."""
     try:
-        with open(_LEFT_MARKER.format(node), "a", encoding="ascii"):
+        with open(_UNREMOVED_MARKER.format(node), "a", encoding="ascii"):
             pass
     except OSError as err:
-        LOG.debug("vmac egress: could not leave the marker for %s: %s", node, err)
+        # Without it the status does not warn that the rewrite may still be active.
+        fail_log.emit(LOG.warning, "vmac egress: could not leave the marker for %s: %s", node, err)
 
 
 def _static_refusal(chaddr, vhid, shared_iface):
@@ -315,7 +313,7 @@ def _static_refusal(chaddr, vhid, shared_iface):
     if not MAC_RE.match(chaddr):
         return VmacState.BAD_MAC
     if chaddr.replace("-", ":") != vmac:
-        # D4: a Client MAC override is refused. Rewriting to the CARP virtual MAC would
+        # A Client MAC override is refused. Rewriting to the CARP virtual MAC would
         # send the VIP's traffic from a MAC the ISP never leased to; rewriting to the
         # override would make CARP's ARP replies carry the virtual MAC inside and the
         # override outside (gear with dynamic ARP inspection may drop them) and send the
@@ -331,35 +329,43 @@ class _Target:
     shares the interface, and any reason the configuration rules the option out."""
     iface: str
     vhid: str
-    ether: str
-    node: str
+    ether_node: str
+    vmac_node: str
     mac: str
     shared_iface: bool
     static_refusal: "VmacState | None"
 
 
 @dataclass
-class _Gates:
-    """Warn-once flags, each re-armed when its condition clears (like route._WarnGates)."""
-    half: bool = False        # our node was not the wanted graph (re-armed once built)
-    dropped: bool = False     # ng_patch Dropped rose while built (re-armed on a rebuild)
-    teardown: bool = False    # a shutdown left the node (re-armed by a successful one)
+class _VmacWarnGates:
+    """Warn-once flags, each re-armed when its condition clears (like backup_egress._BackupWarnGates)."""
+    mismatched: bool = False        # our node was not the wanted graph (re-armed once built)
+    drops_warned: bool = False  # ng_patch Dropped rose while built (re-armed on a rebuild)
+    teardown_failed: bool = False  # a shutdown left the node (re-armed by a successful one)
 
 
 @dataclass
 class _Runtime:
     """Main-loop state of one VmacEgress."""
     state: VmacState = VmacState.NATIVE
-    logged: "VmacState | None" = None     # the last state logged: an UNKNOWN blip does not re-log
+    last_logged_state: "VmacState | None" = None  # the last state logged: an UNKNOWN blip does not re-log
     modules_loaded: bool = False          # kldload succeeded once (then latched)
-    gates: _Gates = field(default_factory=_Gates)
-    dropped: int = 0                      # the last Dropped count seen while built
+    warn_gates: _VmacWarnGates = field(default_factory=_VmacWarnGates)
+    last_dropped: int = 0                 # the last Dropped count seen while built
     hooks_owner: str = ""                 # who holds the hooks, for the refused:hooks-taken line
-    failed: "VmacState | None" = None     # a build failed with this: wait BUILD_RETRY_INTERVAL
+    build_failure: "VmacState | None" = None  # a build failed with this: wait BUILD_RETRY_INTERVAL
+
+
+@dataclass
+class _MarkerLogs:
+    """The throttles of the two marker failures, apart so one cannot hide the other: a
+    healthy state clears the marker every tick, a failed teardown leaves it every tick."""
+    clear_fail_log: RateLimit = field(default_factory=lambda: RateLimit(RECONCILE_LOG_INTERVAL))
+    set_fail_log: RateLimit = field(default_factory=lambda: RateLimit(RECONCILE_LOG_INTERVAL))
 
 
 # A read of the interface's ether node that found no such node (no hooks to hold).
-_NO_ETHER = _Shown("", {}, {})
+_NO_ETHER = _ShowReply("", {}, {})
 
 
 class VmacEgress:
@@ -369,20 +375,21 @@ class VmacEgress:
     def __init__(self, iface, chaddr, vhid, *, enabled=False, shared_iface=False):
         mac = (chaddr or "").lower()
         self.enabled = enabled
-        self._t = _Target(iface, str(vhid or ""), ether_node(iface), vmac_node(iface), mac, shared_iface,
-                          _static_refusal(mac, vhid, shared_iface))
-        self._run = _Runtime()
-        self._unreadable = _UnreadableRole(DEFAULT_UNREADABLE_ROLE_STRIKES)
-        self._heartbeat = _RateLimit(RECONCILE_HEARTBEAT_INTERVAL)
-        self._retry = _RateLimit(BUILD_RETRY_INTERVAL)   # re-armed by each failed build
+        self._target = _Target(iface, str(vhid or ""), ether_node(iface), vmac_node(iface), mac, shared_iface,
+                               _static_refusal(mac, vhid, shared_iface))
+        self._runtime = _Runtime()
+        self._unreadable_role = UnreadableRoleStrikes(UNREADABLE_ROLE_STRIKE_LIMIT)
+        self._steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
+        self._marker_logs = _MarkerLogs()
+        self._build_retry = RateLimit(BUILD_RETRY_INTERVAL)  # re-armed by each failed build
 
     def status(self):
         """The heartbeat token value, or None when the feature is off (no token)."""
-        return str(self._run.state) if self.enabled else None
+        return str(self._runtime.state) if self.enabled else None
 
     # ---- the decision ----
 
-    def reconcile(self, is_master):
+    def reconcile(self, master):
         """Converge the graph on the CARP role: True builds (or confirms), False tears
         down, None (unreadable) never builds and tears down only after the strikes. Off
         is fully inert. A restart of this keeper alone on a master never rebuilds: the
@@ -395,58 +402,61 @@ class VmacEgress:
         and a backup stands down as always."""
         if not self.enabled:
             return
-        if is_master is None:
-            self._on_unknown_role()
+        if master is None:
+            self._on_unreadable_role()
             return
-        other = self._other_carp(is_master)
+        other = self._read_other_carp_vhid(master)
         if other is _CARP_UNREADABLE:
-            self._on_unknown_role()
+            self._on_unreadable_role()
             return
-        self._unreadable.reset()
-        presence = self._present()
+        self._unreadable_role.reset()
+        presence = self._node_presence()
         if presence is _Presence.UNREADABLE:
             # Our name cannot be read; a backup still reaches a wired node of ours by its hooks.
-            if is_master is False and self._ours_on(self._read_ether()):
+            if master is False and self._our_hooks(self._read_ether()):
                 self._teardown("not master")
-            self._set_state(VmacState.NGCTL)
+            self._set_state(VmacState.NGCTL_UNAVAILABLE)
             return
-        refusal = self._t.static_refusal or self._load_modules()
+
+        refusal = self._target.static_refusal or self._ensure_modules_loaded()
         ether = self._read_ether()
-        if self._unnamed_in(ether):
+        if self._has_interrupted_build(ether):
             LOG.warning("vmac egress on %s: removing an unnamed patch node an interrupted "
-                        "build left on %s", self._t.iface, self._t.ether)
+                        "build left on %s", self._target.iface, self._target.ether_node)
             if not self._teardown("an interrupted build's leftover"):
-                self._set_state(VmacState.TEARDOWN)
+                self._set_state(VmacState.TEARDOWN_FAILED)
                 return
+
             # Confirmed: nothing of ours is left (a node of another type under our name stays).
             presence = _Presence.FOREIGN if presence is _Presence.FOREIGN else _Presence.ABSENT
             ether = self._read_ether()
+
         if presence is _Presence.FOREIGN:
-            self._set_state(VmacState.FOREIGN_NODE, f"({self._t.node}: never touched)")
+            self._set_state(VmacState.FOREIGN_NODE, f"({self._target.vmac_node}: never touched)")
             return
         refusal = refusal or self._runtime_refusal(presence, ether, other)
-        if not is_master or refusal is not None:
+        if not master or refusal is not None:
             self._stand_down(presence, refusal, ether)
         else:
-            self._converge(presence)
+            self._build_or_confirm(presence)
 
-    def _other_carp(self, is_master):
+    def _read_other_carp_vhid(self, master):
         """Another CARP vhid on the interface, or None. _CARP_UNREADABLE only on a
         master: a backup stands down whatever is there, and a config that is refused
         anyway is not probed."""
-        if self._t.static_refusal is not None:
+        if self._target.static_refusal is not None:
             return None
-        other = _other_carp_vhid(self._t.iface, self._t.vhid)
-        return None if other is _CARP_UNREADABLE and not is_master else other
+        other = _other_carp_vhid(self._target.iface, self._target.vhid)
+        return None if other is _CARP_UNREADABLE and not master else other
 
-    def _runtime_refusal(self, presence, ether, other):
+    def _runtime_refusal(self, presence, ether, other_carp_vhid):
         """What rules the rewrite out right now, or None: the interface's hooks held by
         another node (not asked of a built graph, which holds them), a DHCP client on
         the interface, another CARP group there."""
         refusal = None if presence is _Presence.BUILT else self._hooks_refusal(ether)
-        if refusal is None and _dhclient_running(self._t.iface):
+        if refusal is None and _dhclient_running(self._target.iface):
             refusal = VmacState.DHCP_WAN
-        if refusal is None and other is not None:
+        if refusal is None and other_carp_vhid is not None:
             refusal = VmacState.OTHER_CARP
         return refusal
 
@@ -457,36 +467,36 @@ class VmacEgress:
         could not read: a refused state is not a healthy one, and would keep it."""
         if presence in _OURS:
             if not self._teardown("not master" if refusal is None else str(refusal)):
-                self._set_state(VmacState.TEARDOWN)   # never "native" while it may still rewrite
+                self._set_state(VmacState.TEARDOWN_FAILED)   # never "native" while it may still rewrite
                 return
-        elif self._ours_on(ether) == {}:
-            _clear_marker(self._t.node)
+        elif self._our_hooks(ether) == {}:
+            _clear_marker(self._target.vmac_node, self._marker_logs.clear_fail_log)
         self._set_state(refusal or VmacState.NATIVE)
 
-    def _converge(self, presence):
+    def _build_or_confirm(self, presence):
         """Master, not refused: confirm a built graph, else (re)build it."""
         if presence is _Presence.BUILT:
             self._confirm_built()
             return
-        if presence is _Presence.HALF:
-            if not self._run.gates.half:
-                self._run.gates.half = True
+        if presence is _Presence.MISMATCHED:
+            if not self._runtime.warn_gates.mismatched:
+                self._runtime.warn_gates.mismatched = True
                 LOG.warning("vmac egress on %s: %s is not the wanted graph -- rebuilding",
-                            self._t.iface, self._t.node)
-            if not self._teardown("half-built"):
-                self._set_state(VmacState.TEARDOWN)
+                            self._target.iface, self._target.vmac_node)
+            if not self._teardown("not the wanted graph"):
+                self._set_state(VmacState.TEARDOWN_FAILED)
                 return
-        if self._run.failed is not None and not self._retry.ready()[0]:
+        if self._runtime.build_failure is not None and not self._build_retry.take()[0]:
             # Each attempt puts a node on upper for a moment: not every tick. The token keeps
             # saying why the rewrite is not active (after an unknown or backup spell too).
-            self._set_state(self._run.failed)
+            self._set_state(self._runtime.build_failure)
             return
         self._build()
 
-    def teardown_unless_master(self, probe, *, leftover=False):
+    def teardown_unless_master(self, probe, *, remove_leftover=False):
         """Process-boundary twin of route.withdraw_unless_master (keeper start in main()
         and keeper shutdown): keep the graph only on a confirmed master, tear it down on
-        False or None. Off, it does nothing unless `leftover` (main()'s startup call):
+        False or None. Off, it does nothing unless `remove_leftover` (main()'s startup call):
         then it removes a leftover node of ours without probing the role (how the graph
         goes away after the option was switched off), skipped when ng_patch is not loaded
         or another keeper shares the interface (the node may be that keeper's).
@@ -498,7 +508,7 @@ class VmacEgress:
         own-MAC frames (rc.d stop of all keepers removes the rewrite whatever this
         keeps). Nothing of ours there, with both sides read, clears a stale marker."""
         if not self.enabled:
-            if not leftover or self._t.shared_iface or not _patch_module_loaded():
+            if not remove_leftover or self._target.shared_iface or not _patch_module_loaded():
                 return
         elif self._keeps_at_boundary(probe):
             return
@@ -506,49 +516,49 @@ class VmacEgress:
         if needs:
             self._teardown("not master at a keeper start or stop" if self.enabled else "option off")
         elif needs is False:
-            _clear_marker(self._t.node)
+            _clear_marker(self._target.vmac_node, self._marker_logs.clear_fail_log)
 
     def _keeps_at_boundary(self, probe):
         """At a process boundary the graph stays only on a confirmed master of a config
-        the option can serve, and not while a DHCP client runs on the interface (the D6
-        guard: the keeper may not reach its main loop soon, for example while the
+        the option can serve, and not while a DHCP client runs on the interface (that
+        refusal: the keeper may not reach its main loop soon, for example while the
         capture keeps failing to start, so the guard cannot wait for the first tick)."""
-        return (self._t.static_refusal is None and not _dhclient_running(self._t.iface)
-                and probe() is True and _other_carp_vhid(self._t.iface, self._t.vhid) is None)
+        return (self._target.static_refusal is None and not _dhclient_running(self._target.iface)
+                and probe() is True and _other_carp_vhid(self._target.iface, self._target.vhid) is None)
 
     # ---- states ----
 
-    def _on_unknown_role(self):
+    def _on_unreadable_role(self):
         """Unreadable role: never build; after the strikes, tear down an existing graph
         (fail closed), warning once per episode. The token says unknown meanwhile."""
-        self._run.state = VmacState.UNKNOWN
-        if not self._unreadable.record():
+        self._runtime.state = VmacState.UNKNOWN
+        if not self._unreadable_role.record_strike():
             return
         if self._needs_teardown():
-            if self._unreadable.take_warning():
+            if self._unreadable_role.take_warning():
                 LOG.warning("vmac egress on %s: CARP role unreadable for %d probes -- removing "
-                            "the source MAC rewrite (fail closed)", self._t.iface, self._unreadable.strikes)
+                            "the source MAC rewrite (fail closed)", self._target.iface, self._unreadable_role.strikes)
             self._teardown("CARP role unreadable")
 
     def _needs_teardown(self):
         """True when a patch node of ours is there: found by name, or on the interface's
         hooks (an unnamed one, or ours when our name cannot be read). False when both
         were read and hold none; None when that could not be read."""
-        presence = self._present()
+        presence = self._node_presence()
         if presence in _OURS:
             return True
-        held = self._ours_on(self._read_ether())
+        held = self._our_hooks(self._read_ether())
         if held:
             return True
         return None if presence is _Presence.UNREADABLE or held is None else False
 
-    def _load_modules(self):
-        """Load ng_ether and ng_patch once (latched); KLDLOAD while they do not load."""
-        if not self._run.modules_loaded:
-            loaded = [run([KLDLOAD, "-n", m], quiet=True) for m in _MODULES]
+    def _ensure_modules_loaded(self):
+        """Load ng_ether and ng_patch once (latched); KLDLOAD_FAILED while they do not load."""
+        if not self._runtime.modules_loaded:
+            loaded = [kldload_module(m) for m in _KERNEL_MODULES]
             if any(r is None or r.returncode != 0 for r in loaded):
-                return VmacState.KLDLOAD
-            self._run.modules_loaded = True
+                return VmacState.KLDLOAD_FAILED
+            self._runtime.modules_loaded = True
         return None
 
     def _hooks_refusal(self, ether):
@@ -556,75 +566,78 @@ class VmacEgress:
         free, ours or an interrupted build's (cleaned before this check): NetFlow
         capture holds the same hooks."""
         if ether is None:
-            return VmacState.NGCTL
+            return VmacState.NGCTL_UNAVAILABLE
         if ether is _NO_ETHER:
             return VmacState.NO_ETHER_NODE
         for hook in _ETHER_HOOKS:
             peer = ether.hooks.get(hook)
             if peer is None or self._is_ours(hook, peer):
                 continue
-            self._run.hooks_owner = f"{peer.name} ({peer.type})"
+            self._runtime.hooks_owner = f"{peer.name} ({peer.type})"
             return VmacState.HOOKS_TAKEN
         return None
 
     def _set_state(self, state, detail=""):
         """Record the token; log a change of state once (ERROR for a failed build, read-
-        back or teardown, WARNING into another problem, INFO into a healthy state), the
-        unchanged repeat at DEBUG on the heartbeat."""
-        self._run.state = state
-        changed = state != self._run.logged
-        self._run.logged = state
+        back or teardown, WARNING into another problem, INFO into a healthy state). An
+        unchanged healthy state repeats at DEBUG at most once per RECONCILE_LOG_INTERVAL
+        (pick_log); an unchanged problem state is not logged again."""
+        self._runtime.state = state
+        changed = state != self._runtime.last_logged_state
+        self._runtime.last_logged_state = state
+
         if state in _HEALTHY:
-            _clear_marker(self._t.node)
-            what = "rewriting the source MAC to " + self._t.mac if state is VmacState.BUILT else "native"
-            _log_at(changed, self._heartbeat)("vmac egress on %s: %s", self._t.iface, what)
+            _clear_marker(self._target.vmac_node, self._marker_logs.clear_fail_log)
+            what = "rewriting the source MAC to " + self._target.mac if state is VmacState.BUILT else "native"
+            pick_log(changed, self._steady_log)("vmac egress on %s: %s", self._target.iface, what)
             return
         if not changed:
             return
         if state is VmacState.HOOKS_TAKEN:
             # NetFlow capture is the one known holder (ng_netflow on the same hooks).
-            detail = (f"{self._run.hooks_owner}; if that is NetFlow capture, disable it on this "
+            detail = (f"{self._runtime.hooks_owner}; if that is NetFlow capture, disable it on this "
                       "interface or leave this option off")
-        log = LOG.error if state in _ERRORS else LOG.warning
-        log("vmac egress on %s not active (%s): %s %s", self._t.iface, state, _WHY.get(state, ""), detail)
+        log = LOG.error if state in _ERROR_STATES else LOG.warning
+        log("vmac egress on %s not active (%s): %s %s", self._target.iface, state,
+            _STATE_EXPLANATIONS.get(state, ""), detail)
 
     # ---- graph operations ----
 
-    def _present(self):
+    def _node_presence(self):
         """Classify our node (see _Presence). BUILT needs exactly the two wanted hook
         rows and a getconfig equal to the wanted ops. Only "no such node" is ABSENT: any
         other ngctl failure is UNREADABLE, so a transient error never triggers a build
         over a working graph."""
-        res = _ngctl("show", f"{self._t.node}:")
+        res = ngctl("show", f"{self._target.vmac_node}:")
         if res is None:
             return _Presence.UNREADABLE
         if res.returncode != 0:
-            return _Presence.ABSENT if _enoent(res) else _Presence.UNREADABLE
+            return _Presence.ABSENT if _is_enoent(res) else _Presence.UNREADABLE
         shown = _parse_show(res.stdout)
         if shown is None:
             return _Presence.UNREADABLE   # exit 0 but no header: never taken for a verdict
         if shown.type != "patch":
             return _Presence.FOREIGN
-        want = {_HOOK_IN: _Peer(self._t.ether, "ether", "upper"),
-                _HOOK_OUT: _Peer(self._t.ether, "ether", "lower")}
-        if shown.hooks != want or self._t.static_refusal is not None:
-            return _Presence.HALF   # (a refused config is never "built": it is torn down)
+        want = {_HOOK_IN: _Peer(self._target.ether_node, "ether", "upper"),
+                _HOOK_OUT: _Peer(self._target.ether_node, "ether", "lower")}
+        if shown.hooks != want or self._target.static_refusal is not None:
+            return _Presence.MISMATCHED   # (a refused config is never "built": it is torn down)
         return self._config_presence()
 
     def _config_presence(self):
-        """BUILT when getconfig equals the wanted ops, HALF when it differs (a stale
+        """BUILT when getconfig equals the wanted ops, MISMATCHED when it differs (a stale
         config, such as an earlier lease MAC), UNREADABLE when ngctl failed."""
-        cfg = _ngctl("msg", f"{self._t.node}:", "getconfig")
+        cfg = ngctl("msg", f"{self._target.vmac_node}:", "getconfig")
         if cfg is None or cfg.returncode != 0:
             return _Presence.UNREADABLE
-        wanted = (2, 0, 0, tuple(sorted(_patch_ops(self._t.mac))))
-        return _Presence.BUILT if _parse_config(cfg.stdout) == wanted else _Presence.HALF
+        wanted = (2, 0, 0, tuple(sorted(_patch_ops(self._target.mac))))
+        return _Presence.BUILT if _parse_getconfig(cfg.stdout) == wanted else _Presence.MISMATCHED
 
     def _read_ether(self):
-        """The interface's ether node: _Shown when read, _NO_ETHER when there is no such
+        """The interface's ether node: _ShowReply when read, _NO_ETHER when there is no such
         node, None when it could not be read (never mistaken for clean hooks)."""
-        res = _ngctl("show", f"{self._t.ether}:")
-        if res is None or (res.returncode != 0 and not _enoent(res)):
+        res = ngctl("show", f"{self._target.ether_node}:")
+        if res is None or (res.returncode != 0 and not _is_enoent(res)):
             return None
         if res.returncode != 0:
             return _NO_ETHER
@@ -635,74 +648,76 @@ class VmacEgress:
         docstring): the patch node under our name, or an unnamed patch node with our
         build's signature on that hook."""
         return peer.type == "patch" and (
-            peer.name == self._t.node or (peer.name == _UNNAMED and peer.hook == _SIGNATURE[hook]))
+            peer.name == self._target.vmac_node or (peer.name == _UNNAMED and peer.hook == _HOOK_SIGNATURE[hook]))
 
-    def _ours_on(self, ether):
+    def _our_hooks(self, ether):
         """{hook: peer name} of the hooks a patch node of ours holds: what a teardown may
         shut down by ID (never another type of node, never an unnamed one hooked another
         way). None when the ether node could not be read."""
         if ether is None:
             return None
-        peers = {hook: ether.hooks.get(hook) for hook in _ETHER_HOOKS}
-        return {hook: peer.name for hook, peer in peers.items()
-                if peer is not None and self._is_ours(hook, peer)}
+        return {hook: peer.name for hook in _ETHER_HOOKS
+                if (peer := ether.hooks.get(hook)) is not None and self._is_ours(hook, peer)}
 
-    def _unnamed_in(self, ether):
+    def _has_interrupted_build(self, ether):
         """True when an unnamed patch node sits on the interface's hooks (an interrupted
         build in this or an earlier process): `ngctl show` of our name cannot see it."""
-        return _UNNAMED in (self._ours_on(ether) or {}).values()
+        return _UNNAMED in (self._our_hooks(ether) or {}).values()
 
     def _build(self):
         """Build in one session, read back, and tear down at once on any failure (never
         leave a one-hook node). A build that did not finish (ngctl timed out or could not
         run: run() returns None for both) may have attached the node to upper already, so
         it is torn down too."""
-        res = _ngctl("-f", "-", stdin=_build_script(self._t.iface, self._t.mac))
+        res = ngctl("-f", "-", stdin=_build_script(self._target.iface, self._target.mac))
         if res is None or res.returncode != 0:
             detail = ("ngctl did not finish" if res is None
                       else (res.stderr or res.stdout or "").strip() or f"exit {res.returncode}")
-            self._fail(VmacState.BUILD, detail)
+            self._on_build_failed(VmacState.BUILD_FAILED, detail)
             return
-        if self._present() is not _Presence.BUILT:
-            self._fail(VmacState.READBACK)
+        if self._node_presence() is not _Presence.BUILT:
+            self._on_build_failed(VmacState.READBACK_FAILED)
             return
         LOG.info("vmac egress on %s: built %s (in -> %s.upper, out -> %s.lower), source MAC %s",
-                 self._t.iface, self._t.node, self._t.ether, self._t.ether, self._t.mac)
-        self._run.dropped = 0
-        self._run.gates = _Gates()
-        self._run.failed = None
-        auto = _ngctl("msg", f"{self._t.ether}:", "getautosrc")
+                 self._target.iface, self._target.vmac_node, self._target.ether_node, self._target.ether_node,
+                 self._target.mac)
+        self._runtime.last_dropped = 0
+        self._runtime.warn_gates = _VmacWarnGates()
+        self._runtime.build_failure = None
+
+        auto = ngctl("msg", f"{self._target.ether_node}:", "getautosrc")
         if auto is not None:
-            LOG.debug("vmac egress on %s: %s getautosrc: %s (want 0)", self._t.iface,
-                      self._t.ether, " ".join(auto.stdout.split()[-1:]))
+            LOG.debug("vmac egress on %s: %s getautosrc: %s (want 0)", self._target.iface,
+                      self._target.ether_node, " ".join(auto.stdout.split()[-1:]))
         self._set_state(VmacState.BUILT)
 
-    def _fail(self, state, detail=""):
+    def _on_build_failed(self, state, detail=""):
         """A failed build or read-back: tear down at once (never leave a one-hook node),
         report a teardown that could not be confirmed as such, and wait the retry
         interval before the next attempt."""
-        self._retry.reset()
-        self._run.failed = state if self._teardown(f"a failed {state.partition(':')[2]}") else VmacState.TEARDOWN
-        self._set_state(self._run.failed, detail)
+        self._build_retry.reset()
+        removed = self._teardown(f"a failed {state.partition(':')[2]}")
+        self._runtime.build_failure = state if removed else VmacState.TEARDOWN_FAILED
+        self._set_state(self._runtime.build_failure, detail)
 
     def _confirm_built(self):
         """A built graph: confirm, and warn once when Dropped rises (memory pressure in
         ng_patch, not a half-built graph: do not rebuild)."""
-        self._run.gates.half = False
-        stats = _ngctl("msg", f"{self._t.node}:", "getstats")
+        self._runtime.warn_gates.mismatched = False
+        stats = ngctl("msg", f"{self._target.vmac_node}:", "getstats")
         if stats is not None and stats.returncode == 0:
             dropped = _parse_dropped(stats.stdout)
-            if dropped > self._run.dropped and not self._run.gates.dropped:
-                self._run.gates.dropped = True
+            if dropped > self._runtime.last_dropped and not self._runtime.warn_gates.drops_warned:
+                self._runtime.warn_gates.drops_warned = True
                 LOG.warning("vmac egress on %s: ng_patch dropped %d frames (memory pressure); "
-                            "the graph is kept", self._t.iface, dropped)
-            self._run.dropped = dropped
+                            "the graph is kept", self._target.iface, dropped)
+            self._runtime.last_dropped = dropped
         self._set_state(VmacState.BUILT)
 
     def _own_patch_id(self):
         """The netgraph ID of the patch node under our name, or None (no such node, of
         another type, or unreadable: the hooks still reach a wired one)."""
-        res = _ngctl("show", f"{self._t.node}:")
+        res = ngctl("show", f"{self._target.vmac_node}:")
         if res is None or res.returncode != 0:
             return None
         shown = _parse_show(res.stdout)
@@ -721,22 +736,24 @@ class VmacEgress:
         own = self._own_patch_id()
         shut = own is not None
         if shut:
-            _ngctl("shutdown", f"[{own}]:")
+            ngctl("shutdown", f"[{own}]:")
         ether = self._read_ether()
         if ether is not None:
-            for hook in self._ours_on(ether) or {}:
+            for hook in self._our_hooks(ether) or {}:
                 shut = True
-                _ngctl("shutdown", f"[{ether.ids[hook]}]:")
-        held = self._ours_on(self._read_ether())
-        if self._present() in (_Presence.ABSENT, _Presence.FOREIGN) and held == {}:
-            self._run.gates.teardown = False
-            _clear_marker(self._t.node)
+                ngctl("shutdown", f"[{ether.peer_ids[hook]}]:")
+
+        held = self._our_hooks(self._read_ether())
+        if self._node_presence() in (_Presence.ABSENT, _Presence.FOREIGN) and held == {}:
+            self._runtime.warn_gates.teardown_failed = False
+            _clear_marker(self._target.vmac_node, self._marker_logs.clear_fail_log)
             if shut:   # nothing was there: nothing to report
-                LOG.info("vmac egress on %s: removed %s (%s)", self._t.iface, self._t.node, reason)
+                LOG.info("vmac egress on %s: removed %s (%s)", self._target.iface, self._target.vmac_node, reason)
             return True
-        _set_marker(self._t.node)
-        if not self._run.gates.teardown:
-            self._run.gates.teardown = True
+
+        _set_marker(self._target.vmac_node, self._marker_logs.set_fail_log)
+        if not self._runtime.warn_gates.teardown_failed:
+            self._runtime.warn_gates.teardown_failed = True
             LOG.warning("vmac egress on %s: %s still present after shutdown (%s) -- retrying "
-                        "every tick", self._t.iface, self._t.node, reason)
+                        "every tick", self._target.iface, self._target.vmac_node, reason)
         return False

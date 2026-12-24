@@ -1,23 +1,28 @@
 """Parse ifconfig(8) output text.
 
 The counterpart to syscmd, which *runs* ifconfig: this module *reads* its text,
-so keeper.py and status.py agree on exactly how a CARP line and a status line
-are interpreted instead of each carrying its own parser (they used to -- keeper
-matched the CARP role by substring, status by a separate regex). Pure text in,
-values out; no IO.
+so every reader (carp.py and vmac.py for the CARP line, keeper.py for the carrier
+status, status.py for the CARP roles) interprets it the same way instead of each
+carrying its own parser (they used to -- keeper matched the CARP role by
+substring, status by a separate regex). Pure text in, values out; no IO.
 """
 import ipaddress
+import itertools
 import re
 from enum import StrEnum
+
 
 # One regex owns the CARP line shape ("carp: <ROLE> vhid <N> ..."). The role is a
 # complete whitespace-bounded token (\S+, so the lossless contract holds even for a
 # token with non-word characters). The vhid is the whole number followed by (?!\S) --
-# whitespace or end of text -- so vhid 199 matches neither 19, 1990, nor a malformed
-# "199x" / "199-foo" (a bare \b would still accept a trailing non-word char like '-').
+# whitespace or end of text -- so vhid 149 matches neither 14, 1490, nor a malformed
+# "149x" / "149-foo" (a bare \b would still accept a trailing non-word char like '-').
 _CARP_LINE = re.compile(r"carp:\s+(\S+)\s+vhid\s+(\d+)(?!\S)")
+
+# One interface's part of a whole `ifconfig`: its header line and the indented lines under it.
+_IFACE_BLOCK = re.compile(r"^(\S+): flags(.*?)(?=^\S|\Z)", re.MULTILINE | re.DOTALL)
 _STATUS_ACTIVE = "status: active"    # carrier up
-_STATUS_ANY = "status: "             # a status line is present at all (up or down)
+_STATUS_PREFIX = "status: "          # a status line is present at all (up or down)
 
 
 class CarpRole(StrEnum):
@@ -33,12 +38,17 @@ def carp_roles(ifconfig_text):
     (empty dict when the text is None/empty). The role token is passed through
     verbatim -- an unrecognised state is kept, not dropped, so the status view
     never loses a VIP (CarpRole names the three states carp(4) actually emits)."""
-    roles = {}
     if not ifconfig_text:
-        return roles
-    for role, vhid in _CARP_LINE.findall(ifconfig_text):
-        roles[vhid] = role
-    return roles
+        return {}
+    return {vhid: role for role, vhid in _CARP_LINE.findall(ifconfig_text)}
+
+
+def carp_roles_by_iface(ifconfig_text):
+    """Map (interface, vhid) -> role token over a whole `ifconfig`: a vhid is unique per
+    interface only, so two interfaces may use the same one in different roles."""
+    return {(iface, vhid): role
+            for iface, block in _IFACE_BLOCK.findall(ifconfig_text or "")
+            for vhid, role in carp_roles(block).items()}
 
 
 def is_carp_master(ifconfig_text, vhid):
@@ -58,31 +68,31 @@ def carrier_up(ifconfig_text):
         return None
     if _STATUS_ACTIVE in ifconfig_text:
         return True
-    if _STATUS_ANY in ifconfig_text:
+    if _STATUS_PREFIX in ifconfig_text:
         return False
     return None
 
 
-def iface_ipv4(ifconfig_text):
-    """(address, prefixlen) of the first IPv4 in `ifconfig -f inet:cidr <iface> inet`
+def iface_ipv4_cidr(ifconfig_text):
+    """(address, bits) of the first IPv4 in `ifconfig -f inet:cidr <iface> inet`
     text ('inet A.B.C.D/NN ...'), or None when the text is missing or has no valid inet
     address with a prefix length.
 
-    The caller (route._iface_ipv4) always requests `-f inet:cidr`, so the address carries
-    its prefix length inline -- no hex netmask (0xMMMMMMMM) to convert. Text without a
-    /NN (an ifconfig that did not honour -f) returns None, and the caller defers."""
+    The caller (syscmd.iface_ipv4) always requests `-f inet:cidr`,
+    so the address carries its prefix length inline -- no hex netmask (0xMMMMMMMM) to
+    convert. Text without a /NN (an ifconfig that did not honour -f) returns None, and
+    the caller defers."""
     if not ifconfig_text:
         return None
-    toks = ifconfig_text.split()
-    for i, tok in enumerate(toks):
-        if tok == "inet" and i + 1 < len(toks):
-            addr, slash, bits = toks[i + 1].partition("/")
+    for tok, following in itertools.pairwise(ifconfig_text.split()):
+        if tok == "inet":
+            addr, slash, bits_text = following.partition("/")
             if not slash:
                 return None            # not the -f inet:cidr form -> no prefix length
             try:
-                prefixlen = int(bits)
+                bits = int(bits_text)
                 ipaddress.IPv4Address(addr)   # IPv4 only: reject an inet6 slipping through
             except ValueError:
                 return None
-            return (addr, prefixlen) if 0 <= prefixlen <= 32 else None
+            return (addr, bits) if 0 <= bits <= 32 else None
     return None

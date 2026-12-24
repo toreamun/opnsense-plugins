@@ -50,6 +50,17 @@ if [ "$(id -u)" != "0" ]; then
     exit 1
 fi
 
+# The latest release needs Python 3.13, which came with OPNsense 26.1.3. Stop here, before
+# a plugin that works is replaced by one that cannot start. The keepers run this python3 too.
+# A pinned release is not checked.
+if [ "${RELEASE}" = "latest" ] && \
+        ! /usr/local/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 13))'; then
+    echo "error: the latest release requires OPNsense 26.1.3 or newer." >&2
+    echo "       Update OPNsense first, or pin a release that runs on this one:" >&2
+    echo "       fetch -o - ${RAW}/install.sh | sh -s -- ${PLUGIN} v1.19.3" >&2
+    exit 1
+fi
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT INT TERM
 

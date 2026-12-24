@@ -47,40 +47,40 @@ namespace OPNsense\CarpVipDhcp;
 class VmacEgressRules
 {
     /**
-     * IPv4 address types where the node's own WAN address is leased (D6). The node's
+     * IPv4 address types where the node's own WAN address is leased. The node's
      * own traffic would also leave from the lease MAC while master, and an ISP that
      * binds the MAC drops it; the keeper also refuses at run time when a DHCP client
      * runs on the interface.
      */
-    public const DYNAMIC_TYPES = ['dhcp', 'pppoe', 'pptp', 'l2tp'];
+    public const DYNAMIC_IPV4_TYPES = ['dhcp', 'pppoe', 'pptp', 'l2tp'];
 
     /**
      * The same for IPv6: an address from DHCPv6 or SLAAC is the node's own too, and
      * dhcp6c's own packets would also leave from the lease MAC. Not checked at run
      * time.
      */
-    public const DYNAMIC_TYPES_V6 = ['dhcp6', 'slaac'];
+    public const DYNAMIC_IPV6_TYPES = ['dhcp6', 'slaac'];
 
     /**
      * The device a CARP VIP's interface key maps to (what the template's
      * physical_interface gives), or '' when it does not resolve.
      */
-    private static function device($key, array $ifaces)
+    private static function deviceOf($interfaceKey, array $interfaces)
     {
-        return isset($ifaces[$key]['if']) ? (string)$ifaces[$key]['if'] : '';
+        return isset($interfaces[$interfaceKey]['if']) ? (string)$interfaces[$interfaceKey]['if'] : '';
     }
 
     /**
      * The CARP VIP a keeper's carpVip names: [interface key, device, vhid], or null.
      * The last match wins, as in the keeper.conf template (its loop never breaks).
      */
-    private static function resolve($address, array $vips, array $ifaces)
+    private static function carpVipByAddress($address, array $vips, array $interfaces)
     {
         $found = null;
         foreach ($vips as $vip) {
             if (($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $address) {
                 $key = (string)($vip['interface'] ?? '');
-                $found = [$key, self::device($key, $ifaces), (string)($vip['vhid'] ?? '')];
+                $found = [$key, self::deviceOf($key, $interfaces), (string)($vip['vhid'] ?? '')];
             }
         }
         return $found;
@@ -94,7 +94,7 @@ class VmacEgressRules
      * less 'enabled' when the keeper is now disabled (switching it off is never
      * refused).
      */
-    private static function changedFields(array $keeper)
+    private static function judgedChangedFields(array $keeper)
     {
         $fields = (array)($keeper['changed'] ?? []);
         if (empty($keeper['enabled'])) {
@@ -110,26 +110,26 @@ class VmacEgressRules
      *                       the fields this save changes (of enabled, carpVip,
      *                       chaddrOverride, vmacEgress)]
      * @param array $vips    the virtualip.vip entries: 'mode', 'subnet', 'interface', 'vhid'
-     * @param array $ifaces  interface key => ['if' => device, 'ipaddr' => IPv4 type or
+     * @param array $interfaces  interface key => ['if' => device, 'ipaddr' => IPv4 type or
      *                       address, 'ipaddrv6' => IPv6 type or address]
      * @return array         [field reference, message] for every requirement not met
      */
-    public static function check(array $keepers, array $vips, array $ifaces)
+    public static function errors(array $keepers, array $vips, array $interfaces)
     {
         $errors = [];
         $devices = [];
         foreach ($keepers as $i => $keeper) {
-            $vip = self::resolve((string)($keeper['carpVip'] ?? ''), $vips, $ifaces);
+            $vip = self::carpVipByAddress((string)($keeper['carpVip'] ?? ''), $vips, $interfaces);
             $devices[$i] = $vip === null ? '' : $vip[1];
         }
         foreach ($keepers as $i => $keeper) {
             if (empty($keeper['vmacEgress'])) {
                 continue;
             }
-            $fields = self::changedFields($keeper);
+            $fields = self::judgedChangedFields($keeper);
             $changed = $fields !== [];
             $field = $keeper['ref'] . '.' . ($fields[0] ?? 'vmacEgress');
-            // D4: rewriting to the CARP virtual MAC would send the VIP's traffic from a
+            // A Client MAC override is refused: rewriting to the CARP virtual MAC would send the VIP's traffic from a
             // MAC the ISP never leased to; rewriting to the override would make CARP's
             // ARP replies carry the virtual MAC inside and the override outside (gear
             // with dynamic ARP inspection may drop them). If ever needed: rewrite to
@@ -139,7 +139,7 @@ class VmacEgressRules
                     'Sending from the lease MAC does not work with a Client MAC override. Clear the override.'
                 )];
             }
-            $vip = self::resolve((string)($keeper['carpVip'] ?? ''), $vips, $ifaces);
+            $vip = self::carpVipByAddress((string)($keeper['carpVip'] ?? ''), $vips, $interfaces);
             if ($vip === null || $vip[1] === '') {
                 continue;   // the VIP itself is checked elsewhere; the keeper is not rendered
             }
@@ -160,7 +160,7 @@ class VmacEgressRules
                 // it on): switching its own option off, or its override, must stay
                 // possible, or two keepers that ended up sharing a device (a VIP moved
                 // on Interfaces: Virtual IPs) could never be untangled.
-                if (array_intersect(self::changedFields($other), ['carpVip', 'enabled']) !== []) {
+                if (array_intersect(self::judgedChangedFields($other), ['carpVip', 'enabled']) !== []) {
                     $errors[] = [$other['ref'] . '.carpVip', sprintf(gettext(
                         'The keeper for %s sends from its lease MAC on %s (experimental option), so no other '
                         . 'keeper may use a CARP VIP on that interface.'
@@ -174,7 +174,7 @@ class VmacEgressRules
             foreach ($shared ? [] : $vips as $other) {
                 if (
                     ($other['mode'] ?? '') === 'carp'
-                    && self::device((string)($other['interface'] ?? ''), $ifaces) === $device
+                    && self::deviceOf((string)($other['interface'] ?? ''), $interfaces) === $device
                     && (string)($other['vhid'] ?? '') !== $vhid
                 ) {
                     $errors[] = [$field, sprintf(gettext(
@@ -184,14 +184,14 @@ class VmacEgressRules
                     break;
                 }
             }
-            $type = (string)($ifaces[$key]['ipaddr'] ?? '');
-            $type6 = (string)($ifaces[$key]['ipaddrv6'] ?? '');
-            if (in_array($type, self::DYNAMIC_TYPES, true)) {
+            $type = (string)($interfaces[$key]['ipaddr'] ?? '');
+            $type6 = (string)($interfaces[$key]['ipaddrv6'] ?? '');
+            if (in_array($type, self::DYNAMIC_IPV4_TYPES, true)) {
                 $errors[] = [$field, sprintf(gettext(
                     'Sending from the lease MAC needs a static address on this node\'s WAN (%s uses %s). '
                     . 'Its own traffic would leave from the lease MAC too.'
                 ), $device, strtoupper($type))];
-            } elseif (in_array($type6, self::DYNAMIC_TYPES_V6, true)) {
+            } elseif (in_array($type6, self::DYNAMIC_IPV6_TYPES, true)) {
                 $errors[] = [$field, sprintf(gettext(
                     'Sending from the lease MAC needs a static IPv6 address, or none, on this node\'s WAN '
                     . '(%s uses %s). Its own IPv6 traffic would leave from the lease MAC too.'
@@ -202,7 +202,7 @@ class VmacEgressRules
     }
 
     /** The marker file left for a removal that could not be confirmed (vmac.sh, vmac.py). */
-    public const LEFT_PREFIX = 'carpvipdhcp-vmac.left.';
+    public const UNREMOVED_MARKER_PREFIX = 'carpvipdhcp-vmac.left.';
 
     /**
      * The nodes whose removal could not be confirmed, from the paths of the marker files
@@ -211,18 +211,18 @@ class VmacEgressRules
      * names of ours count (an interface name may hold '-'), so a stray file cannot
      * inject text into the system status message.
      *
-     * @param array $paths the marker file paths (a glob of LEFT_PREFIX in the run directory)
+     * @param array $paths the marker file paths (a glob of UNREMOVED_MARKER_PREFIX in the run directory)
      * @return array       the node names, sorted, without duplicates
      */
-    public static function leftoverNodes(array $paths)
+    public static function unremovedNodes(array $paths)
     {
         $nodes = [];
         foreach ($paths as $path) {
             $name = basename((string)$path);
-            if (strncmp($name, self::LEFT_PREFIX, strlen(self::LEFT_PREFIX)) !== 0) {
+            if (strncmp($name, self::UNREMOVED_MARKER_PREFIX, strlen(self::UNREMOVED_MARKER_PREFIX)) !== 0) {
                 continue;
             }
-            $node = substr($name, strlen(self::LEFT_PREFIX));
+            $node = substr($name, strlen(self::UNREMOVED_MARKER_PREFIX));
             if (preg_match('/^vmac_[A-Za-z0-9_-]{1,26}$/', $node)) {
                 $nodes[$node] = true;
             }

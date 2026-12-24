@@ -36,13 +36,13 @@
 
         // Backup egress needs "Own default route by CARP role" on observe/enforce; its
         // sub-fields need the feature enabled, and the prefix list needs the prefixes form.
-        let routeOwned = $("#keeper\\.defaultRouteMode").val() !== "off";
-        let backupOn = routeOwned && $("#keeper\\.backupEgress").is(":checked");
-        toggleRow("backupEgress", routeOwned);
-        toggleRow("backupEgressForm", backupOn);
-        toggleRow("backupEgressGateway", backupOn);
-        toggleRow("backupEgressInterface", backupOn);
-        toggleRow("backupEgressPrefixes", backupOn && $("#keeper\\.backupEgressForm").val() === "prefixes");
+        let defaultRouteModeOn = $("#keeper\\.defaultRouteMode").val() !== "off";
+        let backupEgressOn = defaultRouteModeOn && $("#keeper\\.backupEgress").is(":checked");
+        toggleRow("backupEgress", defaultRouteModeOn);
+        toggleRow("backupEgressForm", backupEgressOn);
+        toggleRow("backupEgressGateway", backupEgressOn);
+        toggleRow("backupEgressInterface", backupEgressOn);
+        toggleRow("backupEgressPrefixes", backupEgressOn && $("#keeper\\.backupEgressForm").val() === "prefixes");
 
         // Promiscuous ARP listen only has a reply to catch while the ARP nudge is enabled
         // (interval 0 disables the nudge).

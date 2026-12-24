@@ -488,6 +488,14 @@ def test_follow_update_finishes_the_follow_when_the_new_keeper_did_not_start():
     assert re.search(r"if \(\$start_rc !== 0\) \{\s*exit\(1\);", code[hooks:])
 
 
+def test_follow_update_leaves_an_address_no_keeper_has():
+    # It moved every CARP VIP it was given, also one that is not the plugin's.
+    code = _follow_update_code()
+    check = code.index("if (!in_array($old_ip, $keeper_ips, true) && "
+                       "(!in_array($new_ip, $keeper_ips, true) || $anothers)) {")
+    assert check < code.index("exit(0);", check) < code.index("['subnet'] = $new_ip")
+
+
 def test_follow_update_messages_reach_the_system_log():
     # configd's own stderr is /dev/null, and a plain script action inherits it.
     code = _follow_update_code()

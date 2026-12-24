@@ -18,7 +18,7 @@ def test_enforce_mismatch_refused(lk, caplog):
     with caplog.at_level("ERROR", logger="lease-keeper"):
         assert keeper._follow_policy.on_changed_address("100.64.4.60", _ack(lk, "100.64.4.60"), "DORA", True) is False
     assert released == [("100.64.4.60", "100.64.4.1")]  # the refused grant is released...
-    assert keeper._dhcp.binding.yiaddr is None   # ...and not held (run loop re-acquires)
+    assert keeper._dhcp.binding.yiaddr == "100.64.4.7"   # ...and the lease held meanwhile is kept
 
     # Not only a reservation problem: a server keyed on option 61 also offers another
     # address while it holds the target for a different client identity.

@@ -558,10 +558,10 @@ def test_a_temporary_ack_to_the_request_is_never_followed(lk, monkeypatch):
     changed = []
     c = _answering_client(lk, monkeypatch,
                           [_reply(lk, lk.OFFER, "100.64.4.7", **_REAL)] + [_temp_ack(lk)] * 20,
-                          min_lease_time=60, on_changed=lambda *a: changed.append(a) or True)
+                          min_lease_time=60, on_changed=lambda *a, **_kw: changed.append(a) or True)
     assert c.dora("100.64.4.7") is False
     assert not changed
-    assert c.binding.yiaddr is None and c.binding.server_id == "100.64.4.1"   # the offerer, not the modem
+    assert c.binding.yiaddr is None and c.binding.server_id is None   # neither the offerer nor the modem
 
 
 @pytest.mark.parametrize("rebind", [False, True])

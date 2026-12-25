@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
-      - run: pip install flake8 ruff==0.17.8
+      - run: pip install -r .github/requirements.txt
       # PEP 8 (max-line-length 120 via setup.cfg) + pyflakes (unused/undefined)
       - run: flake8 .
       # The rule families flake8 lacks (ruff.toml); not a replacement for flake8
@@ -30,7 +30,7 @@ jobs:
           python-version-file: '.python-version'
       # pytest is imported by the test modules, so pylint/pyright need it to
       # resolve. The daemon is pure stdlib, so there is nothing else to install.
-      - run: pip install pylint pyright pytest
+      - run: pip install -r .github/requirements.txt
       # The repo .pylintrc holds the project conventions; every deviation from
       # the strict defaults is an inline pragma at its site. Any message fails
       # the job (10.00/10 is the bar). useless-suppression audits the pragmas
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version-file: '.python-version'
-      - run: pip install pytest
+      - run: pip install -r .github/requirements.txt
       # Daemon/status/logparse unit tests (pure stdlib, so no dependency, root
       # or interface is needed).
       - run: pytest -q net/os-carp-vip-dhcp/tests

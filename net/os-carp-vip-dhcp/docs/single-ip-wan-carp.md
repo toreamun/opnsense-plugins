@@ -277,13 +277,14 @@ are examples, substitute your own.*
 
 | # | Do | Where |
 |---|----|-------|
+| - | Install the plugin on both nodes, while they have internet | shell |
 | 0 | Confirm the ISP leases to the CARP virtual MAC (pre-flight below) | Interfaces ‣ [WAN] or a `DISCOVER` probe |
 | A | Define the aliases `wan_carp_vip` and `snat_internal` ([6.2](#s6-2)) | Firewall ‣ Aliases |
 | 1 | Put a switch between the ISP hand-off and both nodes' WAN ports | hardware |
 | 2 | Give each node's WAN a static **link-local** IP (`169.254.255.1/29`, `.2/29`) | Interfaces ‣ [WAN] |
 | 3 | Create the CARP VIP (vhid, password, advskew 0 / 100) | Interfaces ‣ Virtual IPs |
 | 4 | Add a plugin keeper on that VIP, lease policy Follow dynamic address, alias `wan_carp_vip` | Interfaces ‣ Virtual IPs DHCP |
-| 5 | SYNC interface, pfsync + config sync incl. `carpvipdhcp` | System ‣ High Availability |
+| 5 | SYNC interface, pfsync + config sync incl. **CARP-VIP DHCP lease keepers** | System ‣ High Availability |
 | 6 | Add gateway `WAN_ISP` (**Far Gateway**, **Upstream**), delete the old `<WANIF>_DHCP` one | System ‣ Gateways |
 | 7 | No gateway group for the default route | System ‣ Gateways ‣ Group |
 | 8 | Source NAT: internal nets to **`wan_carp_vip`** (translation target = the alias) | Firewall ‣ NAT ‣ Source NAT |
@@ -298,7 +299,7 @@ are examples, substitute your own.*
 > **Outbound** page (both are present on 26.1 and 26.7). Either can host the source-NAT rule
 > this guide needs; the steps below use **Source NAT** (_Firewall ‣ NAT ‣ Source NAT_). See
 > also OPNsense's CARP how-to,
-> [Setup outbound NAT](https://docs.opnsense.org/manual/how-tos/carp.html#setup-outbound-nat).
+> [Setup Source NAT](https://docs.opnsense.org/manual/how-tos/carp.html#setup-source-nat).
 
 > **Pre-flight: confirm the ISP serves the virtual MAC (do this *first*).** The whole
 > design hinges on the ISP leasing the public address to the CARP virtual MAC
@@ -343,7 +344,7 @@ are examples, substitute your own.*
 
 | Element | Value | Synced? | Note |
 |---------|-------|---------|------|
-| WAN public VIP | `123.123.123.123/24` (vhid 9) | Yes (VIP def) | Obtained via DHCP on virtual MAC `00:00:5e:00:01:09` |
+| WAN public VIP | `123.123.123.123/24` (vhid 9) | No (per-node, [why](#sync-vips)) | Obtained via DHCP on virtual MAC `00:00:5e:00:01:09` |
 | WAN gateway (ISP) | `123.123.123.1` | - | On-link via the VIP's /24 |
 | Node A WAN (link-local) | `169.254.255.1/29` | No (per-node) | CARP advertisement source only; never egresses |
 | Node B WAN (link-local) | `169.254.255.2/29` | No (per-node) | - |
@@ -351,7 +352,7 @@ are examples, substitute your own.*
 | Node A SYNC | `10.2.2.1` | No (per-node) | - |
 | Node B SYNC | `10.2.2.2` | No (per-node) | - |
 | `advskew` A / B | `0` / `100` | No (per-node) | A is intended master, `preempt=1` |
-| `pass` | shared secret | Yes | Authenticates advertisements on the shared segment |
+| `pass` | shared secret | No (same value on both) | Authenticates advertisements on the shared segment |
 
 > `vhid 9` gives virtual MAC `00:00:5e:00:01:09` (last MAC byte = vhid in hex). In
 > production pick an unusual vhid - see [vhid collision](#s9)
@@ -429,9 +430,15 @@ address change without touching a single rule.
 
 ### 6.3 Steps
 
+**Install the plugin on both nodes before you start**
+([how](../../../README.md#getting-started)): the install command needs internet, and the node
+has none from step 2 until step 8 is done. Note the gateway and the subnet mask of the current
+lease as well (_Interfaces ‣ Overview_); steps 3 and 6 need them.
+
 Work through these on **node A** first; confirm it holds the lease and reaches the
-internet, then repeat the per-node parts on **node B**. Config-synced items (aliases,
-the keeper) only need doing once.
+internet, then repeat the per-node parts on **node B**: steps 2 and
+3, with the address and mask the VIP has on node A *by then* (the keeper may have changed
+them). Config-synced items (aliases, NAT, the gateway, the keeper) only need doing once.
 
 > **You can stop after node A and add HA later.** One node is already a complete single-IP
 > firewall: the CARP VIP simply stays master, the plugin keeps the lease, and NAT works.
@@ -447,16 +454,23 @@ the keeper) only need doing once.
    `WAN_ISP` by hand in step 6. The ISP gateway (`123.123.123.1`) is **not** in this
    subnet, so mark it **Far Gateway**, otherwise OPNsense rejects the off-subnet gateway.
    On-link reachability to `.1` comes from the VIP's public `/24` on the same interface.
+   If this WAN was on DHCP, **reboot the node after the change**: its old DHCP client can go
+   on running and take the lease again, and the keeper then gets no answer
+   ([section 9](#s9), *First cutover*).
 3. **CARP VIP** `123.123.123.123/24`, vhid 9, `pass`, advskew 0/100, under
    _Interfaces ‣ Virtual IPs_ (OPNsense how-to:
    [Setup Virtual IPs](https://docs.opnsense.org/manual/how-tos/carp.html#setup-virtual-ips)).
    **You don't need to know the final public address:** seed the VIP with your current
    WAN's public IP (the Interfaces overview shows it), or any routable placeholder if the
    line is fresh. Not a private one: the keeper refuses to follow between private and
-   public addresses, as a guard against a spoofed DHCP answer. With the lease policy **Follow dynamic address** (step 4) the keeper DHCPs on the
+   public addresses, as a guard against a spoofed DHCP answer.
+   **The mask is the ISP's**, the one of the old lease; if you do not know it, start with
+   `/24`; the keeper normally corrects it from the lease, so look at the VIP afterwards. The how-to says to use the mask of the parent
+   interface. Here that is the link-local `/29`, so do not. Do not use `/32` either: the
+   keeper never changes that. With the lease policy **Follow dynamic address** (step 4) the keeper DHCPs on the
    virtual MAC and rewrites the VIP - address, prefix and gateway - to whatever the ISP
    actually hands out ([section 6.1](#s6-1)).
-4. **Plugin** [os-carp-vip-dhcp](../README.md): a keeper on the VIP with the **IPv4 lease
+4. **Plugin** [os-carp-vip-dhcp](../../../README.md#getting-started): a keeper on the VIP with the **IPv4 lease
    policy** **Follow dynamic address** (the default), and set its **Sync firewall alias** to `wan_carp_vip` ([section 6.2](#s6-2)). Only the CARP master
    sources the virtual MAC: the backup stays passive (it holds no lease of its own and
    transmits no DHCP) until it is promoted, so the two nodes never flap the virtual MAC on
@@ -509,8 +523,8 @@ the keeper) only need doing once.
 5. **SYNC interface:** `10.2.2.1/30` / `.2/30`; pfsync + XMLRPC config-sync, under
    _System ‣ High Availability_ (OPNsense how-to:
    [Setup pfSync and HA sync](https://docs.opnsense.org/manual/how-tos/carp.html#setup-pfsync-and-ha-sync-xmlrpc)).
-   Include **`carpvipdhcp`** in the synchronized services so the keeper config replicates;
-   the CARP VIPs stay per-node (advskew differs). OPNsense syncs on demand, not on save:
+   Tick **CARP-VIP DHCP lease keepers** under _Services to synchronize_ so the keeper config
+   replicates, and the aliases, NAT and gateways (_Static Routes_) for steps 6 and 8; the CARP VIP on the WAN stays per-node (see the note below). OPNsense syncs on demand, not on save:
    after every later keeper change on the master, go to _System ‣ High Availability ‣
    Status_ and press the keeper's **Synchronize and Restart** button, which copies the
    config to the backup and restarts that keeper with it. **Synchronize and reconfigure
@@ -523,6 +537,18 @@ the keeper) only need doing once.
    master is MASTER (OPNsense
    [HA documentation](https://docs.opnsense.org/manual/hacarp.html)). The restart is
    harmless on a backup keeper: it holds no lease.
+   <a id="sync-vips"></a>
+
+   > **Syncing virtual IPs.** OPNsense's how-to has you tick **Virtual IPs** among the
+   > services. That copies every CARP VIP to the other node, with its address, mask and
+   > password, and with 100 added to the skew (254 at most). For a VIP the keeper follows, the address is not
+   > only yours to set: if the node you sync from has an old address, the sync puts it on the
+   > other node, and if that one is master, it loses the address it has a lease on. So keep
+   > this VIP out before you sync anything (starting a service on the other node from the HA
+   > Status page also syncs): tick **No XMLRPC Sync** on it, on **both** nodes. (With the tick on
+   > the first node only, the next sync deletes the VIP on the other one.) The other VIPs, such
+   > as the LAN's, can then be synced as usual.
+
 6. **Gateway:** add `WAN_ISP` (`123.123.123.1`, on the WAN interface, **Far Gateway**,
    see step 2) under _System ‣ Gateways_ and mark it **Upstream Gateway** so it is the
    system default. There is no "pick the default" dropdown on 26.7: the default is the
@@ -559,7 +585,7 @@ the keeper) only need doing once.
 8. **Source NAT** (_Firewall ‣ NAT ‣ Source NAT_, mode **Hybrid**, or **Manual** if you
    want to own every rule). This is ordinary OPNsense outbound NAT - nothing
    plugin-specific; the CARP how-to covers the same ground
-   ([Setup outbound NAT](https://docs.opnsense.org/manual/how-tos/carp.html#setup-outbound-nat)).
+   ([Setup Source NAT](https://docs.opnsense.org/manual/how-tos/carp.html#setup-source-nat)).
    Bind the rules to the **WAN interface** (the rule's **Interface** field). If your two nodes number the WAN
    under different config-keys (e.g. a physical+VM pair, [section 9](#s9)), bind instead to a `WAN`
    **interface group** whose members include both keys (e.g. `opt3,wan`), so the one
@@ -589,6 +615,8 @@ the keeper) only need doing once.
 
 9. **Firewall (SYNC):** allow `SYNC net -> any`, kept tight (pkg/NTP/DNS).
 10. **Verify:**
+    - _Interfaces ‣ Virtual IPs DHCP ‣ Status_: Lease is **held** on the master and **standby**
+      on the backup. If not, see [If it does not work](../../../README.md#if-it-does-not-work).
     - `ifconfig -g WAN` on **both** nodes: it lists that node's real WAN device, so the
       group-bound NAT resolves on each ([section 9](#s9)).
     - `pfctl -sn | grep -E 'no nat|nat on|wan_carp'`: the catch-all `-> <wan_carp_vip>`
@@ -766,6 +794,8 @@ wiring. FRR is not required by the plugin.
 Only one keeper may run `enforce` (a model validation enforces this): two keepers both
 trying to own the single `0.0.0.0/0` would fight over it.
 
+<a id="more-than-one-wan"></a>
+
 > **More than one WAN.** `enforce` is made for one WAN. The keeper does not check who set the
 > default it finds, so with a second line, such as LTE as a backup:
 >
@@ -857,10 +887,10 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
   *adds* the election as one more thing to authenticate. On a genuinely shared L2 you
   can additionally set CARP to **unicast** (`ifconfig <if> vhid <n> … peer <peer-node-IP>`;
   FreeBSD 14 [`carp(4)`](https://man.freebsd.org/cgi/man.cgi?query=carp&sektion=4)) so advertisements go only to the peer instead of flooding the
-  segment - hardening the election against on-segment observation/injection. Caveats: it
-  is a manual ifconfig-level setting (not exposed in the OPNsense VIP GUI, so not
-  persistent without a hook), it disables CARP's TTL verification, and it still does
-  **not** stop ARP-spoofing. So unicast hardens CARP; it does not make an untrusted shared
+  segment - hardening the election against on-segment observation/injection. Do not use it when both nodes have the same MAC on the
+  WAN ([why](isp-mac-binding.md)). Caveats: it
+  is a setting of its own on each node (**Peer (ipv4)** on the VIP), it
+  disables CARP's TTL verification, and it still does **not** stop ARP-spoofing. So unicast hardens CARP; it does not make an untrusted shared
   L2 safe - and most fiber ISPs isolate per VLAN/port anyway (previous bullet), where it
   is moot.
 - **`blockpriv`/`blockbogons` vs. CARP advertisements - should be fine:** a peer's
@@ -1007,9 +1037,9 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
 - **Match the interface assignments on both nodes.** The OPNsense CARP how-to warns to
   keep assignments identical across the pair
   ([HA setup notes](https://docs.opnsense.org/manual/how-tos/carp.html)); mismatched ones
-  give "mixed master/backup" VIPs and hurt state sync. (CARP VIPs here are **per-node**,
-  not config-synced, so each node's VIP stays bound to its own WAN interface - that alone
-  sidesteps the mixed-VIP trap.) A **physical master + VM backup** pair cannot be fully
+  give "mixed master/backup" VIPs and hurt state sync. (The WAN's CARP VIP here is
+  **per-node**, not config-synced, so each node's VIP stays bound to its own WAN interface -
+  that alone sidesteps the mixed-VIP trap.) A **physical master + VM backup** pair cannot be fully
   identical: the WAN NIC differs (`igc…` vs `vtnet…`), which bites in two distinct ways -
   - **State sync:** `pfsync` keys states on the **real device name**, so states anchored
     on the differing WAN device do not sync. LAN/VLAN interfaces named identically on both

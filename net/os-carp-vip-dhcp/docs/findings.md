@@ -135,6 +135,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [A backup can reach the internet through a CARP VIP](#a-backup-can-reach-the-internet-through-a-carp-vip) | production, bench | settled |
 | **OPNsense, configd and packages** | | |
 | [Saving on the master changes nothing on the backup](#saving-on-the-master-changes-nothing-on-the-backup) | field, source | settled |
+| [Syncing the virtual IPs overwrites the address on the other node](#syncing-the-virtual-ips-overwrites-the-address-on-the-other-node) | source | settled |
 | [Config sync does not migrate settings](#config-sync-does-not-migrate-settings) | source | open |
 | [One invalid value stops every keeper's migration](#one-invalid-value-stops-every-keepers-migration) | source | settled |
 | [What configd does and does not do](#what-configd-does-and-does-not-do) | bench, source | settled |
@@ -959,6 +960,19 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Open**: "Synchronize and reconfigure all" does not start a keeper that is *new*: OPNsense
   fetches the list of services before it syncs. The cron job fetches it afterwards. Shown with
   OPNsense's own code in three versions, with configd replaced by a recorder; not with two nodes.
+
+### Syncing the virtual IPs overwrites the address on the other node
+
+- **Seen**: our own documents said both that the CARP VIP is synced and that it is not.
+- **Shows**: OPNsense can do either. With **Virtual IPs** ticked it copies every CARP VIP, with
+  address, mask and password, and adds 100 to the skew (254 at most). It finds the VIP to replace by interface
+  and VHID, so an old address on the sending node replaces a newer one that the other node has a
+  lease on. **No XMLRPC Sync** on the VIP keeps it out, but only when set on both nodes: with it
+  on the sender alone, the VIP is deleted on the other node.
+- **Did**: one answer in the documents: keep the followed VIP out of the sync.
+- **Where**: OPNsense's `rc.filter_synchronize` and its XMLRPC receiver; [single-IP guide,
+  6.3](single-ip-wan-carp.md#sync-vips).
+- **Certainty**: read in OPNsense's source (26.1.3 and the development version), not tried on a pair.
 
 ### Config sync does not migrate settings
 

@@ -194,3 +194,27 @@ def test_every_link_from_the_readme_into_the_repository_leads_somewhere():
             dead.append(f"{name}#{anchor}")
 
     assert not dead
+
+
+# ---- links between the documents ----
+
+_DOCUMENTS = (README, *sorted((PLUGIN / "docs").glob("*.md")))
+_CODE_BLOCK = re.compile(r"^ *```.*?^ *```", re.MULTILINE | re.DOTALL)
+
+
+def _anchors_of(document):
+    text = _CODE_BLOCK.sub("", document.read_text(encoding="utf-8"))
+    headings = re.findall(r"^#+ (.+)$", text, re.MULTILINE)
+    return {_anchor(re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", heading)) for heading in headings} \
+        | set(re.findall(r'<a id="([^"]+)"', text))
+
+
+@pytest.mark.parametrize("document", _DOCUMENTS, ids=lambda path: path.name)
+def test_every_link_to_our_own_documents_leads_somewhere(document):
+    dead = []
+    for target in re.findall(r"\]\((?!https?:)([^)\s]+)\)", document.read_text(encoding="utf-8")):
+        path, _, anchor = target.partition("#")
+        linked = (document.parent / path).resolve() if path else document
+        if not linked.exists() or (anchor and anchor not in _anchors_of(linked)):
+            dead.append(target)
+    assert not dead

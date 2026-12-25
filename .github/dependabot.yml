@@ -8,3 +8,14 @@ updates:
       interval: weekly
     commit-message:
       prefix: ci
+  # The Python tools CI runs (.github/requirements.txt), together in one PR. A newer ruff or
+  # flake8 must be set in .pre-commit-config.yaml too; a test fails until it is.
+  - package-ecosystem: pip
+    directory: /.github
+    schedule:
+      interval: monthly
+    groups:
+      python-tools:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

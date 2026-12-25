@@ -57,7 +57,6 @@ def _run_page_function(name, record, *, constants=(), each=False):
     page = _page()
     call = f"JSON.stringify({json.dumps(record)}.map((r) => {name}(r)))" if each else f"{name}({json.dumps(record)})"
     parts = [page[(start := page.index(f"const {c} = {{")):page.index("};", start) + 2] for c in constants]
-    parts += re.findall(r"const HEARTBEAT_STALE_SECS = \d+;", page)
     parts += [_function(page, f) for f in ("orDash", "fmtAge", name)]
     return _run_node("\n".join(parts) + f"\nprocess.stdout.write({call});")
 
@@ -153,30 +152,31 @@ def _widget_cell(function, record):
     ({"config_error": True, "carp_state": "BACKUP"}, "configuration error", "configuration error"),
     ({"mismatch": True, "mismatch_got": "192.0.2.77"}, "mismatch", "mismatch"),
     ({"bound_ip": "192.0.2.10"}, "held", "held"),
-    ({"bound_ip": "192.0.2.10", "hb_age": 600}, "held", "held"),
-    ({"bound_ip": "192.0.2.10", "hb_age": 36000}, "stalled", "stalled"),
-    ({"carp_state": "BACKUP", "hb_age": 36000}, "stalled", "stalled"),
+    ({"bound_ip": "192.0.2.10", "stalled": True}, "stalled", "stalled"),
+    ({"carp_state": "BACKUP", "stalled": True}, "stalled", "stalled"),
+    ({"carp_state": "BACKUP", "stalled": True, "hb_age": None}, "stalled", "stalled"),
     ({"carp_state": "BACKUP"}, "standby", "standby"),
+    ({"carp_state": "BACKUP", "hb_age": None}, "not held", "not held"),   # it has said nothing yet
     ({"carp_state": "MASTER"}, "not held", "not held"),
 ])
 def test_the_widget_and_the_page_judge_a_keeper_alike(state, page_text, widget_text):
-    record = {"running": True, "request": "192.0.2.10", **state}
+    record = {"running": True, "request": "192.0.2.10", "stalled": False, "hb_age": 5, **state}
     page_cell, widget_cell = _run_page_function("leaseCell", record), _widget_cell("_leaseSpan", record)
     for cell, text in ((page_cell, page_text), (widget_cell, widget_text)):
         shown = re.sub(r"<[^>]*>", "", cell)
         assert shown.split(":")[0] == text
 
 
-@pytest.mark.parametrize("hb_age, answered, mark", [
-    (30, True, "fa-check"),
-    (30, False, "fa-exclamation"),
-    (36000, True, None),       # its silence is the keeper's, not the gateway's
-    (36000, False, None),
+@pytest.mark.parametrize("stalled, answered, mark", [
+    (False, True, "fa-check"),
+    (False, False, "fa-exclamation"),
+    (True, True, None),       # its silence is the keeper's, not the gateway's
+    (True, False, None),
 ])
-def test_a_stalled_keeper_says_nothing_of_the_gateway(hb_age, answered, mark):
+def test_a_stalled_keeper_says_nothing_of_the_gateway(stalled, answered, mark):
     record = {"running": True, "request": "192.0.2.10", "bound_ip": "192.0.2.10", "carp_state": "MASTER",
-              "arp_nudge_interval": 900, "nudge_age": hb_age + 700, "arp_reply_age": hb_age + 700,
-              "arp_confirmed": answered, "hb_age": hb_age}
+              "arp_nudge_interval": 900, "nudge_age": 700, "arp_reply_age": 700,
+              "arp_confirmed": answered, "stalled": stalled}
     for cell in (_run_page_function("nudgeCell", record), _widget_cell("_arpReplyGlyph", record)):
         assert re.findall(r"fa-(?:check|exclamation)", cell) == ([mark] if mark else [])
 

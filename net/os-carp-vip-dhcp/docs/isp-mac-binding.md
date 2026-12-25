@@ -11,9 +11,9 @@ only **one MAC per port** (cable modems with MaxCPE=1, some fiber lines). That c
 [Lines that allow only one MAC per port](#lines-that-allow-only-one-mac-per-port-cable-maxcpe1).
 
 Since 1.19.0 the plugin has an option for this, **Send from the lease MAC while master**
-(experimental, see [The plugin option](#the-plugin-option-experimental)). Neither the option
-nor the older manual workaround has been tested with a real ISP that checks the MAC yet;
-both made traffic and failover work on a test bench.
+(experimental, see [The plugin option](#the-plugin-option-experimental)). One user has confirmed
+it on an Orange France line, failover included. The older manual workaround
+has been tested on a test bench, and one user ran it for a while on a cable line.
 
 ## What happens and why
 
@@ -86,8 +86,9 @@ so that there is never a second one.
   switch port, until the master's next frame, at most a second with CARP advertisements), and
   leave IPv6 off on the WAN unless you need it.
 - Use multicast CARP: leave the VIP's peer address empty. With the shared MAC a unicast
-  advertisement is addressed to the MAC it is sent from, so a switch does not forward it to
-  the other node, and both nodes become master.
+  advertisement is addressed to the MAC it is sent from, so a switch should not forward it to
+  the other node, and both nodes become master. This follows from how a switch works; we have
+  not tested it.
 - Check the network card on the WAN. Some Intel cards drop received frames that carry their
   own MAC as the source, see [below](#network-cards-that-drop-the-peers-advertisements).
 - Leave MAC learning on in the switch between the nodes and the modem. In one setup, turning
@@ -119,13 +120,12 @@ failover and failback with nothing to reset on the ISP side: only the switch rel
 shared MAC. The backup there sends nothing on the WAN but an occasional ARP for the
 gateway. The third report (a Spectrum cable line with a DOCSIS modem and MaxCPE=1, the
 single-IP setup, plugin 1.18.1) holds with the virtual MAC on both nodes: traffic, and
-failover when the master is taken down for an upgrade. After a modem power cycle, pings
+a restart of the modem. (Failover during upgrades was seen earlier, with the MAC swap script below.) After a modem power cycle, pings
 from the firewall and from a LAN client resumed as soon as the modem was back online, on
 the same lease. Clients that took minutes longer were waiting on the DNS resolver
 (Unbound) catching up with the WAN change, not on the line. A device with a different MAC
 gets nothing from that modem until it is restarted, the mark of one MAC per port. The MAC
-swap script below had also seemed to work there, but only because the master's frames
-happened to reach the modem first; that is timing, not something to rely on. While it
+swap script below had also seemed to work there, most likely because the master's frames happened to reach the modem first (not measured); that is timing, not something to rely on. While it
 starts, this modem hands out its own 30-second lease (192.168.100.10 from 192.168.100.1);
 since 1.18.4 the keeper ignores such a lease instead of following the VIP onto it (#132).
 
@@ -164,7 +164,8 @@ If it is the card, there are two ways out:
      that only one node is master.
   4. Make the setting permanent, for example as a `post-up` line for the port in
      `/etc/network/interfaces`, and repeat the check after a reboot of the host. `ethtool`
-     settings are normally lost in a reboot; we have not tested this step.
+     settings are normally lost in a reboot. With such a line the setting held through a
+     reboot of both hosts in the case below.
 
 This was found by @Fmt662 on a cable line with MaxCPE=1
 ([issue #142](https://github.com/toreamun/opnsense-plugins/issues/142)). With the X722 passed
@@ -176,8 +177,9 @@ the driver source, not a report.
 ## The plugin option (experimental)
 
 For a line that binds IP to MAC only (not for one MAC per port, see above). **Experimental**
-means: it works on the test bench, there is no report from a real line yet, it is off unless
-you turn it on, and we would like to hear what you see
+means: it works on the test bench and one user has confirmed it on a real line (Orange France,
+1.19.0, WAN on a VLAN in virtual machines, switched over with CARP maintenance mode), it is off
+unless you turn it on, and we would like to hear what you see
 ([issue #131](https://github.com/toreamun/opnsense-plugins/issues/131)).
 
 **What it does.** Turn on **Send from the lease MAC while master (experimental)** on the
@@ -251,7 +253,7 @@ own MAC; failover in both directions moved the rewrite with the role, also with 
 master's keeper killed; a keeper disabled on the master and applied, and the option turned
 off, removed it; and removing the package on the master removed it. A prototype of the same netgraph graph, in the
 design tests, also ran on a VLAN WAN. Not tested: physical NICs at gigabit speed, lagg,
-netmap IPS, OPNsense 26.1, a real ISP that checks the MAC, and how long the new master sends
+netmap IPS, OPNsense 26.1, and how long the new master sends
 from its own MAC after a failover, an Apply or an upgrade before its keeper has built the
 rewrite.
 

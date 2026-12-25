@@ -142,6 +142,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [Our errors can take down OPNsense's own pages](#our-errors-can-take-down-opnsenses-own-pages) | source | open |
 | [Core does not check every right for us](#core-does-not-check-every-right-for-us) | source | open |
 | [A keeper must be found by what it is, not by its pidfile](#a-keeper-must-be-found-by-what-it-is-not-by-its-pidfile) | bench | settled |
+| [A keeper's last heartbeat can be from another run](#a-keepers-last-heartbeat-can-be-from-another-run) | source | open |
 | [Packages and FreeBSD versions](#packages-and-freebsd-versions) | bench, source | open |
 | **Test bench** | | |
 | [A green run can prove nothing](#a-green-run-can-prove-nothing) | bench | settled |
@@ -1079,6 +1080,20 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Did**: one rule for this, in the shell and in Python (1.20.0).
 - **Where**: `src/etc/rc.d/carpvipdhcp`, `keeperconf.sh`; `test_rcd.py`, `test_pidfiles.py`.
 - **Certainty**: measured on the bench; the two keepers only in a simulation.
+
+### A keeper's last heartbeat can be from another run
+
+- **Seen**: the heartbeat file outlives a stop. After a restart where the new keeper could not
+  start its capture, the Status page and the widget would show the lease of the run before as
+  held, for up to ten minutes. A backup that never got going was shown as standby for good.
+- **Shows**: a reader of the file must know when the keeper started, and what no heartbeat means.
+- **Did**: from 1.21.0, not released yet, the banner and `status.py` both compare the heartbeat with
+  the start. The page and the widget show what `status.py` says instead of judging by age.
+- **Where**: `status.py:heartbeat_fields`, `CarpVipDhcpStatus.php:heartbeatProblem`;
+  `test_status.py`, `test_status_page.py`, `test_status_banner.php`.
+- **Certainty**: read in the source and shown in tests, not seen on a node.
+- **Open**: the release of the fix. When a keeper crashes and `daemon(8)` starts it again, the start
+  time stays the old one, so its last heartbeat still counts, for ten minutes at most.
 
 ### Packages and FreeBSD versions
 

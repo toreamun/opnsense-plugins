@@ -2,11 +2,13 @@
 # pylint: disable=missing-function-docstring
 import json
 import os
+import pathlib
 import time
 import types
 
 import pytest
 import status  # sys.path via conftest
+from keeperconf import keeper_id, run_file
 from leasekeeper import syscmd  # status runs commands through it
 
 
@@ -421,3 +423,49 @@ def test_read_keepers_vmac_egress(tmp_path, field, expected):
     conf = tmp_path / "keeper.conf"
     conf.write_text(f"request=100.64.4.7|iface=igb0|chaddr=aa{field}\n")
     assert status.read_keeper_statuses({}, {}, str(conf), str(tmp_path))[0]["vmac_egress"] is expected
+
+
+# ---- a heartbeat says how it is now, or it says nothing ----
+
+def _entry_with_heartbeat(tmp_path, *, started_ago, written_ago):
+    """The status of a running keeper that started and last wrote its heartbeat so many
+    seconds ago (None: it has written none; negative: in the future)."""
+    now = int(time.time())
+    conf = tmp_path / "keeper.conf"
+    conf.write_text("request=192.0.2.10|iface=vtnet0|vhid=1\n")
+    pidfile = pathlib.Path(run_file(keeper_id("192.0.2.10"), "pid", str(tmp_path)))
+    pidfile.write_text(f"{os.getpid()}\n", encoding="utf-8")
+    os.utime(pidfile, (now - started_ago, now - started_ago))
+    if written_ago is not None:
+        pathlib.Path(run_file(keeper_id("192.0.2.10"), "hb", str(tmp_path))).write_text(
+            f"{now - written_ago} bound=192.0.2.10 lease=1800 t1=900 t2=1575 src=server\n", encoding="utf-8")
+    return status.read_keeper_statuses({}, {}, str(conf), str(tmp_path))[0]
+
+
+@pytest.mark.parametrize("started_ago, written_ago, bound_ip, stalled", [
+    (3600, 30, "192.0.2.10", False),
+    (30, 30, "192.0.2.10", False),         # written in the second it started
+    (3600, 700, "192.0.2.10", True),       # it has stopped writing
+    (60, 120, None, False),                # the lease of the run before; this one has not written yet
+    (700, 800, None, True),                # and never did
+    (60, None, None, False),
+    (700, None, None, True),               # a keeper that never got going
+    (3600, -30, "192.0.2.10", False),      # the clock was set back a little
+    (-86400, -86400, "192.0.2.10", True),  # by a day: the keeper writes again at once, if it runs
+    (-86400, None, None, False),           # when it started is not known
+])
+def test_a_heartbeat_that_says_nothing_of_now_is_not_shown(tmp_path, started_ago, written_ago, bound_ip, stalled):
+    entry = _entry_with_heartbeat(tmp_path, started_ago=started_ago, written_ago=written_ago)
+    assert (entry["bound_ip"], entry["stalled"]) == (bound_ip, stalled)
+    assert (entry["hb_age"] is None) == (bound_ip is None)   # the page's sign that nothing was said
+
+
+@pytest.mark.parametrize("written_ago, stalled", [(30, False), (700, True)])
+def test_the_old_heartbeat_of_a_stopped_keeper_is_marked(tmp_path, written_ago, stalled):
+    # The page and the widget say "stopped", but would else report an ARP nudge without a reply.
+    conf = tmp_path / "keeper.conf"
+    conf.write_text("request=192.0.2.10|iface=vtnet0|vhid=1\n")
+    pathlib.Path(run_file(keeper_id("192.0.2.10"), "hb", str(tmp_path))).write_text(
+        f"{int(time.time()) - written_ago} bound=192.0.2.10\n", encoding="utf-8")
+    entry = status.read_keeper_statuses({}, {}, str(conf), str(tmp_path))[0]
+    assert (entry["running"], entry["stalled"]) == (False, stalled)

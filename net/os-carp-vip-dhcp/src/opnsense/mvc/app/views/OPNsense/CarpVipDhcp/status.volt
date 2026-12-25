@@ -40,16 +40,12 @@
         return (value === null || value === undefined || value === '') ? '-' : value;
     }
 
-    // Matches the health banner's staleness ceiling: a keeper rewrites its
-    // heartbeat every ~30s, so an age past this means a stalled/dead daemon.
-    const HEARTBEAT_STALE_SECS = 600;
-
-    function hbAgeCell(age) {
-        if (age === null || age === undefined) {
+    function hbAgeCell(k) {
+        if (k.hb_age === null || k.hb_age === undefined) {
             return '<span class="text-muted">-</span>';
         }
-        let cls = age > HEARTBEAT_STALE_SECS ? ' class="text-danger"' : '';
-        return '<span' + cls + '>' + fmtAge(age) + '</span>';
+        let cls = k.stalled ? ' class="text-danger"' : '';
+        return '<span' + cls + '>' + fmtAge(k.hb_age) + '</span>';
     }
 
     function vhidBadge(k) {
@@ -100,6 +96,12 @@
         if (k.running !== true) {
             return '<span class="label label-default">' + "{{ lang._('not held') }}" + '</span>';
         }
+        // A stalled keeper's last word is not the state now.
+        if (k.stalled) {
+            return '<span class="label label-danger" title="'
+                + "{{ lang._('The keeper has written no heartbeat for a long time; its last state is not shown.') }}"
+                + '">' + "{{ lang._('stalled') }}" + '</span>';
+        }
         // A configuration error stops all DHCP; the keeper's log says why.
         if (k.config_error === true) {
             return '<span class="label label-danger" title="'
@@ -117,9 +119,9 @@
             return '<span class="label label-warning">' + orDash(k.bound_ip) + '</span>';
         }
         // A CARP backup sends no DHCP and holds no lease of its own until it is
-        // promoted, so that is its normal state. Not holding is a fault anywhere
-        // else (master, INIT, a keeper without CARP).
-        if (k.carp_state === 'BACKUP') {
+        // promoted, so that is its normal state, once it has said that it runs. Not holding
+        // is a fault anywhere else (master, INIT, a keeper without CARP).
+        if (k.carp_state === 'BACKUP' && k.hb_age !== null) {
             return '<span class="label label-default" title="'
                 + "{{ lang._('A CARP backup sends no DHCP; it takes over the lease when promoted') }}"
                 + '">' + "{{ lang._('standby') }}" + '</span>';
@@ -161,8 +163,8 @@
         }
         // Reachability (only once nudged): a check when the gateway replied (age in
         // the tooltip); on a bound master whose replies have gone stale, a warning
-        // that the gateway may be dropping the nudge.
-        if (k.nudge_age != null) {
+        // that the gateway may be dropping the nudge. A stalled keeper hears no replies.
+        if (k.nudge_age != null && !k.stalled) {
             if (k.arp_confirmed === true) {
                 cell += ' <span class="text-success" title="'
                     + "{{ lang._('Gateway confirmed reachable — last ARP reply') }}"
@@ -245,7 +247,7 @@
         }
         // A stalled keeper's last word is not the state now: the CARP event hook or a
         // stop may have removed the rewrite since. Never show it as active.
-        if (k.hb_age > HEARTBEAT_STALE_SECS) {
+        if (k.stalled) {
             return line + '</small><small class="text-warning">'
                 + "{{ lang._('not known, the keeper has stalled') }}" + '</small>';
         }
@@ -288,7 +290,9 @@
         }
         if (data.keepers.length === 0) {
             return '<tr><td colspan="10" class="text-muted">'
-                + "{{ lang._('No keepers configured.') }}" + '</td></tr>';
+                + "{{ lang._('No keepers configured.') }}" + ' '
+                + "{{ lang._('If you added one: tick Enabled in it and press Apply, and check that this node has a CARP virtual IP with its address.') }}"
+                + '</td></tr>';
         }
         return '';
     }
@@ -332,7 +336,7 @@
                     + '<td>' + carpStateCell(k.carp_state) + '</td>'
                     + '<td>' + runningCell(k.running === true) + '</td>'
                     + '<td>' + leaseCell(k) + '</td>'
-                    + '<td>' + hbAgeCell(k.hb_age) + '</td>'
+                    + '<td>' + hbAgeCell(k) + '</td>'
                     + '<td>' + leaseTimeCell(k) + '</td>'
                     + '<td>' + nudgeCell(k) + '</td>'
                     + '<td>' + orDash(k.chaddr)
@@ -378,7 +382,7 @@
                 <tr>
                     <th>{{ lang._('CARP virtual IP') }}</th>
                     <th>{{ lang._('Interface') }}</th>
-                    <th>{{ lang._('Mode') }}</th>
+                    <th>{{ lang._('Lease policy') }}</th>
                     <th>{{ lang._('CARP status') }}</th>
                     <th>{{ lang._('Service') }}</th>
                     <th>{{ lang._('Lease') }}</th>
@@ -394,5 +398,9 @@
     <div class="col-md-12">
         {{ lang._('CARP demotion (this node)') }}: <strong id="carp_demotion">-</strong>
         &nbsp;&middot;&nbsp; {{ lang._('Plugin version') }}: <strong>{{ pluginVersion }}</strong>
+        <br>{{ lang._('Something not as expected?') }}
+        <a href="/ui/carpvipdhcp/log">{{ lang._('Keeper log') }}</a>
+        &nbsp;&middot;&nbsp;
+        <a href="https://github.com/toreamun/opnsense-plugins#if-it-does-not-work" target="_blank" rel="noopener noreferrer">{{ lang._('Troubleshooting') }}</a>
     </div>
 </div>

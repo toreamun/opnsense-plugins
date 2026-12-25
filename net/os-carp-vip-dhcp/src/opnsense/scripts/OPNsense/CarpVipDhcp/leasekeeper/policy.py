@@ -301,8 +301,8 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
         if not same_routability_class(self.target, got):
             LOG.error("%s: refusing to follow %s -> %s across the private/public boundary "
-                      "(possible spoofed ACK from %s)", phase, self.target, got,
-                      rx.server_id)
+                      "(from %s: the VIP has a placeholder of the wrong kind, or the ACK is spoofed)",
+                      phase, self.target, got, rx.server_id)
             return False
 
         leased_from = expected_server or self._dhcp.binding.server_id

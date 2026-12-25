@@ -33,9 +33,11 @@ use OPNsense\Core\Backend;
  */
 class DiagnosticsController extends ApiControllerBase
 {
+    use DeniesReadOnlyUser;
+
     /**
      * Return keeper status as a structured payload.
-     * @return array
+     * @return array<string, mixed>
      */
     public function statusAction()
     {
@@ -50,7 +52,7 @@ class DiagnosticsController extends ApiControllerBase
     /**
      * Return parsed daemon log records for a searchable/sortable bootgrid,
      * optionally filtered by level.
-     * @return array
+     * @return array<string, mixed>
      */
     public function logAction()
     {
@@ -84,13 +86,14 @@ class DiagnosticsController extends ApiControllerBase
 
     /**
      * Clear the keeper logs and their rotated files (POST-only, state-changing).
-     * @return array
+     * @return array<string, mixed>
      */
     public function clearLogAction()
     {
         if (!$this->request->isPost()) {
             return ['status' => 'failed'];
         }
+        $this->throwReadOnly();
         (new Backend())->configdRun('carpvipdhcp clear_log');
         return ['status' => 'ok'];
     }
@@ -100,7 +103,7 @@ class DiagnosticsController extends ApiControllerBase
      * Useful when troubleshooting a suspected stale gateway ARP entry: the
      * daemon fires within a second and the result shows up in the log page.
      * @param string $requestIp the keeper's request address (IPv4)
-     * @return array
+     * @return array<string, mixed>
      */
     public function nudgeAction($requestIp = '')
     {

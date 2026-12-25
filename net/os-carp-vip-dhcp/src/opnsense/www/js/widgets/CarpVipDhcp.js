@@ -27,6 +27,7 @@
 // API the plugin's Status page already polls; no widget-specific backend. The
 // cell classification mirrors the Status page (status.volt) in a simpler form
 // -- keep the two in sync when the health rules change.
+
 export default class CarpVipDhcp extends BaseTableWidget {
     constructor() {
         super();
@@ -58,6 +59,11 @@ export default class CarpVipDhcp extends BaseTableWidget {
             this.displayError(this.translations.error);
             return;
         }
+        if (this.showsError) {
+            // updateTable() removes only its own rows, so the message would stay above them.
+            $('#carpvipdhcp-widget-table').empty();
+            this.showsError = false;
+        }
         if (data.keepers.length === 0) {
             super.updateTable('carpvipdhcp-widget-table', [
                 [this._span(this.translations.none, 'text-muted'), ''],
@@ -69,6 +75,7 @@ export default class CarpVipDhcp extends BaseTableWidget {
     }
 
     displayError(message) {
+        this.showsError = true;
         $('#carpvipdhcp-widget-table').empty().append($('<div></div>').text(message));
     }
 
@@ -109,6 +116,10 @@ export default class CarpVipDhcp extends BaseTableWidget {
         if (!k.running) {
             return this._span(this.translations.stopped, 'text-danger');
         }
+        // A stalled keeper's last word is not the state now.
+        if (k.stalled) {
+            return this._span(this.translations.stalled, 'text-danger', this.translations.stalledtip);
+        }
         // A configuration error stops all DHCP, on a backup too: never show it as standby.
         if (k.config_error) {
             return this._span(this.translations.configerror, 'text-danger', this.translations.configerrortip);
@@ -120,13 +131,13 @@ export default class CarpVipDhcp extends BaseTableWidget {
             return this._span(this.translations.held, 'text-success');
         }
         // Not holding the lease. A CARP backup is passive (no DHCP, no lease of its
-        // own until promoted), so that is its normal state: shown as standby,
-        // neutral. Everything else (master, INIT, a non-CARP sole keeper, an unknown
-        // state) is warned: only a confirmed BACKUP is silenced. Note this reads the
-        // live ifconfig carp_state, not the heartbeat master= token the status banner
-        // and CARP hook gate on, so it warns on transitional/unknown states those
-        // positive gates do not.
-        if (k.carp_state === 'BACKUP') {
+        // own until promoted), so that is its normal state: shown as standby, neutral,
+        // once it has said that it runs. Everything else (master, INIT, a non-CARP sole
+        // keeper, an unknown state) is warned: only a confirmed BACKUP is silenced. Note
+        // this reads the live ifconfig carp_state, not the heartbeat master= token the
+        // status banner and CARP hook gate on, so it warns on transitional/unknown states
+        // those positive gates do not.
+        if (k.carp_state === 'BACKUP' && k.hb_age !== null) {
             return this._span(this.translations.standby, 'text-muted', this.translations.standbytip);
         }
         return this._span(this.translations.notheld, 'text-warning');
@@ -151,6 +162,9 @@ export default class CarpVipDhcp extends BaseTableWidget {
     _arpReplyGlyph(k) {
         if (!k.arp_nudge_interval || k.nudge_age === null || k.nudge_age === undefined) {
             return '';
+        }
+        if (k.stalled) {
+            return '';   // a stalled keeper hears no replies
         }
         if (k.arp_confirmed === true) {
             return ' <i class="fa fa-check text-success" title="'

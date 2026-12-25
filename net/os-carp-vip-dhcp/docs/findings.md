@@ -139,12 +139,15 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [A backup can reach the internet through a CARP VIP](#a-backup-can-reach-the-internet-through-a-carp-vip) | production, bench | settled |
 | **OPNsense, configd and packages** | | |
 | [Saving on the master changes nothing on the backup](#saving-on-the-master-changes-nothing-on-the-backup) | field, source | settled |
+| [Syncing the virtual IPs overwrites the address on the other node](#syncing-the-virtual-ips-overwrites-the-address-on-the-other-node) | source | settled |
 | [Config sync does not migrate settings](#config-sync-does-not-migrate-settings) | source | open |
 | [One invalid value stops every keeper's migration](#one-invalid-value-stops-every-keepers-migration) | source | settled |
 | [What configd does and does not do](#what-configd-does-and-does-not-do) | bench, source | settled |
 | [What a follow has to do besides moving the address](#what-a-follow-has-to-do-besides-moving-the-address) | bench, production, source | open |
 | [Our errors can take down OPNsense's own pages](#our-errors-can-take-down-opnsenses-own-pages) | source | open |
+| [Core does not check every right for us](#core-does-not-check-every-right-for-us) | source | open |
 | [A keeper must be found by what it is, not by its pidfile](#a-keeper-must-be-found-by-what-it-is-not-by-its-pidfile) | bench | settled |
+| [A keeper's last heartbeat can be from another run](#a-keepers-last-heartbeat-can-be-from-another-run) | source | open |
 | [Packages and FreeBSD versions](#packages-and-freebsd-versions) | bench | settled |
 | **Test bench** | | |
 | [A green run can prove nothing](#a-green-run-can-prove-nothing) | bench | settled |
@@ -1047,17 +1050,30 @@ and that no address has slipped in. It cannot check that the text is still true.
   fetches the list of services before it syncs. The cron job fetches it afterwards. Shown with
   OPNsense's own code in three versions, with configd replaced by a recorder; not with two nodes.
 
+### Syncing the virtual IPs overwrites the address on the other node
+
+- **Seen**: our own documents said both that the CARP VIP is synced and that it is not.
+- **Shows**: OPNsense can do either. With **Virtual IPs** ticked it copies every CARP VIP, with
+  address, mask and password, and adds 100 to the skew (254 at most). It finds the VIP to replace by interface
+  and VHID, so an old address on the sending node replaces a newer one that the other node has a
+  lease on. **No XMLRPC Sync** on the VIP keeps it out, but only when set on both nodes: with it
+  on the sender alone, the VIP is deleted on the other node.
+- **Did**: one answer in the documents: keep the followed VIP out of the sync.
+- **Where**: OPNsense's `rc.filter_synchronize` and its XMLRPC receiver; [single-IP guide,
+  6.3](single-ip-wan-carp.md#sync-vips).
+- **Certainty**: read in OPNsense's source (26.1.3 and the development version), not tried on a pair.
+
 ### Config sync does not migrate settings
 
 - **Seen**: OPNsense migrates a plugin's settings when the package is installed, not after a sync.
 - **Shows**: a node on the new version can get settings in the old form from its peer. Before the
   latest fix, one harmless save there could reset the lease policy and client identifier of every
   keeper.
-- **Did**: upgrade both nodes before you save or sync. In work, not released: the model reads the
-  old form each time it loads.
-- **Where**: `LegacyKeeperFields.php`.
+- **Did**: upgrade both nodes before you save or sync. From 1.21.0, not released yet, the model
+  reads the old form each time it loads.
+- **Where**: `LegacyKeeperFields.php`; `test_legacy_fields.php`, `test_migration.php`.
 - **Certainty**: shown with OPNsense's own code, not with a real sync.
-- **Open**: the fix is not released.
+- **Open**: the release of the fix.
 
 ### One invalid value stops every keeper's migration
 
@@ -1120,10 +1136,28 @@ and that no address has slipped in. It cannot check that the text is still true.
   An exception in ours stops the whole list, OPNsense's own entries included.
 - **Shows**: these two places must catch everything. Classes can be missing for a moment during an
   upgrade.
-- **Did**: the service list is guarded in 1.20.0. The status banner is in work.
-- **Where**: `src/etc/inc/plugins.inc.d/carpvipdhcp.inc`; `test_services.php`.
+- **Did**: the service list is guarded in 1.20.0, the status banner from 1.21.0, not released yet.
+- **Where**: `src/etc/inc/plugins.inc.d/carpvipdhcp.inc`, `CarpVipDhcpStatus.php`;
+  `test_services.php`, `test_status_banner.php`.
 - **Certainty**: shown in PHP, never seen on a node.
-- **Open**: the guard on the status banner is not released.
+- **Open**: the release of the guard on the banner.
+
+### Core does not check every right for us
+
+- **Seen**: two cases, both found by reading the code. A user whose access is read-only could clear
+  the logs and press Apply: OPNsense 26.1.3 checks that right only for its own settings, and our
+  other controllers did not. And a user who may not edit aliases could name an existing Host alias
+  in a keeper; the alias sync, which runs as root, then overwrote it.
+- **Shows**: what a page starts as root must be judged by what it does, not by who may open the
+  page. The right to use the plugin is not the right to change the rest of the firewall.
+- **Did**: from 1.21.0, not released yet: our controllers check the read-only right themselves,
+  until every supported release does it. Naming an alias that the plugin did not make, or enabling
+  a keeper that does, takes the privilege *Firewall: Alias: Edit*. Other settings of a keeper that
+  already has one can still be saved.
+- **Where**: `DeniesReadOnlyUser.php`, `SettingsController.php:aliasRefusal`, `SyncedAlias.php`;
+  `test_read_only.php`, `test_alias_right.php`.
+- **Certainty**: tested with OPNsense's own access control in three versions, not in a browser.
+- **Open**: the release of the fix.
 
 ### A keeper must be found by what it is, not by its pidfile
 
@@ -1136,6 +1170,20 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Did**: one rule for this, in the shell and in Python (1.20.0).
 - **Where**: `src/etc/rc.d/carpvipdhcp`, `keeperconf.sh`; `test_rcd.py`, `test_pidfiles.py`.
 - **Certainty**: measured on the bench; the two keepers only in a simulation.
+
+### A keeper's last heartbeat can be from another run
+
+- **Seen**: the heartbeat file outlives a stop. After a restart where the new keeper could not
+  start its capture, the Status page and the widget would show the lease of the run before as
+  held, for up to ten minutes. A backup that never got going was shown as standby for good.
+- **Shows**: a reader of the file must know when the keeper started, and what no heartbeat means.
+- **Did**: from 1.21.0, not released yet, the banner and `status.py` both compare the heartbeat with
+  the start. The page and the widget show what `status.py` says instead of judging by age.
+- **Where**: `status.py:heartbeat_fields`, `CarpVipDhcpStatus.php:heartbeatProblem`;
+  `test_status.py`, `test_status_page.py`, `test_status_banner.php`.
+- **Certainty**: read in the source and shown in tests, not seen on a node.
+- **Open**: the release of the fix. When a keeper crashes and `daemon(8)` starts it again, the start
+  time stays the old one, so its last heartbeat still counts, for ten minutes at most.
 
 ### Packages and FreeBSD versions
 

@@ -82,5 +82,16 @@ $r = LegacyKeeperFields::identity('sagem', '', "option-90 01\n");
 check($r['sendOptions'] === "dhcp-class-identifier \"sagem\"\noption-90 01", 'existing Send Options kept');
 check(LegacyKeeperFields::identity('', '', '')['sendOptions'] === '', 'nothing to migrate: no Send Options');
 
+/* ---- the encoded form: the same bytes, also for a text Send Options cannot hold ---- */
+$encoded = fn(...$fields) => LegacyKeeperFields::identity(...$fields)['sendOptionsEncoded'];
+check($encoded('sagem', 'mac', "option-90 01\n") === '60:736167656d,90:01', 'the vendor class, then the options set');
+check($encoded('', 'a@b', '') === '61:614062', 'a client-id outside what Send Options takes');
+check($encoded('', '', '') === '', 'no options, no bytes');
+check($encoded('sagem', '', 'no-such-option 1') === '', 'options that cannot be read: not half of them');
+check($encoded('sagem', '', 'no-such-option 1', '90:01') === '60:736167656d,90:01', 'bytes stored with the options');
+check($encoded('', '', 'no-such-option 1', '90:01') === '90:01', 'only the stored bytes');
+check($encoded('', str_repeat('a', 255), '') === '61:' . str_repeat('61', 255), 'the longest option');
+check($encoded('', str_repeat('a', 256), '') === '', 'too long for one option');
+
 echo "$checks checks, $failures failed\n";
 exit($failures === 0 ? 0 : 1);

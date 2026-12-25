@@ -41,10 +41,12 @@ SEAMS = {
         # Rendered where +TARGETS puts it; every reader names that same path.
         re.compile(r"/usr/local/etc/carpvipdhcp/keeper\.conf"),
         {"src/opnsense/service/templates/OPNsense/CarpVipDhcp/+TARGETS": 1,
-         f"{_SCRIPTS}/keeperconf.py": 1, f"{_SCRIPTS}/follow_update.php": 1,
+         f"{_SCRIPTS}/keeperconf.py": 1,
+         "src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/FollowUpdate.php": 1,
          "src/opnsense/mvc/app/library/OPNsense/System/Status/CarpVipDhcpStatus.php": 1,
          "src/etc/rc.d/carpvipdhcp": 1, "src/etc/rc.carp_service_status.d/carpvipdhcp": 1},
-        "+TARGETS, keeperconf.KEEPER_CONF, follow_update.php, CarpVipDhcpStatus::KEEPER_CONF, rc.d, CARP status hook"),
+        ("+TARGETS, keeperconf.KEEPER_CONF, FollowUpdate::KEEPER_CONF, CarpVipDhcpStatus::KEEPER_CONF, "
+         "rc.d, CARP status hook")),
     "process liveness probe": (
         # kill(pid, 0) in Python; in the shell, the digit check of a pid read from a
         # pidfile, or kill -0 straight on a command substitution (rc.d's check of a

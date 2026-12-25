@@ -75,15 +75,57 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer
-      - run: composer global require squizlabs/php_codesniffer
+      - run: composer global require squizlabs/php_codesniffer:4.0.4
       - name: PSR-12
-        run: $(composer global config bin-dir --absolute)/phpcs --standard=PSR12 net/*/src/opnsense/mvc
+        run: $(composer global config bin-dir --absolute)/phpcs --standard=PSR12 --extensions=php,inc net/*/src
       - name: php -l (syntax)
         run: find net \( -name '*.php' -o -name '*.inc' \) -print0 | xargs -0 -n1 php -l
       # Plain PHP classes (DHCP option syntax and bytes, the field migration); no
       # OPNsense needed.
       - name: php tests
         run: for t in net/os-carp-vip-dhcp/tests/php/test_*.php; do php "$t" || exit 1; done
+
+  php-core:
+    name: On OPNsense ${{ matrix.core }}
+    runs-on: ubuntu-latest
+    # The model and the settings API on OPNsense's own code: the oldest supported release and
+    # the newest of each series, with the PHP it ships (tests/test_php_target.py).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {core: '26.1.3', php: '8.3'}
+          - {core: '26.1.11', php: '8.3'}
+          - {core: '26.7.11', php: '8.5'}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: opnsense/core
+          ref: ${{ matrix.core }}
+          path: opnsense-core
+          sparse-checkout: |
+            src/opnsense/mvc
+            src/opnsense/service/modules
+            src/etc/inc
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan:2.4.1
+      - name: PHPStan
+        run: phpstan analyse --no-progress --memory-limit=1G
+      - name: php tests on OPNsense core
+        env:
+          OPNSENSE_CORE: ${{ github.workspace }}/opnsense-core
+        run: for t in net/os-carp-vip-dhcp/tests/php/core/test_*.php; do php "$t" || exit 1; done
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: '.python-version'
+      - run: pip install -r .github/requirements.txt
+      - name: keeper.conf template on OPNsense core
+        env:
+          OPNSENSE_CORE: ${{ github.workspace }}/opnsense-core
+        run: pytest -q net/os-carp-vip-dhcp/tests/test_keeper_conf_template.py
 
   shell:
     name: Shell (shellcheck)

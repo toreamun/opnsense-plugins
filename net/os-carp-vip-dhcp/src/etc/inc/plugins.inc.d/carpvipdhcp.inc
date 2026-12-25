@@ -4,8 +4,10 @@
  * Register each enabled keeper as a system service so they show up individually
  * in the Services overview and can be (re)started from the GUI / pluginctl.
  * One entry per keeper (like OpenVPN instances), each with its own pidfile/id.
+ *
+ * @return list<array<string, mixed>>
  */
-function carpvipdhcp_services()
+function carpvipdhcp_services(): array
 {
     // Core calls this without a try, so anything thrown here would take down the list of
     // every service. \Throwable: a class that cannot be loaded (its file is missing in the
@@ -18,8 +20,12 @@ function carpvipdhcp_services()
     }
 }
 
-/** The rows of carpvipdhcp_services(), one per enabled keeper. */
-function carpvipdhcp_keeper_services()
+/**
+ * The rows of carpvipdhcp_services(), one per enabled keeper.
+ *
+ * @return list<array<string, mixed>>
+ */
+function carpvipdhcp_keeper_services(): array
 {
     $services = [];
     $model = new \OPNsense\CarpVipDhcp\CarpVipDhcp();
@@ -75,8 +81,10 @@ function carpvipdhcp_keeper_services()
  * The CARP virtual IPs themselves are intentionally NOT synced (advskew differs
  * per node); with follow mode each node also updates its own VIP independently
  * and converges on the shared lease, so the synced carpVip matches.
+ *
+ * @return list<array<string, mixed>>
  */
-function carpvipdhcp_xmlrpc_sync()
+function carpvipdhcp_xmlrpc_sync(): array
 {
     return [[
         'description' => gettext('CARP-VIP DHCP lease keepers'),

@@ -382,7 +382,7 @@ def test_backup_egress_rejects_own_ip_gateway(lk, monkeypatch, caplog):
     with caplog.at_level("WARNING", logger="lease-keeper"):
         rec.reconcile_backup_egress(False)
     assert "0.0.0.0/1" not in fake.routes
-    assert any("own address" in r.getMessage() for r in caplog.records)
+    assert any("own address, or a CARP VIP it is master of" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.parametrize("fields, own", [

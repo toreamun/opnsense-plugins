@@ -29,6 +29,9 @@ namespace OPNsense\CarpVipDhcp;
  */
 class LogController extends \OPNsense\Base\IndexController
 {
+    /**
+     * @return void
+     */
     public function indexAction()
     {
         $this->view->pick('OPNsense/CarpVipDhcp/log');

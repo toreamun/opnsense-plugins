@@ -76,8 +76,10 @@ class DhcpOptions
      * src/opnsense/mvc/app/models/OPNsense/Interfaces/FieldTypes/Dhcp4SendOptionsField.php
      * at commit 05a5ab8f83a697cca893554e8ebd2c65764271e8, which lists the options
      * of FreeBSD dhclient (sbin/dhclient/tables.c).
+     *
+     * @var array<string, array{int, string}>
      */
-    private static $optionsByName = [
+    private static array $optionsByName = [
         'subnet-mask' => [1, 'I'],
         'time-offset' => [2, 'l'],
         'routers' => [3, 'IA'],
@@ -338,8 +340,11 @@ class DhcpOptions
      * Parse Send Options text. $extraRefusedCodes maps more codes to the reason they
      * are refused (options another field of the keeper sets). Returns
      * ['options' => [[code, bytes], ...] in the order given, 'errors' => [message, ...]].
+     *
+     * @param array<int, string> $extraRefusedCodes
+     * @return array{options: list<array{int, string}>, errors: list<string>}
      */
-    public static function parseSendOptions($text, array $extraRefusedCodes = [])
+    public static function parseSendOptions(string $text, array $extraRefusedCodes = []): array
     {
         $options = [];
         $errors = [];
@@ -378,8 +383,10 @@ class DhcpOptions
     /**
      * Parse Request Options text: one option name per line. Returns
      * ['codes' => [code, ...] in the order given without duplicates, 'errors' => [...]].
+     *
+     * @return array{codes: list<int>, errors: list<string>}
      */
-    public static function parseRequestOptions($text)
+    public static function parseRequestOptions(string $text): array
     {
         $codes = [];
         $errors = [];
@@ -400,8 +407,12 @@ class DhcpOptions
         return ['codes' => $codes, 'errors' => $errors];
     }
 
-    /** keeper.conf form of parsed send options: "code:hex,code:hex" (lowercase hex). */
-    public static function encodeSendOptions(array $options)
+    /**
+     * keeper.conf form of parsed send options: "code:hex,code:hex" (lowercase hex).
+     *
+     * @param list<array{int, string}> $options
+     */
+    public static function encodeSendOptions(array $options): string
     {
         $fields = [];
         foreach ($options as $option) {
@@ -410,23 +421,31 @@ class DhcpOptions
         return implode(',', $fields);
     }
 
-    /** keeper.conf form of parsed request options: "code,code". */
-    public static function encodeRequestOptions(array $codes)
+    /**
+     * keeper.conf form of parsed request options: "code,code".
+     *
+     * @param list<int> $codes
+     */
+    public static function encodeRequestOptions(array $codes): string
     {
         return implode(',', $codes);
     }
 
     /** The option code for a name, or null when the name is unknown. */
-    public static function code($name)
+    public static function code(string $name): ?int
     {
         return isset(self::$optionsByName[$name]) ? self::$optionsByName[$name][0] : null;
     }
 
-    /** Trimmed, non-empty lines (any of \r\n, \n, \r ends a line). */
-    private static function lines($text)
+    /**
+     * Trimmed, non-empty lines (any of \r\n, \n, \r ends a line).
+     *
+     * @return list<string>
+     */
+    private static function lines(string $text): array
     {
         $out = [];
-        foreach (preg_split('/\r\n|\r|\n/', (string)$text) as $line) {
+        foreach (preg_split('/\r\n|\r|\n/', $text) as $line) {
             $line = trim($line);
             if ($line !== '') {
                 $out[] = $line;
@@ -436,7 +455,7 @@ class DhcpOptions
     }
 
     /** The message for a name that is not in the option table. */
-    private static function unknownNameError($name)
+    private static function unknownNameError(string $name): string
     {
         return sprintf("Unknown option name '%s'. Use the names from the interface page, or option-N.", $name);
     }
@@ -445,8 +464,10 @@ class DhcpOptions
      * [bytes, null] for one option value, or [null, message]. Text is one pair of
      * double quotes around allowed characters; a format-X option also takes
      * colon-separated hex. Other formats are refused.
+     *
+     * @return array{string, null}|array{null, string}
      */
-    private static function parseValueBytes($name, $code, $format, $value)
+    private static function parseValueBytes(string $name, int $code, string $format, string $value): array
     {
         if ($format !== 't' && $format !== 'X') {
             return [null, sprintf("Option '%s' (format %s) is not supported in Send Options yet.", $name, $format)];

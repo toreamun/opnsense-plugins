@@ -47,10 +47,10 @@ def _pre_commit_rev(repo, hook):
 
 
 def test_ci_installs_its_python_tools_at_pinned_versions():
-    assert set(_pins()) == {"flake8", "pylint", "pyright", "pytest", "ruff"}
+    assert set(_pins()) == {"flake8", "jinja2", "pylint", "pyright", "pytest", "ruff"}
     workflow = _uncommented(_read(".github", "workflows", "lint.yml"))
     jobs = [job for job in re.split(r"^  (?=\w)", workflow, flags=re.MULTILINE) if "setup-python@" in job]
-    assert len(jobs) == 3
+    assert len(jobs) == 4
     for job in jobs:
         assert re.findall(r"\bpip install\b.*", job) == ["pip install -r .github/requirements.txt"], job
 

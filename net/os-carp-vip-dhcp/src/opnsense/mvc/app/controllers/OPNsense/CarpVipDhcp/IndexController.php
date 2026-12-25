@@ -29,6 +29,9 @@ namespace OPNsense\CarpVipDhcp;
  */
 class IndexController extends \OPNsense\Base\IndexController
 {
+    /**
+     * @return void
+     */
     public function indexAction()
     {
         $this->view->formDialogKeeper = $this->getForm('dialogKeeper');

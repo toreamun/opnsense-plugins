@@ -13,6 +13,8 @@ SRC = PLUGIN / "src"
 RFC_MATRIX = (PLUGIN / "docs" / "rfc-matrix.md").read_text(encoding="utf-8")
 FINDINGS = (PLUGIN / "docs" / "findings.md").read_text(encoding="utf-8")
 DUTY_MATRIX = (PLUGIN.parent.parent / "REVIEW-MATRIX.md").read_text(encoding="utf-8")
+README = PLUGIN.parent.parent / "README.md"
+STATUS_PAGE = SRC / "opnsense/mvc/app/views/OPNsense/CarpVipDhcp/status.volt"
 
 # `file:name`. The .c files are dhclient's, cited by line at a fixed tag.
 _REFERENCE = re.compile(r"`([A-Za-z_]+\.(?:py|php|xml)|keeper\.conf):([\w-]+)`")
@@ -167,3 +169,52 @@ def test_the_findings_hold_no_address_of_a_user():
     assert not set(_IPV4.findall(FINDINGS)) - _PUBLIC_KNOWLEDGE
     assert not _MAC.findall(FINDINGS)
     assert not _IPV6.findall(FINDINGS)
+
+
+def _anchors(path):
+    text = path.read_text(encoding="utf-8")
+    headings = re.findall(r"^#+ (.+)$", text, re.MULTILINE)
+    return {_anchor(heading) for heading in headings} | set(re.findall(r'<a id="([\w-]+)"', text))
+
+
+def test_the_status_page_links_to_a_part_of_the_readme_that_exists():
+    linked = re.findall(r'href="https://github\.com/toreamun/opnsense-plugins#([\w-]+)"',
+                        STATUS_PAGE.read_text(encoding="utf-8"))
+    assert linked == ["if-it-does-not-work"]
+    assert set(linked) <= _anchors(README)
+
+
+def test_every_link_from_the_readme_into_the_repository_leads_somewhere():
+    links = re.findall(r"\]\((?!https?:)([^)#\s]*)(?:#([\w-]+))?\)", README.read_text(encoding="utf-8"))
+    assert links
+    dead = []
+    for name, anchor in links:
+        path = README.parent / name if name else README
+        if not path.exists() or (anchor and anchor not in _anchors(path)):
+            dead.append(f"{name}#{anchor}")
+
+    assert not dead
+
+
+# ---- links between the documents ----
+
+_DOCUMENTS = (README, *sorted((PLUGIN / "docs").glob("*.md")))
+_CODE_BLOCK = re.compile(r"^ *```.*?^ *```", re.MULTILINE | re.DOTALL)
+
+
+def _anchors_of(document):
+    text = _CODE_BLOCK.sub("", document.read_text(encoding="utf-8"))
+    headings = re.findall(r"^#+ (.+)$", text, re.MULTILINE)
+    return {_anchor(re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", heading)) for heading in headings} \
+        | set(re.findall(r'<a id="([^"]+)"', text))
+
+
+@pytest.mark.parametrize("document", _DOCUMENTS, ids=lambda path: path.name)
+def test_every_link_to_our_own_documents_leads_somewhere(document):
+    dead = []
+    for target in re.findall(r"\]\((?!https?:)([^)\s]+)\)", document.read_text(encoding="utf-8")):
+        path, _, anchor = target.partition("#")
+        linked = (document.parent / path).resolve() if path else document
+        if not linked.exists() or (anchor and anchor not in _anchors_of(linked)):
+            dead.append(target)
+    assert not dead

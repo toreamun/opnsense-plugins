@@ -37,6 +37,8 @@ use OPNsense\Core\Backend;
  */
 class ServiceController extends ApiMutableServiceControllerBase
 {
+    use DeniesReadOnlyUser;
+
     protected static $internalServiceClass = '\OPNsense\CarpVipDhcp\CarpVipDhcp';
     protected static $internalServiceTemplate = 'OPNsense/CarpVipDhcp';
     protected static $internalServiceName = 'carpvipdhcp';
@@ -44,9 +46,14 @@ class ServiceController extends ApiMutableServiceControllerBase
     /**
      * Reconfigure as usual, then create/refresh the firewall aliases that mirror
      * each keeper's VIP address, so rules pointed at them are ready to use.
+     * @return array<string, mixed>
      */
     public function reconfigureAction()
     {
+        if ($this->request->isPost()) {
+            // The aliases are saved in the configuration, by a script that does not know the user.
+            $this->throwReadOnly();
+        }
         $response = parent::reconfigureAction();
         // Also when the answer is "failed": one keeper that did not start fails the whole
         // reconfigure, and the others run. Not on a GET, which changes nothing.

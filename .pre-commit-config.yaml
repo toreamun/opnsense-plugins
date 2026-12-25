@@ -8,9 +8,9 @@ repos:
       - id: check-yaml
       - id: mixed-line-ending
   - repo: https://github.com/pycqa/flake8
-    rev: 7.1.1
+    rev: 7.5.0
     hooks:
-      - id: flake8            # PEP 8 + pyflakes (F-codes) via setup.cfg
+      - id: flake8            # PEP 8 + pyflakes (F-codes) via setup.cfg (same version as CI)
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.8
     hooks:

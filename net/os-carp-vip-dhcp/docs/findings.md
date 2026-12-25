@@ -164,10 +164,13 @@ and that no address has slipped in. It cannot check that the text is still true.
   | 1 December | 1.19.0 | REBIND unanswered. After a restart INIT-REBOOT unanswered (twice) and the first two DISCOVERs too; bound 27 s after the start |
   | 17 December | 1.19.1 | the first T1 of a fresh lease: RENEW unanswered three times, then REBIND too, while the gateway answered every ARP request |
   | 19 December | 1.19.1 | after 34 hours of silence the keeper gave up the lease, 40 minutes after its T2; DISCOVER was answered in 0.2 s, and the user noticed nothing. The log posted masks the address |
+  | 25 December | an older one, then 1.21.0-rc.1 | REBIND unanswered on the master up to the upgrade (15:42:02). Eight seconds later the upgraded backup, now the master, had the same address, and the upgraded first node at 15:44:05. The log posted does not show which request was answered, or the older version |
 
 - **Shows**: no answer to a broadcast REQUEST for the address in use reaches the keeper on this
   line, even when all else is well. It does answer DISCOVER, normally at once, but not always the
-  first one. So one unanswered DISCOVER proves nothing either.
+  first one. So one unanswered DISCOVER proves nothing either. On 25 December the unanswered and
+  the answered request were seconds apart, so the line and the server worked: it is the kind of
+  request that matters.
 - **Did**:
   - 1.19.1: the ARP nudge also runs during REBIND. It was the user's own capture that showed it
     did not.
@@ -187,8 +190,10 @@ and that no address has slipped in. It cannot check that the text is still true.
   lease may already have run out. The logs do not show when it was obtained. On the bench, a
   server that drops broadcast REQUESTs gives the same pattern, and a direct RENEW cures it. That
   does not prove that Orange is such a server.
-- **Open**: whether Orange answers a direct RENEW. The user was asked to try 1.21.0-rc.1 on
-  25 December 2026.
+- **Open**: whether Orange answers a direct RENEW. The user runs 1.21.0-rc.1 on both nodes since
+  25 December 2026, and none has been sent there yet: a keeper that has just started holds no
+  lease, so its first failover binds anew (BOUND) and does not renew. The next failover renews, or
+  T1, 20 to 24 hours after the lease was given.
 
 ### Other ISPs do answer a broadcast renewal
 

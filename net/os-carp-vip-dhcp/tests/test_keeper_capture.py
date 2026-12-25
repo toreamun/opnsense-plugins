@@ -2,6 +2,7 @@
 # pylint: disable=protected-access, missing-function-docstring
 import types
 
+import pytest
 from keeper_helpers import _keeper, _nudge_keeper
 
 
@@ -42,16 +43,6 @@ def test_promisc_honoured_when_nudge_enabled(lk):
     assert keeper._capture.promisc is True
 
 
-def test_promisc_ignored_when_nudge_disabled(lk, caplog):
-    # Promiscuous capture only serves the ARP nudge reply; with the nudge disabled it is
-    # ignored rather than needlessly receiving all segment traffic, so a stale promisc flag
-    # (hidden in the GUI when the nudge is 0) has no runtime effect.
-    with caplog.at_level("INFO", logger="lease-keeper"):
-        keeper = _keeper(lk, arp_listen_promisc=True, arp_nudge_interval=0)
-    assert keeper._capture.promisc is False
-    assert any("ARP nudge is disabled" in r.getMessage() for r in caplog.records)
-
-
 def test_ensure_capture_logs_when_restart_fails(lk, monkeypatch, caplog):
     # A restart that does not take must not read as success (the "(re)starting"
     # warning precedes it): the persistent-failure ERROR makes it explicit.
@@ -61,3 +52,19 @@ def test_ensure_capture_logs_when_restart_fails(lk, monkeypatch, caplog):
     with caplog.at_level("ERROR", logger="lease-keeper"):
         keeper._ensure_capture()
     assert any("capture restart failed" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("master, frames", [(True, ["start", "nudge"]), (False, ["start"])])
+def test_a_capture_that_dies_between_renewals_is_restarted_in_the_upkeep(lk, monkeypatch, master, frames):
+    # An interface that is removed and made again ends the capture, and the next DHCP send can
+    # be hours away: until then no nudge gets out, and a node demoted while it waits for T1
+    # does not hear the new master.
+    keeper = _nudge_keeper(lk, arp_nudge_interval=30, vhid=254, default_route_mode="off")
+    monkeypatch.setattr(lk.time, "sleep", lambda *_a: None)
+    done = []
+    monkeypatch.setattr(keeper._capture, "is_alive", lambda: "start" in done)
+    monkeypatch.setattr(keeper._capture, "start", lambda: done.append("start") or True)
+    monkeypatch.setattr(keeper._capture, "send_arp_request", lambda *_a: done.append("nudge"))
+
+    keeper._maintenance_tick(master=master)
+    assert done == frames

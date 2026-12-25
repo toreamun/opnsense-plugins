@@ -106,7 +106,7 @@ def test_observed_peer_ack_records_change_and_wakes(lk, tmp_path):
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
     assert keeper._follow_policy._observed_peer_ack is not None
     assert keeper._follow_policy._observed_peer_ack.yiaddr == "100.64.4.60"
-    assert keeper._dhcp._rx is None          # the first-party slot is untouched
+    assert not keeper._dhcp._replies        # no reply for the first-party exchange
     assert _woken(keeper)       # ...and the maintain-loop sleep is woken at once
 
 
@@ -140,7 +140,7 @@ def test_own_xid_reply_uses_first_party_path(lk, tmp_path):
                                       [("message-type", lk.ACK), ("server_id", "100.64.4.1"), "end"],
                                       yiaddr="100.64.4.60"))
     assert keeper._follow_policy._observed_peer_ack is None  # not the observed path
-    assert keeper._dhcp._rx is not None and keeper._dhcp._rx.yiaddr == "100.64.4.60"
+    assert [rx.yiaddr for rx in keeper._dhcp._replies] == ["100.64.4.60"]
 
 
 def test_observed_latest_wins(lk, tmp_path):
@@ -182,6 +182,35 @@ def test_process_observed_rejects_wrong_server(lk, tmp_path):
     keeper._follow_policy._observed_peer_ack = _ack(lk, "100.64.4.60", server="100.64.4.9")  # not our server
     keeper._follow_policy.process_peer_ack()
     assert keeper.fired == []          # same hardening as a first-party ACK
+
+
+@pytest.mark.real_time   # waits for a real wake-up, within a second
+@pytest.mark.parametrize("master, acquired_at, fired", [
+    (False, None, ["100.64.4.60"]),     # backup since before its lease could be renewed
+    (False, 1.0, ["100.64.4.60"]),      # demoted while it waited for T1: it still knows the lease's age
+    (True, 1.0, []),
+    (None, 1.0, []),
+])
+def test_only_a_backup_follows_the_masters_ack_from_a_new_server(lk, tmp_path, master, acquired_at, fired):
+    # The ISP moved the line to another DHCP server and another address. A backup that has been
+    # master remembers the old server; if it refuses, both nodes are master, each with its own address.
+    keeper = _observe_keeper(lk, tmp_path)
+    keeper._role.last_known_master = master
+    keeper._dhcp.binding.acquired_at = acquired_at
+    keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60", server="100.64.4.9"))
+    keeper._wait_and_serve(1)
+    assert keeper.fired == fired
+
+    if fired:
+        assert keeper._dhcp.binding.server_id == "100.64.4.9"
+
+
+def test_a_backup_still_checks_the_address_in_the_masters_ack(lk, tmp_path):
+    keeper = _observe_keeper(lk, tmp_path)
+    for address in ("8.8.8.8", "169.254.1.1"):
+        keeper._follow_policy._observed_peer_ack = _ack(lk, address, server="100.64.4.9")
+        keeper._follow_policy.process_peer_ack(is_backup=True)
+    assert keeper.fired == []
 
 
 @pytest.mark.real_time   # waits for a real wake-up, within a second
@@ -523,10 +552,10 @@ def test_a_temporary_ack_to_the_request_is_never_followed(lk, monkeypatch):
     changed = []
     c = _answering_client(lk, monkeypatch,
                           [_reply(lk, lk.OFFER, "100.64.4.7", **_REAL)] + [_temp_ack(lk)] * 20,
-                          min_lease_time=60, on_changed=lambda *a: changed.append(a) or True)
+                          min_lease_time=60, on_changed=lambda *a, **_kw: changed.append(a) or True)
     assert c.dora("100.64.4.7") is False
     assert not changed
-    assert c.binding.yiaddr is None and c.binding.server_id == "100.64.4.1"   # the offerer, not the modem
+    assert c.binding.yiaddr is None and c.binding.server_id is None   # neither the offerer nor the modem
 
 
 @pytest.mark.parametrize("rebind", [False, True])

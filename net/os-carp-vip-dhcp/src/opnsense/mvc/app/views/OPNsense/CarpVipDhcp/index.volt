@@ -43,10 +43,6 @@
         toggleRow("backupEgressGateway", backupEgressOn);
         toggleRow("backupEgressInterface", backupEgressOn);
         toggleRow("backupEgressPrefixes", backupEgressOn && $("#keeper\\.backupEgressForm").val() === "prefixes");
-
-        // Promiscuous ARP listen only has a reply to catch while the ARP nudge is enabled
-        // (interval 0 disables the nudge).
-        toggleRow("arpListenPromisc", parseInt($("#keeper\\.arpNudgeInterval").val(), 10) > 0);
     }
 
     $(document).ready(function () {

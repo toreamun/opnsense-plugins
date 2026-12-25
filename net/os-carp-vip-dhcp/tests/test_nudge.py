@@ -48,7 +48,7 @@ def test_maybe_nudge_uses_supplied_master_skipping_probe(lk):
     n.maybe_nudge("100.64.4.7", "100.64.4.1", master=True)   # supplied True wins over the (False) hook
     assert sent and not probed          # sent, and the hook was never called
 
-    n.last_nudge_at = 0.0
+    n._next_due_at = 0.0
     n.maybe_nudge("100.64.4.7", "100.64.4.1", master=None)   # probe-failed value -> no nudge, still no hook
     assert len(sent) == 1 and not probed
 
@@ -200,11 +200,11 @@ def test_nudge_send_failure_warns_are_throttled(lk, monkeypatch, caplog):
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
         n.maybe_nudge("100.64.4.7", "100.64.4.1")         # first failure -> WARNING
-        n.last_nudge_at = 0.0
+        n._next_due_at = 0.0
         n.maybe_nudge("100.64.4.7", "100.64.4.1")         # within the window -> throttled
         assert len([r for r in caplog.records if "ARP nudge failed" in r.getMessage()]) == 1
         now["t"] += lk.POLICY_PROBLEM_LOG_INTERVAL + 1
-        n.last_nudge_at = 0.0
+        n._next_due_at = 0.0
         n.maybe_nudge("100.64.4.7", "100.64.4.1")         # window passed -> warns again
 
     assert len([r for r in caplog.records if "ARP nudge failed" in r.getMessage()]) == 2
@@ -225,3 +225,23 @@ def test_a_failed_nudge_send_shows_a_traceback_only_for_a_bug(lk, caplog, failur
 
     (line,) = [r for r in caplog.records if "ARP nudge failed" in r.getMessage()]
     assert bool(line.exc_info) is traceback
+
+
+def test_a_wall_clock_set_back_does_not_stop_the_nudges(lk, monkeypatch):
+    # ntpd's first step after a boot can be hours back.
+    keeper = _nudge_keeper(lk)
+    clock = {"wall": 1_800_000_000.0, "mono": 500.0}
+    monkeypatch.setattr(lk.time, "time", lambda: clock["wall"])
+    monkeypatch.setattr(lk.time, "monotonic", lambda: clock["mono"])
+    sent = []
+    keeper._nudge._capture = types.SimpleNamespace(send_arp_request=lambda *a: sent.append(a))
+
+    keeper._maybe_arp_nudge()
+    clock["wall"] -= 7200
+    keeper._maybe_arp_nudge()
+    assert len(sent) == 1, "not due yet"
+
+    clock["mono"] += keeper._nudge.interval
+    keeper._maybe_arp_nudge()
+    assert len(sent) == 2
+    assert keeper._nudge.last_nudge_at == clock["wall"], "the status page's stamp is wall time"

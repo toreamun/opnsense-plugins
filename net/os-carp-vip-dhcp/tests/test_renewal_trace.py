@@ -33,7 +33,7 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
     (see _clock_keeper) and replaces the sleep, the maintenance tick, the reply wait and
     the capture's send with recorders on the same fake clock.
 
-    `answers` maps "RENEW"/"REBIND" to the replies their waits get, in order (none
+    `answers` maps "RENEW"/"REBIND"/"DISCOVER" to the replies their waits get, in order (none
     left: the wait takes its whole timeout). on_sleep(k, clock, phase) runs after each
     sleep; on_tick(k, n, phase) decides the role each maintenance tick reports (True
     unless it returns False: a demotion); on_role_tick(k) runs inside each role tick
@@ -59,6 +59,8 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
         monkeypatch.setattr(self.k, "_role_tick", role_tick)
         self._renew = dhcp.renew
         dhcp.renew = self._phased_renew
+        self._rediscover = dhcp.rediscover
+        dhcp.rediscover = self._phased_rediscover
         dhcp._wait_for_dhcp_reply = self._wait
         self.k._capture.send_dhcp = self._send
 
@@ -92,6 +94,10 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
     def _phased_renew(self, rebind=False):
         self.phase = "REBIND" if rebind else "RENEW"
         return self._renew(rebind=rebind)
+
+    def _phased_rediscover(self, *args):
+        self.phase = "DISCOVER"
+        return self._rediscover(*args)
 
     def _wait(self, _want, timeout, *_a):
         replies = self._answers.get(self.phase, [])
@@ -162,7 +168,10 @@ def _literal(line, width=116):
         pieces.append(rest[:cut + 1])
         rest = rest[cut + 1:]
     pieces.append(rest)
-    return "\n".join(f"    {p!r}" for p in pieces) + ","
+
+    if len(pieces) == 1:
+        return f"    {line!r},"
+    return "    (" + "\n     ".join(repr(p) for p in pieces) + "),"
 
 
 def _ack(lk, lease=600):
@@ -185,11 +194,17 @@ def test_trace_renew_unanswered_then_rebind_answered(lk, monkeypatch):
     _check("REBIND_ANSWERED", trace, REBIND_ANSWERED)
 
 
-def test_trace_unanswered_until_t2(lk, monkeypatch):
-    # Nothing answers: RENEW at T1, REBIND until T2, then the lease is given up before
-    # its expiry: when the last exchange, begun just before T2, has run its retries.
-    trace = _run(lk, monkeypatch, lease=120)  # T1 60, T2 105, expiry 120
-    _check("UNANSWERED_UNTIL_T2", trace, UNANSWERED_UNTIL_T2)
+def test_trace_unanswered_until_the_expiry(lk, monkeypatch):
+    # Nothing answers: RENEW at T1, REBIND until T2, then REBIND and DISCOVER by turns, and
+    # the lease is dropped when it runs out.
+    trace = _run(lk, monkeypatch, lease=300)  # T1 150, T2 262, expiry 300
+    _check("UNANSWERED_UNTIL_EXPIRY", trace, UNANSWERED_UNTIL_EXPIRY)
+
+
+def test_trace_discover_answered_after_t2(lk, monkeypatch):
+    offer = _reply(lk, lk.OFFER, _ADDR, lease=600)
+    trace = _run(lk, monkeypatch, lease=300, answers={"DISCOVER": [None, offer, _ack(lk)]})
+    _check("DISCOVER_ANSWERED", trace, DISCOVER_ANSWERED)
 
 
 def test_trace_nak_to_renew(lk, monkeypatch):
@@ -301,7 +316,7 @@ RENEW_ANSWERED = [
     '  302.0 tick',
     '  302.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
     '  302.0 reply ACK',
-    '  302.0 log DEBUG DHCP RENEW ok 100.64.4.7 (lease=600s, expires ~t+902)',
+    '  302.0 log DEBUG DHCP RENEW ok 100.64.4.7 (lease=600s, renews ~t+602, expires ~t+902)',
     '  302.0 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
     '  302.0 end bound=100.64.4.7 master=True',
 ]
@@ -339,76 +354,208 @@ REBIND_ANSWERED = [
     '  311.0 no reply in 3',
     '  311.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 3, xid)',
     '  311.0 role tick',
-    '  311.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND until ~t+525',
+    ('  311.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND, from ~t+525 DISCOVER '
+     'too, until ~t+600'),
     '  311.0 sleep 10',
     '  323.0 tick no-pulse',
-    '  323.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=1',
+    '  323.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=2',
     '  326.0 no reply in 3',
     '  326.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
-    '  326.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=24 exchange=1',
+    '  326.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=24 exchange=2',
     '  329.0 no reply in 3',
     '  329.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
-    '  329.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=27 exchange=1',
+    '  329.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=27 exchange=2',
     '  332.0 no reply in 3',
     '  332.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
     '  332.0 role tick',
-    '  332.0 sleep 10',
-    '  344.0 tick no-pulse',
-    '  344.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=42 exchange=1',
-    '  347.0 no reply in 3',
-    '  347.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
-    '  347.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=45 exchange=1',
-    '  347.0 reply ACK',
-    '  347.0 log INFO DHCP REBIND ok 100.64.4.7 (lease=600s, expires ~t+944)',
-    '  347.0 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
-    '  347.0 end bound=100.64.4.7 master=True',
+    '  332.0 sleep 20',
+    '  354.0 tick no-pulse',
+    '  354.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=52 exchange=3',
+    '  357.0 no reply in 3',
+    '  357.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '  357.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=55 exchange=3',
+    '  357.0 reply ACK',
+    '  357.0 log INFO DHCP REBIND ok 100.64.4.7 (lease=600s, renews ~t+654, expires ~t+954)',
+    '  357.0 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
+    '  357.0 end bound=100.64.4.7 master=True',
 ]
 
-UNANSWERED_UNTIL_T2 = [
-    ('    2.0 log DEBUG DHCP lease 120s; renew at T1=60s (~t+60), rebind by T2=105s (~t+105) (timing source: '
+DISCOVER_ANSWERED = [
+    ('    2.0 log DEBUG DHCP lease 300s; renew at T1=150s (~t+150), rebind by T2=262s (~t+262) (timing source: '
      'derived)'),
     '    2.0 sleep 30',
     '   34.0 tick',
-    '   34.0 sleep 26',
-    '   62.0 tick',
-    '   62.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
-    '   65.0 no reply in 3',
-    '   65.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 1, xid)',
-    '   65.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=3 exchange=1',
-    '   68.0 no reply in 3',
-    '   68.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 2, xid)',
-    '   68.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=6 exchange=1',
-    '   71.0 no reply in 3',
-    '   71.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 3, xid)',
-    '   71.0 role tick',
-    '   71.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND until ~t+105',
-    '   71.0 sleep 10',
-    '   83.0 tick no-pulse',
-    '   83.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=1',
-    '   86.0 no reply in 3',
-    '   86.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
-    '   86.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=24 exchange=1',
-    '   89.0 no reply in 3',
-    '   89.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
-    '   89.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=27 exchange=1',
-    '   92.0 no reply in 3',
-    '   92.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
-    '   92.0 role tick',
-    '   92.0 sleep 10',
-    '  104.0 tick no-pulse',
-    '  104.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=42 exchange=1',
-    '  107.0 no reply in 3',
-    '  107.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
-    '  107.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=45 exchange=1',
-    '  110.0 no reply in 3',
-    '  110.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
-    '  110.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=48 exchange=1',
-    '  113.0 no reply in 3',
-    '  113.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
-    '  113.0 role tick',
-    ('  113.0 log ERROR DHCP lease given up at the end of its REBIND window, 7s before it expires (9 REQUESTs, no '
-     'reply since the renewal began) -- re-acquiring (back to DORA)'),
-    '  113.0 end bound=None master=True',
+    '   34.0 sleep 30',
+    '   66.0 tick',
+    '   66.0 sleep 30',
+    '   98.0 tick',
+    '   98.0 sleep 30',
+    '  130.0 tick',
+    '  130.0 sleep 20',
+    '  152.0 tick',
+    '  152.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
+    '  155.0 no reply in 3',
+    '  155.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 1, xid)',
+    '  155.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=3 exchange=1',
+    '  158.0 no reply in 3',
+    '  158.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 2, xid)',
+    '  158.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=6 exchange=1',
+    '  161.0 no reply in 3',
+    '  161.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 3, xid)',
+    '  161.0 role tick',
+    ('  161.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND, from ~t+262 DISCOVER '
+     'too, until ~t+300'),
+    '  161.0 sleep 10',
+    '  173.0 tick no-pulse',
+    '  173.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=2',
+    '  176.0 no reply in 3',
+    '  176.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '  176.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=24 exchange=2',
+    '  179.0 no reply in 3',
+    '  179.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '  179.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=27 exchange=2',
+    '  182.0 no reply in 3',
+    '  182.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '  182.0 role tick',
+    '  182.0 sleep 20',
+    '  204.0 tick no-pulse',
+    '  204.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=52 exchange=3',
+    '  207.0 no reply in 3',
+    '  207.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '  207.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=55 exchange=3',
+    '  210.0 no reply in 3',
+    '  210.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '  210.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=58 exchange=3',
+    '  213.0 no reply in 3',
+    '  213.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '  213.0 role tick',
+    '  213.0 sleep 24.5',
+    '  239.5 tick no-pulse',
+    '  239.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=87 exchange=4',
+    '  242.5 no reply in 3',
+    '  242.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '  242.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=90 exchange=4',
+    '  245.5 no reply in 3',
+    '  245.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '  245.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=93 exchange=4',
+    '  248.5 no reply in 3',
+    '  248.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '  248.5 role tick',
+    '  248.5 sleep 10',
+    '  260.5 tick no-pulse',
+    '  260.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=108 exchange=5',
+    '  263.5 no reply in 3',
+    '  263.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '  263.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=111 exchange=5',
+    '  266.5 no reply in 3',
+    '  266.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '  266.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=114 exchange=5',
+    '  269.5 no reply in 3',
+    '  269.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '  269.5 role tick',
+    '  269.5 sleep 10',
+    '  281.5 tick no-pulse',
+    '  281.5 send DISCOVER ciaddr=0.0.0.0 dst=255.255.255.255 flags=0x8000 secs=0 exchange=6',
+    '  285.5 no reply in 4',
+    '  285.5 log DEBUG no DHCP OFFER (attempt 1, xid)',
+    '  287.5 send DISCOVER ciaddr=0.0.0.0 dst=255.255.255.255 flags=0x8000 secs=6 exchange=6',
+    '  287.5 reply OFFER',
+    '  287.5 send REQUEST ciaddr=0.0.0.0 dst=255.255.255.255 flags=0x8000 secs=6 exchange=6',
+    '  287.5 reply ACK',
+    '  287.5 log INFO DHCP DORA ok 100.64.4.7 (lease=600s, renews ~t+588, expires ~t+888)',
+    '  287.5 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
+    '  287.5 end bound=100.64.4.7 master=True',
+]
+
+UNANSWERED_UNTIL_EXPIRY = [
+    ('    2.0 log DEBUG DHCP lease 300s; renew at T1=150s (~t+150), rebind by T2=262s (~t+262) (timing source: '
+     'derived)'),
+    '    2.0 sleep 30',
+    '   34.0 tick',
+    '   34.0 sleep 30',
+    '   66.0 tick',
+    '   66.0 sleep 30',
+    '   98.0 tick',
+    '   98.0 sleep 30',
+    '  130.0 tick',
+    '  130.0 sleep 20',
+    '  152.0 tick',
+    '  152.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
+    '  155.0 no reply in 3',
+    '  155.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 1, xid)',
+    '  155.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=3 exchange=1',
+    '  158.0 no reply in 3',
+    '  158.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 2, xid)',
+    '  158.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=6 exchange=1',
+    '  161.0 no reply in 3',
+    '  161.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 3, xid)',
+    '  161.0 role tick',
+    ('  161.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND, from ~t+262 DISCOVER '
+     'too, until ~t+300'),
+    '  161.0 sleep 10',
+    '  173.0 tick no-pulse',
+    '  173.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=2',
+    '  176.0 no reply in 3',
+    '  176.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '  176.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=24 exchange=2',
+    '  179.0 no reply in 3',
+    '  179.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '  179.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=27 exchange=2',
+    '  182.0 no reply in 3',
+    '  182.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '  182.0 role tick',
+    '  182.0 sleep 20',
+    '  204.0 tick no-pulse',
+    '  204.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=52 exchange=3',
+    '  207.0 no reply in 3',
+    '  207.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '  207.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=55 exchange=3',
+    '  210.0 no reply in 3',
+    '  210.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '  210.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=58 exchange=3',
+    '  213.0 no reply in 3',
+    '  213.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '  213.0 role tick',
+    '  213.0 sleep 24.5',
+    '  239.5 tick no-pulse',
+    '  239.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=87 exchange=4',
+    '  242.5 no reply in 3',
+    '  242.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '  242.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=90 exchange=4',
+    '  245.5 no reply in 3',
+    '  245.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '  245.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=93 exchange=4',
+    '  248.5 no reply in 3',
+    '  248.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '  248.5 role tick',
+    '  248.5 sleep 10',
+    '  260.5 tick no-pulse',
+    '  260.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=108 exchange=5',
+    '  263.5 no reply in 3',
+    '  263.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '  263.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=111 exchange=5',
+    '  266.5 no reply in 3',
+    '  266.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '  266.5 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=114 exchange=5',
+    '  269.5 no reply in 3',
+    '  269.5 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '  269.5 role tick',
+    '  269.5 sleep 10',
+    '  281.5 tick no-pulse',
+    '  281.5 send DISCOVER ciaddr=0.0.0.0 dst=255.255.255.255 flags=0x8000 secs=0 exchange=6',
+    '  285.5 no reply in 4',
+    '  285.5 log DEBUG no DHCP OFFER (attempt 1, xid)',
+    '  287.5 send DISCOVER ciaddr=0.0.0.0 dst=255.255.255.255 flags=0x8000 secs=6 exchange=6',
+    '  291.5 no reply in 4',
+    '  291.5 log DEBUG no DHCP OFFER (attempt 2, xid)',
+    '  295.5 send DISCOVER ciaddr=0.0.0.0 dst=255.255.255.255 flags=0x8000 secs=14 exchange=6',
+    '  299.5 no reply in 4',
+    '  299.5 log DEBUG no DHCP OFFER (attempt 3, xid)',
+    '  299.5 role tick',
+    '  299.5 sleep 0.5',
+    ('  300.0 log ERROR DHCP lease expired (15 REQUESTs and 3 DISCOVERs, no reply since the renewal began) -- '
+     're-acquiring (back to DORA)'),
+    '  300.0 end bound=None master=True',
 ]
 
 NAK_TO_RENEW = [
@@ -473,10 +620,11 @@ NAK_TO_REBIND = [
     '  311.0 no reply in 3',
     '  311.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 3, xid)',
     '  311.0 role tick',
-    '  311.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND until ~t+525',
+    ('  311.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND, from ~t+525 DISCOVER '
+     'too, until ~t+600'),
     '  311.0 sleep 10',
     '  323.0 tick no-pulse',
-    '  323.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=1',
+    '  323.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=2',
     '  323.0 reply NAK',
     '  323.0 log WARNING DHCP REBIND got NAK -- lease revoked, re-acquiring',
     '  323.0 end bound=None master=True',
@@ -542,7 +690,8 @@ DEMOTION_AFTER_FAILED_RENEW = [
     '  311.0 no reply in 3',
     '  311.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 3, xid)',
     '  311.0 role tick',
-    '  311.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND until ~t+525',
+    ('  311.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND, from ~t+525 DISCOVER '
+     'too, until ~t+600'),
     '  311.0 sleep 10',
     '  323.0 log INFO lost CARP master for vhid 254 -- ARP nudges pause on this node',
     '  323.0 tick no-pulse -> backup',
@@ -582,21 +731,22 @@ STOP_IN_REBIND_SLEEP = [
     '  311.0 no reply in 3',
     '  311.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 3, xid)',
     '  311.0 role tick',
-    '  311.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND until ~t+525',
+    ('  311.0 log WARNING DHCP RENEW failed at T1 (3 REQUESTs, no reply) -- trying REBIND, from ~t+525 DISCOVER '
+     'too, until ~t+600'),
     '  311.0 sleep 10',
     '  323.0 tick no-pulse',
-    '  323.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=1',
+    '  323.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=2',
     '  326.0 no reply in 3',
     '  326.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
-    '  326.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=24 exchange=1',
+    '  326.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=24 exchange=2',
     '  329.0 no reply in 3',
     '  329.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
-    '  329.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=27 exchange=1',
+    '  329.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=27 exchange=2',
     '  332.0 no reply in 3',
     '  332.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
     '  332.0 role tick',
-    '  332.0 sleep 10',
-    '  342.0 end bound=100.64.4.7 master=True',
+    '  332.0 sleep 20',
+    '  352.0 end bound=100.64.4.7 master=True',
 ]
 
 EARLY_RENEW_ANSWERED = [
@@ -604,7 +754,7 @@ EARLY_RENEW_ANSWERED = [
      'derived)'),
     '    2.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
     '    2.0 reply ACK',
-    '    2.0 log DEBUG DHCP RENEW ok 100.64.4.7 (lease=600s, expires ~t+602)',
+    '    2.0 log DEBUG DHCP RENEW ok 100.64.4.7 (lease=600s, renews ~t+302, expires ~t+602)',
     '    2.0 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
     '    2.0 end bound=100.64.4.7 master=True',
 ]
@@ -622,34 +772,60 @@ EARLY_RENEW_UNANSWERED = [
     '   11.0 no reply in 3',
     '   11.0 log DEBUG no DHCP ACK to RENEW of 100.64.4.7 (attempt 3, xid)',
     '   11.0 role tick',
-    '   11.0 log WARNING DHCP RENEW failed on the early renew (3 REQUESTs, no reply) -- trying REBIND until ~t+47',
+    ('   11.0 log WARNING DHCP RENEW failed on the early renew (3 REQUESTs, no reply) -- trying REBIND, from ~t+105 '
+     'DISCOVER too, until ~t+120'),
     '   11.0 sleep 10',
     '   23.0 tick no-pulse',
-    '   23.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=1',
+    '   23.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=21 exchange=2',
     '   26.0 no reply in 3',
     '   26.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
-    '   26.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=24 exchange=1',
+    '   26.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=24 exchange=2',
     '   29.0 no reply in 3',
     '   29.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
-    '   29.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=27 exchange=1',
+    '   29.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=27 exchange=2',
     '   32.0 no reply in 3',
     '   32.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
     '   32.0 role tick',
-    '   32.0 sleep 10',
-    '   44.0 tick no-pulse',
-    '   44.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=42 exchange=1',
-    '   47.0 no reply in 3',
-    '   47.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
-    '   47.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=45 exchange=1',
-    '   50.0 no reply in 3',
-    '   50.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
-    '   50.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=48 exchange=1',
-    '   53.0 no reply in 3',
-    '   53.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
-    '   53.0 role tick',
-    ('   53.0 log ERROR DHCP lease given up at the end of its REBIND window, 67s before it expires (9 REQUESTs, no '
-     'reply since the renewal began) -- re-acquiring (back to DORA)'),
-    '   53.0 end bound=None master=True',
+    '   32.0 sleep 20',
+    '   54.0 tick no-pulse',
+    '   54.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=52 exchange=3',
+    '   57.0 no reply in 3',
+    '   57.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '   57.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=55 exchange=3',
+    '   60.0 no reply in 3',
+    '   60.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '   60.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=58 exchange=3',
+    '   63.0 no reply in 3',
+    '   63.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '   63.0 role tick',
+    '   63.0 sleep 21',
+    '   86.0 tick no-pulse',
+    '   86.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=84 exchange=4',
+    '   89.0 no reply in 3',
+    '   89.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '   89.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=87 exchange=4',
+    '   92.0 no reply in 3',
+    '   92.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '   92.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=90 exchange=4',
+    '   95.0 no reply in 3',
+    '   95.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '   95.0 role tick',
+    '   95.0 sleep 10',
+    '  107.0 tick no-pulse',
+    '  107.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=105 exchange=5',
+    '  110.0 no reply in 3',
+    '  110.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
+    '  110.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=108 exchange=5',
+    '  113.0 no reply in 3',
+    '  113.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 2, xid)',
+    '  113.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=111 exchange=5',
+    '  116.0 no reply in 3',
+    '  116.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 3, xid)',
+    '  116.0 role tick',
+    '  116.0 sleep 4',
+    ('  120.0 log ERROR DHCP lease expired (15 REQUESTs, no reply since the renewal began) -- re-acquiring (back to '
+     'DORA)'),
+    '  120.0 end bound=None master=True',
 ]
 
 WOKEN_AFTER_T2 = [
@@ -657,12 +833,12 @@ WOKEN_AFTER_T2 = [
      'derived)'),
     '    2.0 sleep 30',
     '  574.0 tick',
-    ('  574.0 log WARNING DHCP lease of 100.64.4.7 is past T2 (the loop woke late) -- one REBIND before it expires '
-     '(~t+600)'),
+    ('  574.0 log WARNING DHCP lease of 100.64.4.7 is past T2 (the loop woke late) -- REBIND at once; it expires '
+     '~t+600'),
     '  576.0 tick no-pulse',
     '  576.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
     '  576.0 reply ACK',
-    '  576.0 log INFO DHCP REBIND ok 100.64.4.7 (lease=600s, expires ~t+1176)',
+    '  576.0 log INFO DHCP REBIND ok 100.64.4.7 (lease=600s, renews ~t+876, expires ~t+1176)',
     '  576.0 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
     '  576.0 end bound=100.64.4.7 master=True',
 ]

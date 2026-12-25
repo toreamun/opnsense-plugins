@@ -194,15 +194,15 @@ and that no address has slipped in. It cannot check that the text is still true.
 
 - **Seen**: our own pair has a line with a 300 s lease and the server on the local segment.
   Broadcast renewals have been answered there since July 2026. On 25 December 2026 it answered
-  direct ones as well: 12 of 12 in half an hour with 1.21.0-rc.1, the first after 5 ms, and the
-  answer came straight to the lease's MAC, not as a broadcast.
+  direct ones as well: 12 of 12 in half an hour with 1.21.0-rc.1. The first answer came after 5 ms,
+  straight to the lease's MAC and not as a broadcast.
 - **Shows**: which form an ISP answers depends on the ISP. A keeper that only sent direct renewals
   could break lines that work today.
 - **Did**: the direct RENEW of 1.21.0 keeps one broadcast in every round for this reason. Up to
   1.20.0 every REQUEST is a broadcast.
 - **Where**: row REN-1.
-- **Certainty**: the broadcast renewals are measured in the keeper's log, the direct ones also in
-  a packet capture. The server there is the gateway itself, so the line says nothing about a
+- **Certainty**: the broadcast renewals are measured in the keeper's log, the first direct
+  one also in a packet capture. The server there is the gateway itself, so the line says nothing about a
   server behind a relay.
 
 ### Orange France needs VLAN priority 6 and identity options

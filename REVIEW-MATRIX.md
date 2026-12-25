@@ -10,6 +10,9 @@ never ran the ARP nudge or the follow watchdog. Its comment said it did "exactly
 `_hold_lease` does". A master stuck in REBIND for hours sent no nudges (#128, fixed in #140).
 Row R2 of the matrix below would have shown the empty cells.
 
+What was seen in the field and on the bench, and why the code is as it is, stands in
+[Findings](net/os-carp-vip-dhcp/docs/findings.md).
+
 ## The method
 
 1. **Rows: every state or wait** the component can sit in. Find them in the code, not in the
@@ -142,6 +145,9 @@ sh. **T** marks a verdict a test drives.
 | `demote_now=0` | eligible **T** | bound master, backup, or a master inside its grace |
 | `demote_ok` (daemon 1.14 to 1.19) | as `demote_now` **T** | upgrade window |
 | Neither (daemon older than 1.14) | demote only for a master without a lease **T** | upgrade window |
+
+OPNsense runs the hook only at boot, so today these verdicts do not move the role when the lease is
+lost ([finding](net/os-carp-vip-dhcp/docs/findings.md#fail-over-on-loss-is-never-triggered)).
 
 Open: whether a demoted node can flap back (backup, `demote_now=0`, eligible, preempt) needs two
 nodes with `demote=1` on the bench; the banner and the status page still judge age by the epoch

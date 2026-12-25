@@ -87,6 +87,10 @@ check(
     repoint([gw(NEW_GW, $monitored)], null) === [true, true, [gw(NEW_GW, $moved)], null],
     'already moved by hand, without its monitor'
 );
+check(
+    repoint([gw('192.0.2.9', $monitored)], null) === [false, false, [gw('192.0.2.9', $monitored)], null],
+    'the monitor of another gateway stays'
+);
 
 echo ($checks - $failures) . "/$checks checks passed\n";
 exit($failures === 0 ? 0 : 1);

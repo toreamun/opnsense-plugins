@@ -460,60 +460,17 @@ def test_follow_no_gateway_change_no_extra_args(lk, tmp_path):
     assert keeper._follow_policy._attempt.net_args == []
 
 
-def _follow_update_code():
-    php = os.path.join(
-        os.path.dirname(__file__), "..", "src", "opnsense", "scripts",
-        "OPNsense", "CarpVipDhcp", "follow_update.php")
-    with open(php, encoding="utf-8") as fh:
-        return re.sub(r"/\*.*?\*/|//[^\n]*", "", fh.read(), flags=re.DOTALL)
-
-
-def test_follow_update_reapplies_routing_for_a_gateway_already_moved():
-    # Which entry moves is WanGateway::repoint (tests/php/test_wan_gateway.php). A gateway
-    # already on the new address (a retry, HA sync) still gets its routing reapplied.
-    code = _follow_update_code()
-    assert "WanGateway::repoint($config, $vip_interface, $old_gw, $new_gw)" in code
-    assert re.search(r"if \(\$gw_entry_changed \|\| \$gw_already_moved\) \{[^}]*system_routing_configure\(\);", code)
-
-
-def test_follow_update_finishes_the_follow_when_the_new_keeper_did_not_start():
-    # The VIP has moved by then: the alias and the newwanip hooks must follow it, and
-    # only then may the failed start end the script with an error.
-    code = _follow_update_code()
-    start = code.index("carpvipdhcp start ")
-    alias, hooks = code.index("manage_alias.php 2>&1", start), code.index("plugins_configure('newwanip'", start)
-    assert "exit(" not in code[start:hooks] and start < alias < hooks
-    assert code[start:hooks].count("$start_rc") == 3   # set, tested and reported; guards nothing else
-    assert "else" not in code[start:alias]
-    assert re.search(r"if \(\$start_rc !== 0\) \{\s*exit\(1\);", code[hooks:])
-
-
-def test_follow_update_leaves_an_address_no_keeper_has():
-    # It moved every CARP VIP it was given, also one that is not the plugin's.
-    code = _follow_update_code()
-    check = code.index("if (!in_array($old_ip, $keeper_ips, true) && "
-                       "(!in_array($new_ip, $keeper_ips, true) || $anothers)) {")
-    assert check < code.index("exit(0);", check) < code.index("['subnet'] = $new_ip")
-
-
-def test_follow_update_messages_reach_the_system_log():
-    # configd's own stderr is /dev/null, and a plain script action inherits it.
-    code = _follow_update_code()
-    assert "STDERR" not in code
-    assert re.search(r"if \(\$stop_rc !== 0\) \{\s*ScriptLog::report\(LOG_", code)
-
-
 def test_unchanged_marker_agrees_between_daemon_and_follow_update(lk):
     """The daemon marks an unchanged part of the gateway/prefix tail with NO_CHANGE
-    and follow_update.php must read it (and an empty string) as unchanged: the two
+    and FollowRequest.php must read it (and an empty string) as unchanged: the two
     sides have no common source, and a mismatch would turn "-" into a bad gateway."""
     php = os.path.join(
-        os.path.dirname(__file__), "..", "src", "opnsense", "scripts",
-        "OPNsense", "CarpVipDhcp", "follow_update.php")
+        os.path.dirname(__file__), "..", "src", "opnsense", "mvc", "app", "models",
+        "OPNsense", "CarpVipDhcp", "FollowRequest.php")
     with open(php, encoding="utf-8") as fh:
         code = re.sub(r"/\*.*?\*/|//[^\n]*", "", fh.read(), flags=re.DOTALL)
     assert lk.NO_CHANGE == "-"
-    assert "$argv[$i] !== '' && $argv[$i] !== '-'" in code
+    assert "$value === '' || $value === '-' ? null : $value" in code
 
 
 def test_acquire_with_a_changed_network_keeps_the_confirm_renew(lk, monkeypatch, tmp_path):

@@ -155,6 +155,8 @@ refused('another keeper via another key, same device', errors([keeper($k, '100.6
 
 // Another CARP VIP (not a keeper's) with a different vhid on the device.
 refused('another vhid on the device', errors([keeper($k, '100.64.4.102')], [vip('100.64.4.102', 'wan', '149'), vip('100.64.4.50', 'wan', '150')], $wanStatic), "$k.vmacEgress", 'vhid 150');
+// ... said once, however many there are.
+refused('two more vhids on the device', errors([keeper($k, '100.64.4.102')], [vip('100.64.4.102', 'wan', '149'), vip('100.64.4.50', 'wan', '150'), vip('100.64.4.51', 'wan', '151')], $wanStatic), "$k.vmacEgress", 'vhid 150');
 // ... also when that VIP is on another interface key of the same device.
 refused('another vhid via another key, same device', errors([keeper($k, '100.64.4.102')], [vip('100.64.4.102', 'wan', '149'), vip('100.64.5.9', 'opt1', '150')], $sameDev), "$k.vmacEgress", 'vhid 150');
 // The same vhid (a second address of the same CARP group, an IPv6 VIP) is fine, as is

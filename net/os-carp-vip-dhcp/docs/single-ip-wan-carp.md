@@ -416,7 +416,8 @@ address change without touching a single rule.
 > VIP, updated on every lease change. **You may pre-create the Host alias yourself** (handy if
 > you want to reference it in rules before the keeper runs): on start the plugin **adopts** a
 > matching pre-existing alias - it must be type **Host** - stamps its marker, and drives the
-> content from then on. Point Source NAT (and anything address-dependent)
+> content from then on. As that overwrites the alias, naming one that somebody else made
+> takes the privilege **Firewall: Alias: Edit**. Point Source NAT (and anything address-dependent)
 > at it and those rules follow the address; the plugin reloads
 > the filter and keeps the states. **Do not hand-edit
 > it.** Editing the alias out-of-band does not reach the live pf table until a full

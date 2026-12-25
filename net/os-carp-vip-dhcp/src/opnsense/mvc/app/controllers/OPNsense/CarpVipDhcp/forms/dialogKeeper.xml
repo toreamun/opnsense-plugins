@@ -34,7 +34,7 @@
         <id>keeper.aliasName</id>
         <label>Sync firewall alias</label>
         <type>text</type>
-        <help><![CDATA[Optional. The plugin creates and maintains a firewall Host alias with this name, always set to this CARP VIP's current address. Point your outbound NAT translation address (and any firewall rules that must follow the address) at this alias, so they follow automatically when "Follow dynamic address" changes it (applied by a state-preserving filter reload). NOTE: inbound port-forwards cannot follow a dynamic address (the upstream only routes inbound to a reserved address). The plugin never deletes the alias. See the plugin README.]]></help>
+        <help><![CDATA[Optional. The plugin creates and maintains a firewall Host alias with this name, always set to this CARP VIP's current address. Point your outbound NAT translation address (and any firewall rules that must follow the address) at this alias, so they follow automatically when "Follow dynamic address" changes it (applied by a state-preserving filter reload). NOTE: inbound port-forwards cannot follow a dynamic address (the upstream only routes inbound to a reserved address). If a Host alias with this name exists already, its content is overwritten: naming one the plugin did not make takes the privilege "Firewall: Alias: Edit". The plugin never deletes the alias. See the plugin README.]]></help>
     </field>
     <field>
         <id>keeper.hostname</id>

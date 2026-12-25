@@ -99,6 +99,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [MAC learning must be on in the switch](#mac-learning-must-be-on-in-the-switch) | field, bench | settled |
 | [Unicast CARP cannot work with a shared MAC](#unicast-carp-cannot-work-with-a-shared-mac) | source | not tested |
 | [The netgraph rewrite: what the bench taught us](#the-netgraph-rewrite-what-the-bench-taught-us) | bench | experimental |
+| [An interface that is made again leaves the keeper deaf](#an-interface-that-is-made-again-leaves-the-keeper-deaf) | source | open |
 | [The new master announces the VIP from its own MAC](#the-new-master-announces-the-vip-from-its-own-mac) | bench | settled |
 | **The DHCP client** | | |
 | [Why we do not use dhclient](#why-we-do-not-use-dhclient) | source | settled |
@@ -508,6 +509,23 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Open**: not tested on physical cards at gigabit speed, with lagg, or with Suricata in IPS
   mode. The rewrite turns checksum and segmentation offload off on that interface while it is
   active (read in the source); OPNsense has them off by default.
+
+### An interface that is made again leaves the keeper deaf
+
+- **Seen**: read in a review, December 2026. When an interface is removed and made again under a
+  running keeper (a network card that is detached and comes back, a VLAN on top of it), FreeBSD
+  detaches the capture and its next read fails with ENXIO (`bpfdetach` and `bpfread` in `bpf.c`).
+  A link that only goes down and up does not do this. OPNsense does not restart the keeper then.
+- **Shows**: the keeper looked at its capture only before it sent DHCP. A master's ARP nudges
+  failed until T1, which can be hours away, and a master demoted while it waited for T1 did not
+  hear the new master's ACK.
+- **Did**: from 1.21.0 every upkeep round, about every 30 s, restarts a capture that has died.
+  A capture that cannot start fails without an exception and leaves no descriptor behind.
+- **Where**: `keeper.py:_maintenance_tick`, `capture_bpf.py:_read_loop`;
+  `test_keeper_capture.py::test_a_capture_that_dies_between_renewals_is_restarted_in_the_upkeep`;
+  row WIRE-7.
+- **Certainty**: read in the source of FreeBSD and OPNsense; no user has reported it.
+- **Open**: the final release.
 
 ### The new master announces the VIP from its own MAC
 

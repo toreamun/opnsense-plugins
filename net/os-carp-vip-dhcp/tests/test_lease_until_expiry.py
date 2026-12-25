@@ -387,17 +387,6 @@ def test_a_backup_that_never_held_the_lease_follows_the_masters_ack(lk, tmp_path
     assert k.fired == [OTHER]
 
 
-def test_a_backup_restarts_a_capture_that_died(lk, monkeypatch):
-    # It hears of the master's new address through the capture only.
-    k, _clock = _line(lk, monkeypatch)
-    started = []
-    monkeypatch.setattr(k._capture, "is_alive", lambda: bool(started))
-    monkeypatch.setattr(k._capture, "start", lambda: started.append(1) or True)
-    k._probe_carp_master = lambda: False
-    k._maintain_step()
-    assert started and not k.sent
-
-
 @pytest.mark.parametrize("known", [None, "100.64.4.1"])
 @pytest.mark.parametrize("address", [ADDR, OTHER])
 def test_an_ack_without_a_server_is_from_the_one_that_offered(lk, monkeypatch, known, address):

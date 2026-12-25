@@ -142,3 +142,39 @@ def test_a_reader_that_dies_says_why(lk, monkeypatch, caplog, fail_at):
 
     (line,) = caplog.records
     assert "capture thread exiting" in line.getMessage() and "Device not configured" in line.getMessage()
+
+
+@pytest.mark.parametrize("fails", ["pipe", "open", "configure", "thread"])
+def test_a_start_that_fails_returns_false_and_leaves_no_descriptor(lk, monkeypatch, caplog, fails):
+    # The upkeep retries a dead capture every round: an exception would end the renewal it runs
+    # in, and a descriptor left behind per try would run the keeper out of them.
+    capture = lk.BpfCapture("eth0", False, lambda _f: None, lambda _f: None)
+    opened, closed = [], []
+    reply = {"pipe": (11, 12), "open": 13}
+
+    def give(what):
+        def call(*_a):
+            if fails == what:
+                raise OSError(24, "Too many open files")
+            opened.extend(reply[what] if what == "pipe" else [reply[what]])
+            return reply[what]
+        return call
+
+    def configure(_fd):
+        if fails == "configure":
+            raise OSError(6, "Device not configured")
+        return 4096
+    monkeypatch.setattr(capture_bpf, "os", types.SimpleNamespace(
+        pipe=give("pipe"), open=give("open"), close=closed.append, O_RDWR=2))
+    monkeypatch.setattr(capture, "unavailable_reason", lambda: None)
+    monkeypatch.setattr(capture, "_configure", configure)
+
+    def no_thread(_self):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(capture_bpf.threading.Thread, "start", no_thread)
+
+    with caplog.at_level("ERROR", logger="lease-keeper"):
+        assert capture.start() is False
+    assert sorted(closed) == sorted(opened)
+    assert not capture.is_alive()
+    assert len(caplog.records) == 1

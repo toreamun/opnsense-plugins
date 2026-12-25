@@ -688,13 +688,16 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         """One round of steady-state upkeep, shared by every wait that holds the
         keeper between DHCP transmits: the T1 wait and the REBIND loop of a held lease
         (renewal.py), the passive-backup hold and the config-error hold.
-        Refresh the heartbeat, re-drive a stalled follow, poll the CARP role +
+        Refresh the heartbeat, restart a capture that died (an interface removed and made
+        again; the nudge and a backup listening for the master's ACK need it long before
+        the next DHCP send), re-drive a stalled follow, poll the CARP role +
         reconcile the default route (via _role_tick), log the health pulse, and run
         the ARP nudge. Transmits NO DHCP -- the caller owns when (and whether) to
         renew. Pass an already-probed role to skip the ifconfig; pulse=False skips
         the "lease healthy" line (the REBIND loop's lease is not healthy). Returns
         the role, so a caller can stop transmitting on a demotion."""
         self._publish_heartbeat()
+        self._ensure_capture()
         self._follow_policy.redrive_stalled_follow()  # re-drive a follow whose apply stalled
 
         # One CARP-role probe per tick, shared by the role poll, the route
@@ -801,7 +804,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         """A CARP backup transmits nothing on the WAN: its own DHCP renewals would
         source the shared CARP virtual MAC, move it to this node's switch port and
         flap the master's return path. So it just holds whatever binding it has and
-        does the same steady upkeep as a master waiting out T1 (heartbeat, role
+        does the same steady upkeep as a master waiting out T1 (heartbeat, capture, role
         poll, default route + backup egress, and follow convergence via the sleep's
         process_peer_ack), minus the renew. On promotion the sleep breaks and the
         _maintain_step gate reopens: a backup still keeping the binding from an
@@ -812,7 +815,6 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         master renew the shared lease, so the age of the binding it keeps becomes
         unknown here (see DhcpClient.forget_lease_age)."""
         self._dhcp.forget_lease_age()
-        self._ensure_capture()   # listening is all a backup does: it follows the master's ACK
         self._maintenance_tick(master=False)
         self._wait_and_serve(HEARTBEAT_REFRESH_INTERVAL, poll_link=False)
 

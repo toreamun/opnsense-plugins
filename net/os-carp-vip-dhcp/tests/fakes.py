@@ -40,6 +40,7 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
         self.lying = set(lying)    # verbs that exit 0 but do NOT mutate the FIB
         self.none = set(none)      # verbs whose run() could not launch at all (returns None)
         self.ifaces = dict(ifaces or {})   # iface -> (addr, bits)
+        self.route_iface = "vlan0"          # the interface a `route get` names for a known route
         self.netstat_fails = netstat_fails  # netstat -rn exits non-zero (unreadable table)
         self.local_ips = set(local_ips)     # addresses a `route get` resolves to lo0 (own IPs)
 
@@ -79,7 +80,7 @@ class FakeRoute:  # pylint: disable=too-many-instance-attributes
             rc, err = 1, "route: writing to routing socket: permission denied"
         elif verb == RouteCommand.GET:
             if dest in self.routes:                 # a known route dest (e.g. "default")
-                out = f"   gateway: {self.routes[dest]}\n   interface: vlan0\n"
+                out = f"   gateway: {self.routes[dest]}\n   interface: {self.route_iface}\n"
             elif dest == "default":                 # no default installed
                 rc, err = 1, "route: not in table"
             else:                                   # host lookup (used by _gateway_is_own):

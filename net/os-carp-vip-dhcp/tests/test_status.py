@@ -259,6 +259,13 @@ def test_carp_demotion_parses_counter(monkeypatch):
     assert status.carp_demotion() == 2
 
 
+def test_carp_demotion_can_be_negative(monkeypatch):
+    # A demotion that was undone twice leaves the counter below zero.
+    monkeypatch.setattr(syscmd.subprocess, "run",
+                        lambda *a, **k: types.SimpleNamespace(returncode=0, stdout="-240\n"))
+    assert status.carp_demotion() == -240
+
+
 def test_carp_demotion_none_on_nonzero_exit(monkeypatch):
     monkeypatch.setattr(syscmd.subprocess, "run",
                         lambda *a, **k: types.SimpleNamespace(returncode=1, stdout=""))

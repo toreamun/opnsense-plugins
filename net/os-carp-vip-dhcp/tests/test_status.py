@@ -436,6 +436,7 @@ def _entry_with_heartbeat(tmp_path, *, started_ago, written_ago):
     pidfile = pathlib.Path(run_file(keeper_id("192.0.2.10"), "pid", str(tmp_path)))
     pidfile.write_text(f"{os.getpid()}\n", encoding="utf-8")
     os.utime(pidfile, (now - started_ago, now - started_ago))
+
     if written_ago is not None:
         pathlib.Path(run_file(keeper_id("192.0.2.10"), "hb", str(tmp_path))).write_text(
             f"{now - written_ago} bound=192.0.2.10 lease=1800 t1=900 t2=1575 src=server\n", encoding="utf-8")

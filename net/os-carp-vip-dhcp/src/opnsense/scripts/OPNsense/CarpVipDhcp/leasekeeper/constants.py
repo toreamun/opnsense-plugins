@@ -155,6 +155,7 @@ RENEW_ATTEMPTS = 3         # REQUEST attempts per renew
 ACQUIRE_REPLY_TIMEOUT = 4  # wait for an OFFER/ACK during acquire
 RENEW_REPLY_TIMEOUT = 3    # wait for an ACK during renew
 RENEW_UNICAST_ATTEMPTS = 2  # of the RENEW_ATTEMPTS, the first ones go to the server itself, the rest are broadcast
+REPLY_QUEUE_MAX = 32       # unread DHCP replies kept for the waiting exchange
 NEXT_HOP_ARP_TIMEOUT = 1   # wait for the ARP reply that tells where a unicast RENEW goes
 ACQUIRE_BACKOFF_MAX = 8    # max wait between acquire attempts
 SEND_RETRY_DELAY = 2       # wait after a failed packet send before retrying

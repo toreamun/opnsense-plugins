@@ -45,8 +45,8 @@ class DhcpReply(NamedTuple):
 
     `message` (option 56) is the server's optional text, mainly a NAK reason;
     `subnet_mask` (option 1) drives the cross-subnet follow; `giaddr` (BOOTP
-    header) is the relay agent, None when the server is directly attached. The
-    trailing three default so shorter constructions stay valid."""
+    header) is the relay agent, None when the server is directly attached;
+    `xid` names the exchange it answers. The trailing four default so shorter constructions stay valid."""
     mtype: int | None
     yiaddr: str | None
     server_id: str | None
@@ -57,6 +57,7 @@ class DhcpReply(NamedTuple):
     message: bytes | str | None = None
     subnet_mask: str | None = None
     giaddr: str | None = None
+    xid: int | None = None
 
 
 class BootpFrame(NamedTuple):
@@ -171,7 +172,7 @@ def parse_reply(frame: BootpFrame) -> DhcpReply:
         server_id=opts.get(DhcpOptName.SERVER_ID), lease_time=opts.get(DhcpOptName.LEASE_TIME),
         t1=opts.get(DhcpOptName.RENEWAL_TIME), t2=opts.get(DhcpOptName.REBINDING_TIME),
         router=opts.get(DhcpOptName.ROUTER), message=opts.get(DhcpOptName.MESSAGE),
-        subnet_mask=opts.get(DhcpOptName.SUBNET_MASK), giaddr=gi)
+        subnet_mask=opts.get(DhcpOptName.SUBNET_MASK), giaddr=gi, xid=frame.xid)
 
 
 def build_param_req_list(request_codes: Iterable[int] = ()) -> list[int]:

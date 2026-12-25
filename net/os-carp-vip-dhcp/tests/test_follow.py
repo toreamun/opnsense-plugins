@@ -106,7 +106,7 @@ def test_observed_peer_ack_records_change_and_wakes(lk, tmp_path):
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
     assert keeper._follow_policy._observed_peer_ack is not None
     assert keeper._follow_policy._observed_peer_ack.yiaddr == "100.64.4.60"
-    assert keeper._dhcp._rx is None          # the first-party slot is untouched
+    assert not keeper._dhcp._replies        # no reply for the first-party exchange
     assert _woken(keeper)       # ...and the maintain-loop sleep is woken at once
 
 
@@ -140,7 +140,7 @@ def test_own_xid_reply_uses_first_party_path(lk, tmp_path):
                                       [("message-type", lk.ACK), ("server_id", "100.64.4.1"), "end"],
                                       yiaddr="100.64.4.60"))
     assert keeper._follow_policy._observed_peer_ack is None  # not the observed path
-    assert keeper._dhcp._rx is not None and keeper._dhcp._rx.yiaddr == "100.64.4.60"
+    assert [rx.yiaddr for rx in keeper._dhcp._replies] == ["100.64.4.60"]
 
 
 def test_observed_latest_wins(lk, tmp_path):
@@ -200,6 +200,7 @@ def test_only_a_backup_follows_the_masters_ack_from_a_new_server(lk, tmp_path, m
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60", server="100.64.4.9"))
     keeper._wait_and_serve(1)
     assert keeper.fired == fired
+
     if fired:
         assert keeper._dhcp.binding.server_id == "100.64.4.9"
 

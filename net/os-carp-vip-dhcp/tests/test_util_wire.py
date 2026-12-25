@@ -1,5 +1,7 @@
 """Small pure helpers: address checks, formatting, the rate limiter."""
 # pylint: disable=protected-access, missing-function-docstring
+import time
+
 import pytest
 from keeper_helpers import _reply
 from leasekeeper import util, wire
@@ -76,3 +78,14 @@ def test_a_frame_handler_that_fails_does_not_end_the_capture_thread(lk, caplog):
         wire.deliver_guarded(broken, lk.BootpFrame(lk.BootpOp.REPLY, 1, "192.0.2.10", b"", "0.0.0.0", []))
     (line,) = caplog.records
     assert line.exc_info and "handler bug" in str(line.exc_info[1])
+
+
+@pytest.mark.parametrize("offset, shown", [
+    (600, "23:50"),
+    (3600, "26 Dec 00:40"),
+    (-86400, "24 Dec 23:40"),
+])
+def test_a_moment_on_another_day_has_its_date(monkeypatch, offset, shown):
+    now = time.mktime((2026, 12, 25, 23, 40, 0, 0, 0, -1))
+    monkeypatch.setattr(time, "time", lambda: now)
+    assert util.clock_at(offset) == shown

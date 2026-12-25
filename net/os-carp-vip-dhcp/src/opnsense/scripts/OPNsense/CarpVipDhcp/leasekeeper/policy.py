@@ -57,7 +57,8 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
         self.interval = max(ARP_NUDGE_INTERVAL_MIN, interval) if interval else 0
         self._probe_master = probe_master   # callable -> True/False/None (None = probe failed)
 
-        self.last_nudge_at = 0.0       # epoch of the last sent nudge (0 = never)
+        self.last_nudge_at = 0.0       # epoch of the last sent nudge (0 = never), for the status page
+        self._next_due_at = 0.0        # monotonic: a step of the wall clock must not stop the nudges
 
         # Reachability: the capture thread stamps last_reply_at when the gateway answers
         # a nudge (a lone atomic float write); the status page surfaces its age.
@@ -77,7 +78,7 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
         the nudge probes via its own hook."""
         if not self.interval or not yiaddr:
             return
-        if not force and time.time() - self.last_nudge_at < self.interval:
+        if not force and time.monotonic() < self._next_due_at:
             return
         if master is UNSET:
             master = self._probe_master()
@@ -106,6 +107,7 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
             #     VIP. Only the CARP master sends it (gated above).
             self._capture.send_arp_request(self.chaddr, yiaddr, nudge_target)
             self.last_nudge_at = time.time()
+            self._next_due_at = time.monotonic() + self.interval
 
             # Log the first nudge (and any target change) at INFO so the default log
             # shows the nudge is active; routine repeats at DEBUG (they fire oftener

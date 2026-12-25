@@ -200,7 +200,9 @@ def test_a_later_acquire_the_server_leaves_unanswered_is_a_failure_again(lk, mon
     k._dhcp._is_backup = lambda: False                       # promoted again
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()
-    assert [r for r in caplog.records if "acquire (DISCOVER/REQUEST) failed" in r.getMessage()]
+    (failed,) = [m for r in caplog.records if "acquire (DISCOVER/REQUEST) failed" in (m := r.getMessage())]
+    assert failed == ("DHCP acquire (DISCOVER/REQUEST) failed: 5 DISCOVERs, no reply -- "
+                      f"retrying in {lk.REDORA_BACKOFF_MIN}s")
     assert [e for e in k.events if e[0] == "wait"] == [("wait", lk.REDORA_BACKOFF_MIN)]
 
 
@@ -231,13 +233,28 @@ def test_carrier_wait_resumes_via_link_return(lk, caplog):
 
 def test_take_link_return_debounce(lk, monkeypatch):
     k = _link_keeper(lk)
-    monkeypatch.setattr(lk.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(lk.time, "monotonic", lambda: 1000.0)
     k._iface_link_up = lambda: True
     k._link.up = False   # pretend we saw the link go down
 
-    assert k._take_link_return() is True   # first down->up fires (last_kick_at was 0.0)
+    assert k._take_link_return() is True   # first down->up fires (there was no kick before)
     k._link.up = False   # another down at the same instant
     assert k._take_link_return() is False  # debounced (now - last_kick_at = 0 < LINK_KICK_DEBOUNCE)
+
+
+def test_a_wall_clock_set_back_does_not_hold_a_link_return(lk, monkeypatch):
+    k = _link_keeper(lk)
+    clock = {"wall": 1_800_000_000.0, "mono": 3.0}    # 3 s after a boot: the first one counts too
+    monkeypatch.setattr(lk.time, "time", lambda: clock["wall"])
+    monkeypatch.setattr(lk.time, "monotonic", lambda: clock["mono"])
+    k._iface_link_up = lambda: True
+
+    k._link.up = False
+    assert k._take_link_return() is True
+    clock["wall"] -= 7200
+    clock["mono"] += lk.LINK_KICK_DEBOUNCE
+    k._link.up = False
+    assert k._take_link_return() is True
 
 
 def test_on_dhcp_reply_captures_option56_message(lk):
@@ -245,7 +262,7 @@ def test_on_dhcp_reply_captures_option56_message(lk):
     frame = _dhcp_frame(lk, keeper._dhcp.xid, [("message-type", lk.NAK), ("server_id", "100.64.4.1"),
                                                ("message", "pool exhausted"), "end"])
     keeper._on_dhcp_reply(frame)
-    assert keeper._dhcp._rx.message == "pool exhausted"
+    assert keeper._dhcp._replies[-1].message == "pool exhausted"
 
 
 @pytest.mark.parametrize("message, expect", [
@@ -255,7 +272,7 @@ def test_on_dhcp_reply_captures_option56_message(lk):
 ])
 def test_dhcpnak_logs_reason(lk, caplog, message, expect):
     keeper = _keeper(lk)
-    keeper._dhcp._rx = _reply(lk, lk.NAK, lease=None, message=message)
+    keeper._dhcp._replies.append(_reply(lk, lk.NAK, lease=None, message=message))
     with caplog.at_level("WARNING", logger="lease-keeper"):
         assert keeper._dhcp._wait_for_dhcp_reply(lk.ACK, 0.2, "DORA").mtype == lk.NAK
     assert any(expect in r.getMessage() for r in caplog.records)
@@ -266,7 +283,7 @@ def test_dhcpnak_in_reboot_names_the_client_identity_cause(lk, caplog, phase, hi
     # A NAK to INIT-REBOOT is what a server keyed on option 61 sends after a client-id
     # change; the hint belongs there only, not on every NAK.
     keeper = _keeper(lk)
-    keeper._dhcp._rx = _reply(lk, lk.NAK, lease=None, message="requested address not available")
+    keeper._dhcp._replies.append(_reply(lk, lk.NAK, lease=None, message="requested address not available"))
     with caplog.at_level("WARNING", logger="lease-keeper"):
         keeper._dhcp._wait_for_dhcp_reply(lk.ACK, 0.2, phase)
     assert any("client-id was changed" in r.getMessage() for r in caplog.records) is hinted

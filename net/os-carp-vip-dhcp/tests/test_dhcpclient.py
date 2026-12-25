@@ -212,7 +212,7 @@ def test_feed_wakes_the_waiting_sequence(lk):
     c = _client(lk)
     rx = _reply(lk, lk.ACK, "100.64.4.7")
     c.feed(rx)
-    assert c._rx is rx
+    assert list(c._replies) == [rx]
     assert c._reply_ready.is_set()        # the waiting _wait_for_dhcp_reply returns at once
 
 
@@ -699,7 +699,7 @@ def test_an_init_reboot_lease_counts_from_its_first_request(lk, monkeypatch):
 
 def test_an_init_reboot_does_not_take_a_reply_left_from_before(lk, monkeypatch):
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
-    c._rx = _reply(lk, lk.ACK, "100.64.4.7")     # the answer to an earlier exchange
+    c._replies.append(_reply(lk, lk.ACK, "100.64.4.7"))     # the answer to an earlier exchange
     assert c.init_reboot("100.64.4.7") is False
     assert not c.binding.yiaddr
 
@@ -786,7 +786,7 @@ def test_a_reply_after_an_unanswered_request_is_logged_at_info(lk, monkeypatch, 
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
     ack = _reply(lk, lk.ACK, "100.64.4.7", lease=900)
-    c._reply_ready.on_wait = lambda: len(c.frames) == 2 and c._rx is None and c.feed(ack)
+    c._reply_ready.on_wait = lambda: len(c.frames) == 2 and not c._replies and c.feed(ack)
 
     with caplog.at_level("INFO", logger="lease-keeper"):
         assert c.renew() is True
@@ -821,7 +821,7 @@ def test_a_late_reply_does_not_silence_the_reply_after_a_retry(lk, monkeypatch, 
 
     with caplog.at_level("INFO", logger="lease-keeper"):
         c.feed(_reply(lk, lk.ACK, "100.64.4.7"))     # late: nothing outstanding
-        c._reply_ready.on_wait = lambda: len(c.frames) == 2 and c._rx is None and c.feed(ack)
+        c._reply_ready.on_wait = lambda: len(c.frames) == 2 and not c._replies and c.feed(ack)
         assert c.renew() is True
     assert len(_messages(caplog, "no request waiting")) == 1
     after_retry = [m for m in _messages(caplog, "DHCP reply") if "no request waiting" not in m]
@@ -843,7 +843,7 @@ def test_a_temporary_lease_is_counted_as_such_not_as_an_ack(lk):
     # A cable modem's stop-gap lease is dropped (see is_temporary); counted as an ACK, a
     # failed renewal would read as answered.
     c = _client(lk, min_lease_time=60)
-    c.renewal_round = lk.RenewalRound(active=True)
+    c.renewal_round = lk.RoundTally(active=True)
     for _ in range(2):
         c.feed(_reply(lk, lk.ACK, "192.168.100.10", lease=30))
     c.feed(_reply(lk, lk.ACK, "100.64.4.7", lease=900))
@@ -853,13 +853,13 @@ def test_a_temporary_lease_is_counted_as_such_not_as_an_ack(lk):
 def test_round_summary_is_safe_while_the_capture_thread_counts(lk):
     # summary() runs on the main thread while feed() counts on the capture thread.
     c = _client(lk)
-    c.renewal_round = lk.RenewalRound(active=True)
+    c.renewal_round = lk.RoundTally(active=True)
     kinds = [lk.ACK, lk.NAK, lk.OFFER, 99, 98, 97]
     stop = threading.Event()
 
     def capture():
         while not stop.is_set():
-            c.renewal_round = lk.RenewalRound(active=True)
+            c.renewal_round = lk.RoundTally(active=True)
             for mtype in kinds:
                 c.feed(_reply(lk, mtype, "100.64.4.7"))
     t = threading.Thread(target=capture, daemon=True)
@@ -890,7 +890,7 @@ def test_a_reply_after_a_failed_send_is_logged_at_info(lk, monkeypatch, caplog):
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
     ack = _reply(lk, lk.ACK, "100.64.4.7")
-    c._reply_ready.on_wait = lambda: c._rx is None and c.feed(ack)
+    c._reply_ready.on_wait = lambda: not c._replies and c.feed(ack)
 
     assert c.renew() is True                         # answered: nothing outstanding
 
@@ -910,7 +910,7 @@ def test_a_second_reply_to_an_answered_request_stays_at_debug(lk, monkeypatch, c
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
     ack = _reply(lk, lk.ACK, "100.64.4.7")
-    c._reply_ready.on_wait = lambda: c._rx is None and c.feed(ack)
+    c._reply_ready.on_wait = lambda: not c._replies and c.feed(ack)
     c._late_log = c._retry_log = lk.RateLimit(0)   # every line the throttles would let through
 
     with caplog.at_level("INFO", logger="lease-keeper"):
@@ -924,10 +924,10 @@ def test_replies_after_a_round_that_needed_a_retry_stay_at_debug(lk, monkeypatch
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
     ack = _reply(lk, lk.ACK, "100.64.4.7")
-    c._reply_ready.on_wait = lambda: len(c.frames) == 2 and c._rx is None and c.feed(ack)
+    c._reply_ready.on_wait = lambda: len(c.frames) == 2 and not c._replies and c.feed(ack)
     assert c.renew() is True
 
-    c._reply_ready.on_wait = lambda: c._rx is None and c.feed(ack)
+    c._reply_ready.on_wait = lambda: not c._replies and c.feed(ack)
     c._late_log = c._retry_log = lk.RateLimit(0)   # every line the throttles would let through
     with caplog.at_level("INFO", logger="lease-keeper"):
         c.feed(ack)                                  # a duplicate of the round's ACK

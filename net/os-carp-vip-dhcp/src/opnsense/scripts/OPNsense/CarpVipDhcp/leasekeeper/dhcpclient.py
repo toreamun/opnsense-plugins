@@ -6,6 +6,7 @@ replies arrive via feed().
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import NamedTuple
@@ -35,6 +36,7 @@ from .constants import (
     RENEW_REPLY_TIMEOUT,
     RENEW_UNICAST_ATTEMPTS,
     REPLY_LOG_INTERVAL,
+    REPLY_QUEUE_MAX,
     SEND_RETRY_DELAY,
     T1_FACTOR,
     T1_T2_MIN_GAP,
@@ -47,7 +49,7 @@ from .constants import (
     TimingSource,
     mtype_name,
 )
-from .lease import HeldLease, Lease, RenewalRound
+from .lease import HeldLease, Lease, RoundTally
 from .util import (
     RateLimit,
     in_subnet,
@@ -199,7 +201,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._temporary_logged = False   # logged once until a real lease is absorbed
         self._logged_unordered_timers = None  # the (lease, T1, T2) last reported as out of order
         self._no_lease_time_logged = False  # an ACK without a usable option 51, logged once
-        self.renewal_round = RenewalRound()  # the current renewal round (see renew())
+        self.renewal_round = RoundTally()  # the current renewal round (see renew())
+        self.acquire_round = RoundTally()  # the current or last acquire (see acquire())
         self._bug_trace_log = RateLimit(BUG_TRACEBACK_LOG_INTERVAL)
         self._awaiting_reply = False     # a request is out and its reply wait has not ended
         self._answered = False           # the last request sent got its reply
@@ -233,7 +236,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.ended_as_backup = False   # the last acquire ended because this node is a backup
         self.acks_accepted = 0         # ACKs adopted as lease state (a refused address is not)
 
-        self._rx = None                # latest DhcpReply snapshot (set via feed(), capture thread)
+        self._replies: deque[DhcpReply] = deque()   # unread, in order (feed() adds, on the capture thread)
         self._reply_ready = threading.Event()
 
     def send_options_summary(self):
@@ -253,9 +256,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     def feed(self, rx):
         """Hand a first-party (xid-matched) DhcpReply to the waiting sequence.
         Called on the capture thread; it logs the reply (see below), counts it into
-        the active renewal round, and hands it over with a lone ref-assign plus
-        the event set. A temporary lease (see is_temporary) is no answer and is
-        dropped here, so it never replaces a real answer still waiting to be read.
+        the active renewal round or else the acquire, and queues it: two servers can answer
+        one broadcast, and an ACK must not be lost to the NAK behind it. A temporary lease
+        (see is_temporary) is no answer and is dropped here.
 
         Logged at DEBUG, except two replies an INFO log must show (throttled, as the
         xid is in every broadcast frame): one that comes when no request is waiting
@@ -275,11 +278,12 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             LOG.debug("DHCP reply: %s", fmt_reply(rx))
 
         temporary = self.is_temporary(rx)
-        if renewal.active:
-            renewal.count_reply(rx.mtype, temporary)
+        (renewal if renewal.active else self.acquire_round).count_reply(rx.mtype, temporary)
+
         if temporary:
             return
-        self._rx = rx
+        if len(self._replies) < REPLY_QUEUE_MAX:   # any host on the segment can answer a broadcast xid
+            self._replies.append(rx)
         self._reply_ready.set()
 
     def on_arp_reply(self, frame):
@@ -364,8 +368,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         """Wait up to timeout for a reply of message-type `want_mtype`. Returns the
         DhcpReply on a match OR on a DHCPNAK (the caller checks rx.mtype == NAK
         to tell them apart -- a NAK ends the attempt, a match proceeds), or None
-        on timeout. Returning the snapshot avoids re-reading self._rx (set by the
-        capture thread) after the wait. phase / for_addr give the NAK log the
+        on timeout. Of several replies the first that fits counts, and the rest
+        is dropped before the next send. phase / for_addr give the NAK log the
         operator's actual context (which exchange, which address was refused)."""
         rx = None
         try:
@@ -381,14 +385,10 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         """The body of _wait_for_dhcp_reply. On the monotonic clock: a wall clock that
         steps (an NTP step after boot) must not stretch or cut the wait."""
         end = time.monotonic() + timeout
-        while time.monotonic() < end and not self._is_stopping():
-            self._reply_ready.clear()
-            self._reply_ready.wait(min(1.0, max(0.05, end - time.monotonic())))
-
-            rx = self._rx
-            if rx and rx.mtype == want_mtype and not self._lacks_address(rx, phase):
+        while (rx := self._next_reply(end)) is not None:
+            if rx.mtype == want_mtype and not self._lacks_address(rx, phase):
                 return rx
-            if rx and rx.mtype == NAK:
+            if rx.mtype == NAK:
                 # Surface the server's option-56 text (why it refused) if present;
                 # it is the operator's main clue for a rejected renew.
                 txt = sanitize_message(rx.message)
@@ -403,6 +403,23 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                             phase, for_addr or "an unspecified address",
                             rx.server_id or "unknown", self.xid,
                             f" via relay {rx.giaddr}" if rx.giaddr else "", reason, hint)
+                return rx
+        return None
+
+    def _next_reply(self, end) -> DhcpReply | None:
+        """The next queued reply to this exchange, waited for until `end` (monotonic); None
+        then, or on a stop: the lease can have run out there. The queue is read before each
+        wait and the event cleared after it, so a reply in between is never slept over."""
+        while (left := end - time.monotonic()) > 0 and not self._is_stopping():
+            if not self._replies:
+                self._reply_ready.wait(min(1.0, left))
+                self._reply_ready.clear()
+                continue
+
+            # A reply to the exchange before can come after the queue was cleared: the
+            # capture thread compares the xid before it parses the frame.
+            rx = self._replies.popleft()
+            if rx.xid in (None, self.xid):
                 return rx
         return None
 
@@ -529,6 +546,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         ended_as_backup tells the caller that a False came from a demotion, not from the
         server: the exchange stopped before a send because this node is a CARP backup."""
         self.ended_as_backup = False
+        self.acquire_round = RoundTally()
 
         if not self._acquire_started:
             self._acquire_started = True
@@ -605,15 +623,16 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         """SELECTING: broadcast DISCOVER until a server OFFERs. Returns the OFFER, or None
         on NAK/timeout/stop."""
         extra = [(DhcpOptName.REQUESTED_ADDR, request_ip)] if request_ip else []
+        tally = self.renewal_round if held else self.acquire_round
         for attempt in self._selecting_attempts(held):
             if self._must_end_exchange(Phase.DORA):
                 return None
-            self._rx = None
+            self._replies.clear()
             try:
                 self._send_expecting_reply(SendMsgType.DISCOVER, extra)
-                self.renewal_round.discovers += held is not None
+                tally.discovers += 1
             except Exception as e:  # pylint: disable=broad-exception-caught
-                self.renewal_round.send_failures += held is not None
+                tally.send_failures += 1
                 LOG.warning("DHCP DISCOVER send failed (attempt %d, xid 0x%08x): %s",
                             attempt, self.xid, e, exc_info=self._should_log_traceback(e))
                 self._pause(SEND_RETRY_DELAY)
@@ -641,10 +660,11 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         are BOUND. False on NAK/timeout/stop; an ACK for a different address
         goes through the on_changed_address policy hook."""
         sent_at = None   # the lease counts from the first REQUEST (RFC 2131 4.4.5)
+        tally = self.renewal_round if held else self.acquire_round
         for attempt in self._selecting_attempts(held):
             if self._must_end_exchange(Phase.DORA):
                 return False
-            self._rx = None
+            self._replies.clear()
             sent_at = time.monotonic() if sent_at is None else sent_at
             try:
                 self._send_expecting_reply(
@@ -652,9 +672,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                     [(DhcpOptName.SERVER_ID, offer.server_id),
                      (DhcpOptName.REQUESTED_ADDR, offer.yiaddr)],
                 )
-                self.renewal_round.requests += held is not None
+                tally.requests += 1
             except Exception as e:  # pylint: disable=broad-exception-caught
-                self.renewal_round.send_failures += held is not None
+                tally.send_failures += 1
                 LOG.warning("DHCP REQUEST send failed (attempt %d, xid 0x%08x): %s",
                             attempt, self.xid, e, exc_info=self._should_log_traceback(e))
                 self._pause(SEND_RETRY_DELAY)
@@ -703,11 +723,13 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             self._ensure_capture()
             if self._must_end_exchange(Phase.INIT_REBOOT):
                 return False
-            self._rx = None
+            self._replies.clear()
             sent_at = time.monotonic() if sent_at is None else sent_at
             try:
                 self._send_expecting_reply(SendMsgType.REQUEST, extra)
+                self.acquire_round.requests += 1
             except Exception as e:  # pylint: disable=broad-exception-caught
+                self.acquire_round.send_failures += 1
                 LOG.warning("DHCP INIT-REBOOT send failed (attempt %d, xid 0x%08x): %s",
                             attempt, self.xid, e, exc_info=self._should_log_traceback(e))
                 self._pause(SEND_RETRY_DELAY)
@@ -766,7 +788,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             if expiry_at is not None and time.monotonic() >= expiry_at:
                 LOG.debug("DHCP %s of %s: the lease has expired -- no further REQUEST", phase, yiaddr)
                 return False
-            self._rx = None
+            self._replies.clear()
             sent_at = time.monotonic() if sent_at is None else sent_at
             route = self._attempt_route(attempt, unicast_route, deadlines)
             try:
@@ -889,7 +911,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         and its counts start at zero. renew() starts one for a RENEW; a caller that goes
         straight to REBIND (a lease already past T2) starts it first."""
         self._exchange_started_at = None
-        self.renewal_round = RenewalRound(active=True)
+        self.renewal_round = RoundTally(active=True)
 
     def release(self, yiaddr=None, server_id=None):
         """RELEASE a lease -- the held one by default, or an explicit

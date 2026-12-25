@@ -316,7 +316,7 @@ RENEW_ANSWERED = [
     '  302.0 tick',
     '  302.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
     '  302.0 reply ACK',
-    '  302.0 log DEBUG DHCP RENEW ok 100.64.4.7 (lease=600s, expires ~t+902)',
+    '  302.0 log DEBUG DHCP RENEW ok 100.64.4.7 (lease=600s, renews ~t+602, expires ~t+902)',
     '  302.0 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
     '  302.0 end bound=100.64.4.7 master=True',
 ]
@@ -375,7 +375,7 @@ REBIND_ANSWERED = [
     '  357.0 log DEBUG no DHCP ACK to REBIND of 100.64.4.7 (attempt 1, xid)',
     '  357.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=55 exchange=3',
     '  357.0 reply ACK',
-    '  357.0 log INFO DHCP REBIND ok 100.64.4.7 (lease=600s, expires ~t+954)',
+    '  357.0 log INFO DHCP REBIND ok 100.64.4.7 (lease=600s, renews ~t+654, expires ~t+954)',
     '  357.0 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
     '  357.0 end bound=100.64.4.7 master=True',
 ]
@@ -462,7 +462,7 @@ DISCOVER_ANSWERED = [
     '  287.5 reply OFFER',
     '  287.5 send REQUEST ciaddr=0.0.0.0 dst=255.255.255.255 flags=0x8000 secs=6 exchange=6',
     '  287.5 reply ACK',
-    '  287.5 log INFO DHCP DORA ok 100.64.4.7 (lease=600s, expires ~t+888)',
+    '  287.5 log INFO DHCP DORA ok 100.64.4.7 (lease=600s, renews ~t+588, expires ~t+888)',
     '  287.5 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
     '  287.5 end bound=100.64.4.7 master=True',
 ]
@@ -754,7 +754,7 @@ EARLY_RENEW_ANSWERED = [
      'derived)'),
     '    2.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
     '    2.0 reply ACK',
-    '    2.0 log DEBUG DHCP RENEW ok 100.64.4.7 (lease=600s, expires ~t+602)',
+    '    2.0 log DEBUG DHCP RENEW ok 100.64.4.7 (lease=600s, renews ~t+302, expires ~t+602)',
     '    2.0 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
     '    2.0 end bound=100.64.4.7 master=True',
 ]
@@ -838,7 +838,7 @@ WOKEN_AFTER_T2 = [
     '  576.0 tick no-pulse',
     '  576.0 send REQUEST ciaddr=100.64.4.7 dst=255.255.255.255 flags=0x8000 secs=0 exchange=1',
     '  576.0 reply ACK',
-    '  576.0 log INFO DHCP REBIND ok 100.64.4.7 (lease=600s, expires ~t+1176)',
+    '  576.0 log INFO DHCP REBIND ok 100.64.4.7 (lease=600s, renews ~t+876, expires ~t+1176)',
     '  576.0 log INFO ARP nudge active: who-has 100.64.4.1 tell 100.64.4.7 (src 00:00:5e:00:01:fe) every 30s',
     '  576.0 end bound=100.64.4.7 master=True',
 ]

@@ -132,6 +132,29 @@ def test_the_bound_line_names_the_address_gateway_and_prefix_of_the_lease(lk, mo
     assert "server=192.0.2.2, gw=192.0.2.1, mask=/24)" in bound
 
 
+def test_the_bound_line_says_when_the_lease_is_renewed_and_when_it_ends(lk, monkeypatch, caplog):
+    # A lease of three days ends at the time of day it began: without a date that reads as now.
+    k = _keeper(lk, vhid=254)
+    noon = time.mktime((2026, 12, 25, 12, 0, 0, 0, 0, -1))
+    monkeypatch.setattr(time, "time", lambda: noon)
+    monkeypatch.setattr(time, "monotonic", lambda: 5000.0)
+
+    def acquire(*_a, **_kw):
+        b = k._dhcp.binding
+        b.yiaddr, b.lease_time, b.acquired_at = "192.0.2.10", 259200, 5000.0
+        return True
+
+    monkeypatch.setattr(k, "_ensure_capture", lambda: None)
+    monkeypatch.setattr(k, "_iface_link_up", lambda: True)
+    monkeypatch.setattr(k._dhcp, "acquire", acquire)
+    monkeypatch.setattr(k, "_maybe_arp_nudge", lambda *a, **kw: None)
+    caplog.set_level(logging.INFO)
+
+    k._acquire_step()
+    (bound,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("DHCP BOUND")]
+    assert "(lease=259200s, renews ~27 Dec 00:00, expires ~28 Dec 12:00, server=" in bound
+
+
 def test_acquire_step_asks_for_the_wait_that_fits(lk, monkeypatch):
     # No carrier: hold for the link (no backoff growth). A failed DORA: back off.
     k = _keeper(lk, vhid=254)
@@ -734,7 +757,7 @@ def test_an_early_renew_that_fails_says_so_rather_than_t1(lk, monkeypatch, caplo
 
 
 def test_round_summary_counts_replies_by_kind(lk):
-    r = lk.RenewalRound()
+    r = lk.RoundTally()
     r.requests = 3
     for mtype in (lk.ACK, lk.NAK, lk.OFFER, lk.ACK):
         r.count_reply(mtype)

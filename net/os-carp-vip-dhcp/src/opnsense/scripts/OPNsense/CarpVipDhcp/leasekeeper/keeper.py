@@ -79,12 +79,12 @@ class _Config:
 class _LinkState:
     """WAN-carrier state for the unbound link-return fast path (main-loop only).
     up: last carrier seen (None = not probed). ifconfig_failed: gate to log an
-    ifconfig probe failure once per episode. last_kick_at: epoch of the last
-    link-return kick (debounce). returned: set by _wait_and_serve on a
+    ifconfig probe failure once per episode. last_kick_at: when the last
+    link-return kick was (debounce, monotonic; None = never). returned: set by _wait_and_serve on a
     carrier return while unbound."""
     up: "bool | None" = None
     ifconfig_failed: bool = False
-    last_kick_at: float = 0.0
+    last_kick_at: "float | None" = None
     returned: bool = False
 
 
@@ -446,8 +446,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         prev = self._link.up
         self._link.up = up
         if up and prev is False:
-            now = time.time()
-            if now - self._link.last_kick_at < LINK_KICK_DEBOUNCE:
+            now = time.monotonic()
+            last = self._link.last_kick_at
+            if last is not None and now - last < LINK_KICK_DEBOUNCE:
                 return False
             self._link.last_kick_at = now
             return True
@@ -541,12 +542,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         binding = self._dhcp.binding
         changes = self._lease_change_summary(prior_facts)
         if phase == Phase.RENEW and not changes:
-            LOG.debug("DHCP RENEW ok %s (lease=%ss, expires ~%s)", binding.yiaddr, binding.lease_time,
-                      clock_at(self._dhcp.seconds_to_deadlines()[2]))
+            LOG.debug("DHCP RENEW ok %s (%s)", binding.yiaddr, self._lease_times_text())
         else:
             suffix = f" [{changes}]" if changes else ""
-            LOG.info("DHCP %s ok %s (lease=%ss, expires ~%s)%s", phase, binding.yiaddr, binding.lease_time,
-                     clock_at(self._dhcp.seconds_to_deadlines()[2]), suffix)
+            LOG.info("DHCP %s ok %s (%s)%s", phase, binding.yiaddr, self._lease_times_text(), suffix)
 
         self._publish_heartbeat()
         self._maybe_arp_nudge(force=True)
@@ -930,6 +929,12 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return True
         return False
 
+    def _lease_times_text(self):
+        """'lease=600s, renews ~12:05, expires ~12:10' for the lease just taken."""
+        renews_in, _rebinds_in, expires_in = self._dhcp.seconds_to_deadlines()
+        return (f"lease={self._dhcp.binding.lease_time}s, renews ~{clock_at(renews_in)}, "
+                f"expires ~{clock_at(expires_in)}")
+
     def _acquire_step(self) -> "_UnboundWait | None":
         """The unbound arm of the maintain loop: hold while there is no carrier,
         otherwise try one acquire. Returns the wait that should follow before the next
@@ -957,9 +962,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         binding = self._dhcp.binding
         if self._dhcp.acquire(self._follow_policy.target):
             self._link.up = True   # a completed DORA proves carrier
-            LOG.info("DHCP BOUND %s (lease=%ss, expires ~%s, server=%s, gw=%s, mask=%s)",
-                     binding.yiaddr, binding.lease_time, clock_at(self._dhcp.seconds_to_deadlines()[2]),
-                     binding.server_id, binding.lease_router or "?",
+            LOG.info("DHCP BOUND %s (%s, server=%s, gw=%s, mask=%s)",
+                     binding.yiaddr, self._lease_times_text(), binding.server_id, binding.lease_router or "?",
                      f"/{binding.last_mask_bits}" if binding.last_mask_bits else "none")
             self._publish_heartbeat()
             self._maybe_arp_nudge(force=True)
@@ -980,7 +984,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # passive backup path.
         if self._signals.stopping or self._dhcp.ended_as_backup:
             return None
-        LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed -- retrying in %ds", self._redora_backoff)
+        LOG.warning("DHCP acquire (DISCOVER/REQUEST) failed: %s -- retrying in %ds",
+                    self._dhcp.acquire_round.summary(), self._redora_backoff)
         return _UnboundWait.BACKOFF
 
     def _apply_unbound_wait(self, wait: "_UnboundWait | None") -> None:

@@ -218,7 +218,11 @@ def atomic_write(path, content):
 
 
 def clock_at(offset):
-    """Local wall-clock HH:MM of a moment `offset` seconds from now. Log
-    lines state future moments (renew/rebind/lease expiry) as relative
-    durations; the clock time saves the reader the mental arithmetic."""
-    return time.strftime("%H:%M", time.localtime(time.time() + offset))
+    """Local wall-clock HH:MM of a moment `offset` seconds from now, with the date
+    when it is not today ("28 Dec 15:44"). Log lines state future moments
+    (renew/rebind/lease expiry) as relative durations; the clock time saves the
+    reader the mental arithmetic."""
+    now = time.time()
+    then = time.localtime(now + offset)
+    is_today = then[:3] == time.localtime(now)[:3]
+    return time.strftime("%H:%M" if is_today else "%d %b %H:%M", then)

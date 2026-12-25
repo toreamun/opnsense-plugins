@@ -192,7 +192,7 @@ def test_the_failure_line_counts_the_discovers_that_were_not_sent(lk, monkeypatc
 
     k._dhcp._send_expecting_reply = failing
     seen = []
-    monkeypatch.setattr(lk.RenewalRound, "summary", lambda self: seen.append(self.send_failures) or "")
+    monkeypatch.setattr(lk.RoundTally, "summary", lambda self: seen.append(self.send_failures) or "")
     k._maintain_step()
     assert seen[-1] > 0
 

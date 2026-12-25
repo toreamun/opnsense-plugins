@@ -107,6 +107,8 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [The lease was given up at T2](#the-lease-was-given-up-at-t2) | field, source | open |
 | [A short backup spell made the keeper give up a valid lease](#a-short-backup-spell-made-the-keeper-give-up-a-valid-lease) | source | open |
 | [The lease clock must be a clock](#the-lease-clock-must-be-a-clock) | field, source, bench | settled |
+| [Of two answers the last one won](#of-two-answers-the-last-one-won) | source | settled |
+| [A time without a date read as no renewal](#a-time-without-a-date-read-as-no-renewal) | field | settled |
 | [dhclient's pauses between renewals have no fixed limit](#dhclients-pauses-between-renewals-have-no-fixed-limit) | source | open |
 | [A long outage overflows the secs field](#a-long-outage-overflows-the-secs-field) | source, bench | settled |
 | [Ask for every option you need](#ask-for-every-option-you-need) | source | settled |
@@ -618,13 +620,44 @@ and that no address has slipped in. It cannot check that the text is still true.
   forward.
 - **Did**: 1.19.3 counts from the first REQUEST on the monotonic clock. A keeper woken after T2
   makes one REBIND attempt (up to three REQUESTs); woken after the expiry it sends only DISCOVER.
+  1.21.0 counts the ARP nudge's interval and the wait between two link returns the same way: a
+  wall clock set back two hours stopped the nudges for two hours.
 - **Where**: `dhcpclient.py:deadlines`;
   `test_lease_timing.py::test_t1_is_counted_from_the_request_that_obtained_the_lease`; rows TMR-2,
   TMR-4 and TMR-5.
-- **Certainty**: measured on the bench.
-- **Open**: the limit on how often a follow may run, and the nudge interval, still use the wall
-  clock. The lease of a followed address is counted from when it was taken over, not from its
-  REQUEST.
+- **Certainty**: measured on the bench; the nudges with a fake clock.
+- **Open**: the limit on how often a follow may run still uses the wall clock, as it has to
+  outlive a restart; a time ahead of now is ignored. The lease of a followed address is counted
+  from when it was taken over, not from its REQUEST.
+
+### Of two answers the last one won
+
+- **Seen**: found in a review. The keeper had room for one unread reply. When two servers answer
+  the same broadcast REQUEST, one with an ACK and the other with a NAK, and one read of the
+  capture has both, the keeper saw only the NAK and dropped a lease that had just been extended.
+  In the other order the ACK hid the NAK; now that NAK counts, as in `dhclient`. A late OFFER could hide an ACK the same way, which cost
+  a new REQUEST after 4 s.
+- **Shows**: a broadcast can have several answers, and their order carries meaning. `dhclient`
+  takes them one by one, and a NAK that comes when it is bound again is discarded.
+- **Did**: from 1.21.0 the replies are queued and taken in order; the first that fits counts. A
+  reply that is in before the wait begins is read at once, and not up to a second later. A reply
+  to the exchange before, or one read after the lease ran out, is not taken.
+- **Where**: `dhcpclient.py:_next_reply`;
+  `test_reply_queue.py::test_an_ack_with_a_nak_right_behind_it_keeps_the_lease`; rows RCV-8 and
+  RCV-22.
+- **Certainty**: shown with a test; no user has reported it.
+
+### A time without a date read as no renewal
+
+- **Seen**: @xontik had a lease of three days. The log said "expires ~15:44" at 15:44, and then
+  nothing: a renewal that changes nothing is logged at debug level only. It read as if the keeper
+  did not renew ([#128](https://github.com/toreamun/opnsense-plugins/issues/128)). When an acquire
+  failed, the log did not say if the server was silent or had offered an address.
+- **Shows**: the INFO log is what a user has, so it must say what comes next.
+- **Did**: from 1.21.0 a time on another day has its date, the lines about a new lease also say
+  when it is renewed, and a failed acquire says what was sent and heard.
+- **Where**: `util.py:clock_at`, `keeper.py:_lease_times_text`, `lease.py:summary`.
+- **Certainty**: the user's log.
 
 ### dhclient's pauses between renewals have no fixed limit
 

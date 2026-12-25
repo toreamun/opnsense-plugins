@@ -49,15 +49,15 @@ class Lease:  # pylint: disable=too-many-instance-attributes
 
 
 @dataclass
-class RenewalRound:  # pylint: disable=too-many-instance-attributes
+class RoundTally:  # pylint: disable=too-many-instance-attributes
     """What one renewal round (from the RENEW at T1, on through REBIND, to an ACK, a
-    NAK or the lease given up) sent and got back, for the lines an INFO log shows
-    about a renewal that does not succeed at once. Counted only while `active`.
+    NAK or the lease given up) or one acquire sent and got back, for the lines an INFO
+    log shows when it does not succeed at once.
 
     The capture thread counts replies while the main thread reads summary(): plain
     integer fields, no container that grows, so a read never meets a change in
     size. A count that a race loses is one reply less in a log line."""
-    active: bool = False       # from the RENEW until an ACK is taken or the lease is dropped
+    active: bool = False       # a renewal round: from the RENEW until an ACK is taken or the lease is dropped
     requests: int = 0          # REQUESTs sent
     unicast_requests: int = 0  # how many of them went to the server itself
     discovers: int = 0         # DISCOVERs sent while the lease was still held (see rediscover)
@@ -84,12 +84,13 @@ class RenewalRound:  # pylint: disable=too-many-instance-attributes
             self.other_replies += 1
 
     def summary(self):
-        """'3 REQUESTs, no reply' / '4 REQUESTs, 1 NAK; 2 with another xid'."""
-        sent = f"{self.requests} REQUEST{'' if self.requests == 1 else 's'}"
-        if self.unicast_requests:
-            sent += f" ({self.unicast_requests} to the server)"
+        """'3 REQUESTs, no reply' / '4 REQUESTs, 1 NAK; 2 with another xid' / '5 DISCOVERs, 1 OFFER'."""
+        sent = []
+        if self.requests or not self.discovers:
+            to_server = f" ({self.unicast_requests} to the server)" if self.unicast_requests else ""
+            sent.append(f"{self.requests} REQUEST{'' if self.requests == 1 else 's'}{to_server}")
         if self.discovers:
-            sent += f" and {self.discovers} DISCOVER{'' if self.discovers == 1 else 's'}"
+            sent.append(f"{self.discovers} DISCOVER{'' if self.discovers == 1 else 's'}")
         got = ", ".join(f"{n} {name}" for n, name in
                         ((self.offers, "OFFER"), (self.acks, "ACK"), (self.naks, "NAK"), (self.other_replies, "other"),
                          (self.temporary_leases,
@@ -100,7 +101,7 @@ class RenewalRound:  # pylint: disable=too-many-instance-attributes
             notes.append(f"{self.send_failures} send{'' if self.send_failures == 1 else 's'} failed")
         if self.other_xid_replies:
             notes.append(f"{self.other_xid_replies} with another xid")
-        return f"{sent}, {got or 'no reply'}" + "".join(f"; {note}" for note in notes)
+        return f"{' and '.join(sent)}, {got or 'no reply'}" + "".join(f"; {note}" for note in notes)
 
 
 class HeldLease(NamedTuple):

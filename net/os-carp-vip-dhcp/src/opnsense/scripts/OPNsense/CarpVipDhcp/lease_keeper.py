@@ -13,7 +13,7 @@ raw /dev/bpf backend (pure Python stdlib, no packet library).
 
 Robustness:
   * Full DHCP lifecycle: DORA (Discover/Offer/Request/Ack) -> BOUND, RENEW at
-    T1, REBIND at T2, re-DORA at expiry.
+    T1, REBIND and DISCOVER by turns from T2, re-DORA at expiry.
   * Single instance via pidfile; heartbeat file (fresh = the lease is renewing).
   * Resilient capture: restarted if its thread dies (e.g. the interface flaps).
   * All I/O wrapped in try/except so the main loop never crashes; a non-zero
@@ -22,10 +22,10 @@ Robustness:
     --once/--release-on-exit -- so the address is not given up needlessly.
 
 Security posture (this daemon parses untrusted WAN traffic as root):
-  * The capture is NOT promiscuous by default: the BOOTP broadcast flag makes
-    the server broadcast its replies to a non-promiscuous socket, and the
-    gateway's unicast ARP reply to a nudge reaches us because the CARP master
-    already accepts the VIP's virtual MAC. --arp-listen-promisc is an opt-in
+  * The capture is NOT promiscuous by default: the BOOTP broadcast flag asks
+    the server to broadcast its replies, and the frames sent to the VIP's
+    virtual MAC alone (the ACK to a RENEW, the gateway's ARP replies) reach us
+    because the CARP master already accepts it. --arp-listen-promisc is an opt-in
     fallback (warned when enabled) for NICs that drop non-primary unicast.
   * The BPF filter is the next boundary: only DHCP (udp 67/68) and ARP replies
     reach Python -- untagged or 802.1Q priority-tagged (VID 0, treated as
@@ -287,8 +287,9 @@ def _build_arg_parser():
                          "a fresh entry (0 = off, suggested 120)")
     ap.add_argument("--arp-listen-promisc", action="store_true",
                     help="put the capture socket in promiscuous mode so the gateway's "
-                         "unicast ARP reply is seen on NICs that filter non-primary "
-                         "unicast MACs (default off; only needed if replies aren't seen)")
+                         "unicast ARP reply and the server's unicast ACK are seen on NICs "
+                         "that filter non-primary unicast MACs (default off; only needed "
+                         "if replies aren't seen)")
     ap.add_argument("--vlan-pcp", type=int, choices=VLAN_PCP_VALUES, default=0, metavar="0-7",
                     help="802.1p priority on every frame the keeper sends (DHCP and ARP); "
                          "0 (default) sets none, so the VLAN device's own priority applies")
@@ -502,14 +503,10 @@ def main():
         # per-path close. Otherwise a path that skips it leaks the socketpair (a
         # repeated in-process main() would leak two fds per call).
         try:
-            # Warn only when promiscuous capture is ACTUALLY in effect: it is gated on the ARP
-            # nudge (see Keeper.__init__), so a stale flag with the nudge disabled is ignored,
-            # not promiscuous -- warning off the raw flag would contradict that and misstate the
-            # node's security posture.
-            if args.arp_listen_promisc and args.arp_nudge > 0:
+            if args.arp_listen_promisc:
                 LOG.warning("ARP listen: PROMISCUOUS capture enabled on %s -- the daemon now "
                             "sees all traffic on the segment (opt-in fallback for NICs that "
-                            "drop the gateway's unicast ARP reply otherwise)", args.iface)
+                            "drop the frames sent to the VIP's MAC otherwise)", args.iface)
 
             _install_signal_handlers(keeper)
 

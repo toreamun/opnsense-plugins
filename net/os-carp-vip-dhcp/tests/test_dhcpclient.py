@@ -73,10 +73,36 @@ def test_reboot_nak_falls_through(lk):
     assert c.binding.yiaddr is None
 
 
-def test_an_init_reboot_ack_without_an_address_binds_the_one_asked_for(lk):
-    c = _client(lk)
-    c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, None)
-    assert c.init_reboot("100.64.4.7") is True
+@pytest.mark.parametrize("exchange", ["init-reboot", "offer", "request"])
+def test_an_answer_without_an_address_is_no_lease(lk, monkeypatch, exchange):
+    # RFC 2131 table 3: yiaddr is the address offered or assigned. Without one there is
+    # no lease in the answer; the wait goes on, and the next attempt gets a real one.
+    empty_offer, empty_ack = _reply(lk, lk.OFFER, None), _reply(lk, lk.ACK, None)
+    offer, ack = _reply(lk, lk.OFFER, "100.64.4.7"), _reply(lk, lk.ACK, "100.64.4.7")
+    answers = {"init-reboot": [empty_ack, ack], "offer": [empty_offer, offer, ack],
+               "request": [offer, empty_ack, ack]}[exchange]
+    c = _answering_client(lk, monkeypatch, answers)
+    assert (c.init_reboot if exchange == "init-reboot" else c.dora)("100.64.4.7") is True
+    assert c.binding.yiaddr == "100.64.4.7"
+    assert [mtype for mtype, *_ in c.sent] == {
+        "init-reboot": ["request", "request"], "offer": ["discover", "discover", "request"],
+        "request": ["discover", "request", "request"]}[exchange]
+
+
+def test_only_answers_without_an_address_leave_nothing_bound(lk, monkeypatch, caplog):
+    c = _answering_client(lk, monkeypatch, [_reply(lk, lk.ACK, None)] * lk.INIT_REBOOT_ATTEMPTS)
+    with caplog.at_level(logging.INFO, logger="lease-keeper"):
+        assert c.init_reboot("100.64.4.7") is False
+    assert c.binding.yiaddr is None
+    assert len(_messages(caplog, "without an address")) == 1
+
+
+@pytest.mark.parametrize("rebind", [False, True])
+def test_a_renewal_ack_without_an_address_extends_the_held_lease(lk, monkeypatch, rebind):
+    # ciaddr named the lease, so the answer is about it.
+    c = _answering_client(lk, monkeypatch, [_reply(lk, lk.ACK, None)])
+    c.binding.yiaddr = "100.64.4.7"
+    assert c.renew(rebind=rebind) is True
     assert c.binding.yiaddr == "100.64.4.7"
 
 
@@ -89,21 +115,26 @@ def test_an_init_reboot_ack_for_another_address_returns_the_follow_decision(lk, 
     ack = _reply(lk, lk.ACK, "100.64.4.60")
     c._wait_for_dhcp_reply = lambda want, timeout, *a: ack
     asked = []
-    c._on_changed_address = lambda *args: asked.append(args) or decision
+    c._on_changed_address = lambda *args, **kwargs: asked.append((args, kwargs)) or decision
     assert c.init_reboot("100.64.4.7") is decision
-    assert asked == [("100.64.4.60", ack, lk.Phase.INIT_REBOOT, True)]
+    assert len(asked) == 1
+    args, kwargs = asked[0]
+    assert args == ("100.64.4.60", ack, lk.Phase.INIT_REBOOT, True) and kwargs["sent_at"] is not None
 
 
 @pytest.mark.parametrize("decision", [True, False])
 def test_a_dora_ack_for_another_address_returns_the_follow_decision(lk, decision):
     c = _client(lk)
-    c.binding.yiaddr, c.binding.server_id = "100.64.4.60", "100.64.4.1"    # the OFFER
+    offer = _reply(lk, lk.OFFER, "100.64.4.60", server="100.64.4.1")
     ack = _reply(lk, lk.ACK, "100.64.4.60")
     c._wait_for_dhcp_reply = lambda want, timeout, *a: ack
     asked = []
-    c._on_changed_address = lambda *args: asked.append(args) or decision
-    assert c._request_offer("100.64.4.7") is decision
-    assert asked == [("100.64.4.60", ack, lk.Phase.DORA, True)]
+    c._on_changed_address = lambda *args, **kwargs: asked.append((args, kwargs)) or decision
+    assert c._request_offer(offer, "100.64.4.7") is decision
+    assert len(asked) == 1
+    args, kwargs = asked[0]
+    assert args == ("100.64.4.60", ack, lk.Phase.DORA, True)
+    assert kwargs["expected_server"] == "100.64.4.1" and kwargs["sent_at"] is not None
 
 
 def test_reboot_skipped_without_request_ip(lk):
@@ -358,7 +389,7 @@ def test_exchange_stops_sending_after_a_demotion(lk, monkeypatch, exchange):
     def run(roles):
         c, sent = _unanswered_client(lk, monkeypatch, roles)
         if exchange in ("renew", "rebind"):
-            c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
+            c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
             assert c.renew(rebind=exchange == "rebind") is False
             assert c.binding.yiaddr == "100.64.4.7"     # the lease is not revoked
         else:
@@ -947,10 +978,11 @@ def test_a_stop_during_a_pause_between_attempts_ends_the_exchange_within_a_secon
     monkeypatch.setattr(c, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
     monkeypatch.setattr(c, "_is_stopping", lambda: clock["now"] >= stop_at[0])
 
+    offer = _reply(lk, lk.OFFER, "192.0.2.10")
     run = {"discover": lambda: c._discover("192.0.2.10"),
-           "request": lambda: c._request_offer("192.0.2.10"),
+           "request": lambda: c._request_offer(offer, "192.0.2.10"),
            "reboot": lambda: c.init_reboot("192.0.2.10")}[exchange]
-    assert run() is False
+    assert not run()
     assert len(sent) == 1
     assert 0 <= clock["now"] - stop_at[0] <= 1.0   # the stop ended it, not an exchange that gave up early
 

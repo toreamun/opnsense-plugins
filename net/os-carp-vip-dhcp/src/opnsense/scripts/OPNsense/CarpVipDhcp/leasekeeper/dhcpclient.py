@@ -1,5 +1,5 @@
-"""The held lease (Lease) and the RFC 2131 client (DORA / INIT-REBOOT / renew /
-rebind / release) with its send/await machinery. Owns the binding but not the
+"""The RFC 2131 client (DORA / INIT-REBOOT / renew /
+rebind / release) with its send/await machinery. Owns the binding (lease.py) but not the
 packet capture: sends go through the injected capture backend and xid-matched
 replies arrive via feed().
 """
@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from .constants import (
     ACK,
@@ -17,6 +18,7 @@ from .constants import (
     BUG_TRACEBACK_LOG_INTERVAL,
     CLIENT_ID_MAC,
     DORA_ATTEMPTS_PER_STEP,
+    ETHER_BROADCAST,
     FALLBACK_LEASE_TIME,
     HTYPE_ETHERNET,
     INIT_REBOOT_ATTEMPTS,
@@ -25,21 +27,39 @@ from .constants import (
     LOGGER_NAME,
     MIN_T1,
     NAK,
+    NEXT_HOP_ARP_TIMEOUT,
     OFFER,
+    REBIND_PROGRESS_LOG_INTERVAL,
+    REDISCOVER_ATTEMPTS,
     RENEW_ATTEMPTS,
     RENEW_REPLY_TIMEOUT,
+    RENEW_UNICAST_ATTEMPTS,
     REPLY_LOG_INTERVAL,
     SEND_RETRY_DELAY,
     T1_FACTOR,
     T1_T2_MIN_GAP,
     T2_FACTOR,
+    ArpOp,
     DhcpOptCode,
     DhcpOptName,
     Phase,
     SendMsgType,
     TimingSource,
+    mtype_name,
 )
-from .util import RateLimit, is_bug, jittered, mac_to_bytes, mask_to_bits, new_xid, plausible_host_ipv4
+from .lease import HeldLease, Lease, RenewalRound
+from .util import (
+    RateLimit,
+    in_subnet,
+    is_bug,
+    jittered,
+    mac_to_bytes,
+    mask_to_bits,
+    new_xid,
+    plausible_host_ipv4,
+    plausible_next_hop_mac,
+    usable_gateway,
+)
 from .wire import (
     DhcpReply,
     OutboundDhcpMessage,
@@ -102,84 +122,11 @@ def identity_options(vendor_class, client_id, hostname, chaddr):
     return id_opts
 
 
-@dataclass
-class Lease:  # pylint: disable=too-many-instance-attributes
-    """The held DHCP binding: address, granting server, timing, and the
-    routing facts (options 3/1) the Parameter Request List asks for. During
-    a DORA it briefly holds the unconfirmed OFFER candidate; otherwise it is
-    the held (or last-held) binding. yiaddr None = unbound; forget_binding() clears
-    yiaddr and acquired_at, so the other fields survive as hints (logging, the
-    ARP-nudge target) until the next bind."""
-    yiaddr: str | None = None
-    server_id: str | None = None
-    lease_time: int = FALLBACK_LEASE_TIME
-    server_t1: int | None = None   # server-provided renewal time (DHCP opt 58)
-    server_t2: int | None = None   # server-provided rebinding time (DHCP opt 59)
-    last_router: str | None = None   # the last opt-3 gateway any lease gave (kept across leases)
-    last_mask_bits: int | None = None  # subnet prefix length from opt 1
-
-    # The opt-3 gateway of the CURRENT lease, for the route reconciler: unlike the
-    # sticky `last_router` above (kept as a nudge/logging hint), this is None when the
-    # lease in hand did not itself supply a router, so a new lease that omits it is
-    # never routed via the previous lease's (possibly wrong-subnet) gateway.
-    lease_router: str | None = None
-
-    # The mask (opt 1) and router (opt 3) of the LAST ACK only, None when that ACK
-    # omitted them: the network check compares these, so an ACK without the options
-    # cannot confirm a change the retained fields above still carry.
-    ack_mask_bits: int | None = None
-    ack_router: str | None = None
-
-    # Monotonic time of the REQUEST the lease is counted from (RFC 2131 4.4.5: "The
-    # client records the local time at which the DHCPREQUEST message is sent"); None
-    # when the age is unknown (no lease yet, or a backup spell: see Keeper).
-    acquired_at: float | None = None
-
-
-@dataclass
-class RenewalRound:  # pylint: disable=too-many-instance-attributes
-    """What one renewal round (from the RENEW at T1, on through REBIND, to an ACK, a
-    NAK or the lease given up) sent and got back, for the lines an INFO log shows
-    about a renewal that does not succeed at once. Counted only while `active`.
-
-    The capture thread counts replies while the main thread reads summary(): plain
-    integer fields, no container that grows, so a read never meets a change in
-    size. A count that a race loses is one reply less in a log line."""
-    active: bool = False       # from the RENEW until an ACK is taken or the lease is dropped
-    requests: int = 0          # REQUESTs sent
-    send_failures: int = 0     # REQUESTs the capture backend could not send
-    unanswered_requests: int = 0  # REQUESTs whose wait got no reply
-    acks: int = 0              # replies with our xid, by message type
-    naks: int = 0
-    other_replies: int = 0
-    temporary_leases: int = 0  # stop-gap leases, dropped (see DhcpClient.is_temporary)
-    other_xid_replies: int = 0  # replies to our MAC with another xid
-
-    def count_reply(self, mtype, temporary=False):
-        """Count one reply with our xid; a temporary lease apart, as it is no answer."""
-        if temporary:
-            self.temporary_leases += 1
-        elif mtype == ACK:
-            self.acks += 1
-        elif mtype == NAK:
-            self.naks += 1
-        else:
-            self.other_replies += 1
-
-    def summary(self):
-        """'3 REQUESTs, no reply' / '4 REQUESTs, 1 NAK; 2 with another xid'."""
-        sent = f"{self.requests} REQUEST{'' if self.requests == 1 else 's'}"
-        got = ", ".join(f"{n} {name}" for n, name in
-                        ((self.acks, "ACK"), (self.naks, "NAK"), (self.other_replies, "other"),
-                         (self.temporary_leases,
-                          "temporary lease" if self.temporary_leases == 1 else "temporary leases"))
-                        if n)
-        notes = []
-        if self.send_failures:
-            notes.append(f"{self.send_failures} send{'' if self.send_failures == 1 else 's'} failed")
-        if self.other_xid_replies:
-            notes.append(f"{self.other_xid_replies} with another xid")
-        return f"{sent}, {got or 'no reply'}" + "".join(f"; {note}" for note in notes)
+class UnicastRoute(NamedTuple):
+    """Where a RENEW to the leasing server itself goes: the server's address and the
+    MAC of the next hop towards it (the server on-link, else the router)."""
+    server_ip: str
+    mac: str
 
 
 @dataclass(frozen=True)
@@ -203,11 +150,14 @@ class DhcpHooks:
     a sequence mid-flight, is_backup (True only on a confirmed CARP backup) ends it
     before its next send, ensure_capture guarantees the capture is live before a
     send, and on_changed_address(got, rx, phase, release_on_enforce) -> bool
-    adjudicates an ACK whose address differs from the expected one."""
+    adjudicates an ACK whose address differs from the expected one. After a DISCOVER it
+    also gets expected_server, the one whose OFFER was requested: that need not be the
+    server of the lease still held. sent_at is when the lease of an accepted address counts
+    from (see DhcpClient.adopt)."""
     is_stopping: Callable[[], bool]
     is_backup: Callable[[], bool]
     ensure_capture: Callable[[], None]
-    on_changed_address: Callable[[str | None, DhcpReply, Phase, bool], bool]
+    on_changed_address: Callable[..., bool]
 
 
 class DhcpClient:  # pylint: disable=too-many-instance-attributes
@@ -258,6 +208,17 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         # other; capture thread only.
         self._late_log = RateLimit(REPLY_LOG_INTERVAL)
         self._retry_log = RateLimit(REPLY_LOG_INTERVAL)
+        self._no_address_log = RateLimit(REPLY_LOG_INTERVAL)
+        self._other_offer_log = RateLimit(REBIND_PROGRESS_LOG_INTERVAL)   # see _discover; main thread only
+
+        # The next hop's MAC, asked for with ARP before a unicast RENEW: the (sender,
+        # target) addresses the reply must have while the question is open, else None.
+        # The answer carries its question: a reply that the capture thread took to an
+        # earlier one may be stored late.
+        self._arp_question = None
+        self._arp_answer = None               # (question, MAC)
+        self._arp_answered = threading.Event()
+        self._renew_answered_unicast = None   # how the last RENEW was answered (None = not yet)
 
         # BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): monotonic start of the exchange,
         # the value the last DISCOVER carried, and a value pinned for REQUESTING.
@@ -321,6 +282,17 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._rx = rx
         self._reply_ready.set()
 
+    def on_arp_reply(self, frame):
+        """Take the next hop's MAC from the reply to this client's own open question (see
+        _unicast_route); any other ARP reply is none of its business. Capture thread."""
+        question = (frame.sender_ip, frame.target_ip)
+        if frame.op != ArpOp.REPLY or question != self._arp_question:
+            return
+        if not plausible_next_hop_mac(frame.sender_mac, self.chaddr):
+            return
+        self._arp_answer = (question, frame.sender_mac)
+        self._arp_answered.set()
+
     def _should_log_traceback(self, err):
         """exc_info for the log line of a failed send: True for a bug (see is_bug), at
         most once per BUG_TRACEBACK_LOG_INTERVAL for this client (an OSError uses none of it).
@@ -328,22 +300,25 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         on each attempt, so its traceback is not repeated."""
         return is_bug(err) and self._bug_trace_log.take()[0]
 
-    def _send_expecting_reply(self, mtype, extra_opts, ciaddr="0.0.0.0"):
-        # ciaddr is set for RENEW/REBIND (the client already owns the address);
-        # the broadcast flag stays on so the reply is reliably seen by the capture thread.
+    def _send_expecting_reply(self, mtype, extra_opts, ciaddr="0.0.0.0", route=None):
+        # ciaddr is set for RENEW/REBIND (the client already owns the address). route (a
+        # UnicastRoute) sends to that server; None broadcasts.
         self._answered = False
         self._awaiting_reply = True  # until the reply wait ends (see feed)
         try:
-            self._transmit(mtype, extra_opts, ciaddr)
+            self._transmit(mtype, extra_opts, ciaddr, route)
         except BaseException:
             self._awaiting_reply = False  # nothing went out, so no reply is being waited for
             raise
 
-    def _transmit(self, mtype, extra_opts, ciaddr):
-        """Encode and send one client message (see _send_expecting_reply)."""
+    def _transmit(self, mtype, extra_opts, ciaddr, route):
+        """Encode and send one client message (see _send_expecting_reply). A broadcast one
+        asks for a broadcast reply; one to the server does not, as in dhclient: RFC 2131
+        4.1 has the server answer to ciaddr."""
         self._capture.send_dhcp(OutboundDhcpMessage(
-            eth_src=self.eth_src, ip_src=ciaddr, ip_dst=IPV4_BROADCAST,
-            chaddr=self.chaddr_bytes, xid=self.xid, ciaddr=ciaddr, flags=BROADCAST_FLAG,
+            eth_src=self.eth_src, eth_dst=route.mac if route else ETHER_BROADCAST,
+            ip_src=ciaddr, ip_dst=route.server_ip if route else IPV4_BROADCAST,
+            chaddr=self.chaddr_bytes, xid=self.xid, ciaddr=ciaddr, flags=0 if route else BROADCAST_FLAG,
             options=build_outbound_options(mtype, extra_opts, self._id_opts, self._send_opts, self._param_req_list),
             secs=self._stamp_secs(mtype)))
 
@@ -411,7 +386,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             self._reply_ready.wait(min(1.0, max(0.05, end - time.monotonic())))
 
             rx = self._rx
-            if rx and rx.mtype == want_mtype:
+            if rx and rx.mtype == want_mtype and not self._lacks_address(rx, phase):
                 return rx
             if rx and rx.mtype == NAK:
                 # Surface the server's option-56 text (why it refused) if present;
@@ -430,6 +405,17 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                             f" via relay {rx.giaddr}" if rx.giaddr else "", reason, hint)
                 return rx
         return None
+
+    def _lacks_address(self, rx, phase):
+        """True for an OFFER or ACK that gives no address (yiaddr 0) in an exchange that
+        asks for one: RFC 2131 table 3 has the address there, so it is no lease, and the
+        wait goes on. In RENEW and REBIND ciaddr names the lease, and the answer is about
+        that address whatever yiaddr says."""
+        if rx.yiaddr or phase in (Phase.RENEW, Phase.REBIND):
+            return False
+        self._no_address_log.emit(LOG.info, "ignoring a DHCP %s without an address from %s",
+                                  mtype_name(rx.mtype), rx.server_id or "unknown")
+        return True
 
     def is_temporary(self, rx):
         """True when rx offers a lease shorter than the minimum lease time: a stop-gap
@@ -495,9 +481,10 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         # so no default is installed via a stale gateway); a renew of the same
         # address keeps the current lease's gateway unless the ACK refreshes it.
         if fresh_bind:
-            self.binding.lease_router = rx.router
+            self.binding.lease_router, self.binding.lease_mask_bits = rx.router, ack_mask_bits
         else:
             self.binding.lease_router = rx.router or self.binding.lease_router
+            self.binding.lease_mask_bits = ack_mask_bits or self.binding.lease_mask_bits
 
     def adopt(self, rx, sent_at=None):
         """Bind to the address in rx: the ACK that completes a DORA, or a
@@ -551,36 +538,71 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         (DISCOVER until an OFFER arrives) then the REQUESTING phase (REQUEST
         the offer until the ACK lands). Returns True once BOUND, False on
         failure/NAK."""
+        return self._discover_and_request(request_ip)
+
+    def rediscover(self, may_change_address, until):
+        """Ask for a new lease with DISCOVER while the old one is still held: some lines
+        answer that and no renewal. The binding changes only when an ACK is adopted, so an
+        unanswered DISCOVER, an unconfirmed OFFER and a NAK all leave the lease as it was.
+        The renewal round goes on afterwards with the secs it had. True once
+        bound anew. may_change_address: without it an OFFER of another address is passed
+        over, as its ACK would be refused. until: see HeldLease."""
+        held = HeldLease(until, may_change_address)
+        renewal_started_at = self._exchange_started_at
+        try:
+            return self._discover_and_request(self.binding.yiaddr, held)
+        finally:
+            self._exchange_started_at = renewal_started_at
+
+    def _discover_and_request(self, request_ip, held=None):
+        """One exchange of its own (xid, secs): DISCOVER, then the REQUEST for the OFFER.
+        `held` (a HeldLease) when a lease is still held, else None. The OFFER is no lease
+        and never touches the binding: a set yiaddr reads as bound."""
         self.xid = new_xid()
         self._exchange_started_at, self._pinned_secs = None, None
-        if self._discover(request_ip):
-            self._pinned_secs = self._discover_secs
-            try:
-                if self._request_offer(request_ip):
-                    return True
-            finally:
-                self._pinned_secs = None
+        offer = self._discover(request_ip, held)
+        if offer is None:
+            return False
 
-        # A failed DORA (NAK / timeout after an OFFER) must not leave the
-        # unconfirmed offered address in binding.yiaddr: _discover parks it there
-        # so _request_offer can REQUEST it, but _maintain_step reads a set yiaddr
-        # as "bound" and would then renew -- and the route reconciler install a
-        # default for -- a lease we never actually got. Clear it so we re-acquire.
-        self.binding.yiaddr = None
-        return False
+        self._pinned_secs = self._discover_secs
+        try:
+            return self._request_offer(offer, request_ip, held)
+        finally:
+            self._pinned_secs = None
 
-    def _discover(self, request_ip):
-        """SELECTING: broadcast DISCOVER until a server OFFERs; record the
-        offered address and server. False on NAK/timeout/stop."""
+    def _selecting_attempts(self, held):
+        """The attempts of a DISCOVER or its REQUEST, 1 and up: fewer while a lease is held,
+        as its upkeep waits meanwhile, and none that would start after held.until."""
+        for attempt in range(1, (REDISCOVER_ATTEMPTS if held else DORA_ATTEMPTS_PER_STEP) + 1):
+            self._ensure_capture()   # an interface flap leaves us deaf; first, as a restart takes a second
+            if held and time.monotonic() >= held.until:
+                return
+            yield attempt
+
+    def _back_off(self, attempt, held):
+        """The pause after an unanswered DISCOVER or REQUEST. While a lease is held none
+        comes after the last attempt, as the renewal loop has its own pause there, and none
+        goes past held.until."""
+        if held and attempt == REDISCOVER_ATTEMPTS:
+            return
+        pause = min(jittered(2 ** attempt), ACQUIRE_BACKOFF_MAX)
+        if held:
+            pause = min(pause, held.until - time.monotonic())
+        self._pause(pause)
+
+    def _discover(self, request_ip, held=None):
+        """SELECTING: broadcast DISCOVER until a server OFFERs. Returns the OFFER, or None
+        on NAK/timeout/stop."""
         extra = [(DhcpOptName.REQUESTED_ADDR, request_ip)] if request_ip else []
-        for attempt in range(1, DORA_ATTEMPTS_PER_STEP + 1):
-            self._ensure_capture()
+        for attempt in self._selecting_attempts(held):
             if self._must_end_exchange(Phase.DORA):
-                return False
+                return None
             self._rx = None
             try:
                 self._send_expecting_reply(SendMsgType.DISCOVER, extra)
+                self.renewal_round.discovers += held is not None
             except Exception as e:  # pylint: disable=broad-exception-caught
+                self.renewal_round.send_failures += held is not None
                 LOG.warning("DHCP DISCOVER send failed (attempt %d, xid 0x%08x): %s",
                             attempt, self.xid, e, exc_info=self._should_log_traceback(e))
                 self._pause(SEND_RETRY_DELAY)
@@ -588,25 +610,27 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
             rx = self._wait_for_dhcp_reply(OFFER, ACQUIRE_REPLY_TIMEOUT, Phase.DORA, request_ip)
             if rx and rx.mtype == NAK:
-                return False
+                return None
+            if rx and held and not held.may_change_address and rx.yiaddr != request_ip:
+                self._other_offer_log.emit(LOG.info, "server %s offers %s while the lease of %s still runs -- "
+                                           "not taken", rx.server_id or "unknown", rx.yiaddr, request_ip)
+                return None
             if rx:
-                self.binding.yiaddr, self.binding.server_id = rx.yiaddr, rx.server_id
-                return True
+                return rx
 
             # DEBUG (not INFO): a single missed OFFER is routine; the acquire's
             # overall failure is summarised once by the run loop. xid included so
             # the exchange can be matched against a packet capture.
             LOG.debug("no DHCP OFFER (attempt %d, xid 0x%08x)", attempt, self.xid)
-            self._pause(min(jittered(2 ** attempt), ACQUIRE_BACKOFF_MAX))
-        return False
+            self._back_off(attempt, held)
+        return None
 
-    def _request_offer(self, request_ip):
+    def _request_offer(self, offer, request_ip, held=None):
         """REQUESTING: REQUEST the offered address until the ACK lands and we
         are BOUND. False on NAK/timeout/stop; an ACK for a different address
         goes through the on_changed_address policy hook."""
         sent_at = None   # the lease counts from the first REQUEST (RFC 2131 4.4.5)
-        for attempt in range(1, DORA_ATTEMPTS_PER_STEP + 1):
-            self._ensure_capture()   # an interface flap between OFFER and here would leave us deaf
+        for attempt in self._selecting_attempts(held):
             if self._must_end_exchange(Phase.DORA):
                 return False
             self._rx = None
@@ -614,27 +638,32 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             try:
                 self._send_expecting_reply(
                     SendMsgType.REQUEST,
-                    [(DhcpOptName.SERVER_ID, self.binding.server_id),
-                     (DhcpOptName.REQUESTED_ADDR, self.binding.yiaddr)],
+                    [(DhcpOptName.SERVER_ID, offer.server_id),
+                     (DhcpOptName.REQUESTED_ADDR, offer.yiaddr)],
                 )
+                self.renewal_round.requests += held is not None
             except Exception as e:  # pylint: disable=broad-exception-caught
+                self.renewal_round.send_failures += held is not None
                 LOG.warning("DHCP REQUEST send failed (attempt %d, xid 0x%08x): %s",
                             attempt, self.xid, e, exc_info=self._should_log_traceback(e))
                 self._pause(SEND_RETRY_DELAY)
                 continue
 
-            rx = self._wait_for_dhcp_reply(ACK, ACQUIRE_REPLY_TIMEOUT, Phase.DORA, self.binding.yiaddr)
+            rx = self._wait_for_dhcp_reply(ACK, ACQUIRE_REPLY_TIMEOUT, Phase.DORA, offer.yiaddr)
             if rx and rx.mtype == NAK:
                 return False   # NAK -> back to INIT; the run loop re-acquires (DISCOVER)
             if rx:
+                if not (rx.server_id and plausible_host_ipv4(rx.server_id)):
+                    rx = rx._replace(server_id=offer.server_id)   # the REQUEST named it, so it answered
                 got = rx.yiaddr
                 if request_ip and got != request_ip:
-                    return self._on_changed_address(got, rx, Phase.DORA, True)
+                    return self._on_changed_address(got, rx, Phase.DORA, True, expected_server=offer.server_id,
+                                                    sent_at=sent_at)
                 self.adopt(rx, sent_at=sent_at)
                 return True
             LOG.debug("no DHCP ACK from %s for %s (attempt %d, xid 0x%08x)",
-                      self.binding.server_id, self.binding.yiaddr, attempt, self.xid)
-            self._pause(min(jittered(2 ** attempt), ACQUIRE_BACKOFF_MAX))
+                      offer.server_id, offer.yiaddr, attempt, self.xid)
+            self._back_off(attempt, held)
         return False
 
     # init_reboot() and renew() share _request_offer's REQUEST->ACK shape: they are
@@ -678,11 +707,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 return False   # server refused our known address -> full DISCOVER
             if rx:
                 got = rx.yiaddr
-                if got and got != request_ip:
-                    return self._on_changed_address(got, rx, Phase.INIT_REBOOT, True)
+                if got != request_ip:
+                    return self._on_changed_address(got, rx, Phase.INIT_REBOOT, True, sent_at=sent_at)
                 self.adopt(rx, sent_at=sent_at)
-                if not self.binding.yiaddr:
-                    self.binding.yiaddr = request_ip   # ACK without yiaddr: we asked for it
                 return True
             LOG.debug("no DHCP ACK to INIT-REBOOT for %s (attempt %d, xid 0x%08x)",
                       request_ip, attempt, self.xid)
@@ -698,12 +725,12 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         re-acquire). When the lease's expiry is known, no REQUEST goes out and no
         reply is waited for past it: its ciaddr would name a lease that has run out."""
         # RENEWING/REBINDING (RFC 2131 4.3.2): ciaddr identifies the lease, so
-        # server_id AND requested_addr MUST NOT be set in either state. We always
-        # broadcast (the co-resident non-promiscuous capture needs the reply
-        # broadcast), so any server may answer, which is fine for a single-server
-        # ISP WAN. `rebind` is still load-bearing: it picks the log label AND
-        # (via the `phase` it sets) relaxes the expected-server check in the
-        # caller's on_changed_address hook, since at T2 any server may
+        # server_id AND requested_addr MUST NOT be set in either state. Until T2 a round goes
+        # to the leasing server itself (RFC 2131 4.4.5), and its last attempt is broadcast:
+        # some lines answer only the one, some only the other. From T2 on everything is
+        # broadcast. `rebind`, a retry after a failed round, does not change the way: it can
+        # come long before T2. It relaxes (via the `phase` it sets) the expected-server
+        # check in the caller's on_changed_address hook, since at T2 any server may
         # legitimately answer.
         yiaddr = self.binding.yiaddr
         if not yiaddr:
@@ -712,9 +739,14 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         if not rebind:
             self.begin_renewal()
 
+        # One xid per call: the lease is counted from the first REQUEST here, so an ACK to an
+        # earlier call, minutes ago, must not pass for an answer to this one.
+        self.xid = new_xid()
+
         deadlines = self.deadlines()
         expiry_at = deadlines[2] if deadlines is not None else None
         sent_at = None
+        unicast_route = self._unicast_route(yiaddr, deadlines)
         for attempt in range(1, RENEW_ATTEMPTS + 1):
             self._ensure_capture()
             if self._must_end_exchange(phase):
@@ -725,10 +757,12 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 return False
             self._rx = None
             sent_at = time.monotonic() if sent_at is None else sent_at
+            route = self._attempt_route(attempt, unicast_route, deadlines)
             try:
                 # RENEW/REBIND carry no extra options -- ciaddr identifies the lease.
-                self._send_expecting_reply(SendMsgType.REQUEST, [], ciaddr=yiaddr)
+                self._send_expecting_reply(SendMsgType.REQUEST, [], ciaddr=yiaddr, route=route)
                 self.renewal_round.requests += 1
+                self.renewal_round.unicast_requests += route is not None
             except Exception as e:  # pylint: disable=broad-exception-caught
                 self.renewal_round.send_failures += 1
                 LOG.warning("DHCP %s send failed (xid 0x%08x, ciaddr %s): %s",
@@ -745,12 +779,13 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                 self.forget_binding()
                 return False
             if rx:
+                self._log_answered_way(phase, route)
                 got = rx.yiaddr
                 if got and got != self.binding.yiaddr:
                     # Some dynamic servers change the address at renewal (ACK with a
                     # new yiaddr) instead of NAKing. Route it through the same
                     # follow-or-enforce-reservation decision (and hardening) as the initial DORA.
-                    return self._on_changed_address(got, rx, phase, False)
+                    return self._on_changed_address(got, rx, phase, False, sent_at=sent_at)
                 self._absorb_ack(rx, self.binding.lease_time, sent_at=sent_at)
                 return True
             self.renewal_round.unanswered_requests += 1
@@ -760,6 +795,83 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             LOG.debug("no DHCP ACK to %s of %s (attempt %d, xid 0x%08x)",
                       phase, yiaddr, attempt, self.xid)
         return False
+
+    @staticmethod
+    def _past_t2(deadlines):
+        """Whether the lease's T2 has passed: from then on RFC 2131 4.4.5 asks any server,
+        by broadcast. False when the lease's age is unknown."""
+        return deadlines is not None and time.monotonic() >= deadlines[1]
+
+    def _attempt_route(self, attempt, unicast_route, deadlines):
+        """The way this attempt goes: to the server for the first ones before T2, else None
+        (broadcast)."""
+        if attempt > RENEW_UNICAST_ATTEMPTS or self._past_t2(deadlines):
+            return None
+        return unicast_route
+
+    def _unicast_route(self, yiaddr, deadlines):
+        """The way to the leasing server for a renewal, or None to broadcast it: past T2, no
+        server or next hop known, or a next hop that does not tell its MAC. Asked for with
+        ARP at each renewal, so a router replaced since the last one is never sent to.
+        Nothing is asked on a stop, past T2 or as a backup, whose frames would move the
+        shared MAC."""
+        server_ip, next_hop = self.binding.server_id, self._next_hop(yiaddr)
+        if server_ip is None or next_hop is None:
+            return None
+        self._ensure_capture()
+
+        # The role first: its probe takes time, in which a stop or T2 can come.
+        if self._is_backup() or self._is_stopping() or self._past_t2(deadlines):
+            return None
+
+        question = (next_hop, yiaddr)
+        self._arp_answer = None
+        self._arp_answered.clear()
+        self._arp_question = question
+        try:
+            self._capture.send_arp_request(self.chaddr, yiaddr, next_hop)
+            self._arp_answered.wait(NEXT_HOP_ARP_TIMEOUT)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            LOG.warning("ARP request for %s failed -- the RENEW is broadcast: %s",
+                        next_hop, e, exc_info=self._should_log_traceback(e))
+        finally:
+            self._arp_question = None
+
+        answered, mac = self._arp_answer or (None, None)
+        if answered != question or mac is None:
+            LOG.debug("no ARP reply from %s, the way to the server %s -- the RENEW is broadcast",
+                      next_hop, server_ip)
+            return None
+        return UnicastRoute(server_ip, mac)
+
+    def _next_hop(self, yiaddr):
+        """The address a frame to the leasing server is handed to: the server itself when
+        this lease's own mask puts it on-link, else this lease's own router (never one
+        remembered from an earlier lease). None when neither is known."""
+        binding = self.binding
+        if not binding.server_id or not plausible_host_ipv4(binding.server_id) or binding.server_id == yiaddr:
+            return None
+        if binding.lease_mask_bits and in_subnet(binding.server_id, yiaddr, binding.lease_mask_bits):
+            return binding.server_id
+        router = binding.lease_router
+        return router if router and usable_gateway(router, yiaddr, binding.lease_mask_bits) else None
+
+    def _log_answered_way(self, phase, route):
+        """Say which kind of REQUEST the server answered, as it tells what the line accepts:
+        at INFO the first time and when it changes, else at DEBUG. Nothing where only
+        broadcast was possible: that tells nothing."""
+        sent_to_server = self.renewal_round.unicast_requests
+        if not sent_to_server:
+            return
+        unicast = route is not None
+        level = logging.DEBUG if unicast == self._renew_answered_unicast else logging.INFO
+        self._renew_answered_unicast = unicast
+
+        if route is not None:
+            LOG.log(level, "DHCP %s answered when sent to the server %s (via %s)", phase, route.server_ip, route.mac)
+        else:
+            LOG.log(level, "DHCP %s answered after a broadcast (no reply yet to %d sent to the server)",
+                    phase, sent_to_server)
 
     def begin_renewal(self):
         """Start a renewal round: its BOOTP 'secs' count from here, on through rebinding,
@@ -771,10 +883,14 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     def release(self, yiaddr=None, server_id=None):
         """RELEASE a lease -- the held one by default, or an explicit
         (yiaddr, server_id) pair (an enforced reservation releases an address it was
-        granted but refuses to keep)."""
+        granted but refuses to keep). Never from a CARP backup: its lease is the
+        master's, as the two share the MAC."""
         if yiaddr is None:
             yiaddr, server_id = self.binding.yiaddr, self.binding.server_id
         if not yiaddr:
+            return
+        if self._is_backup():
+            LOG.info("CARP backup now -- no DHCP RELEASE of %s", yiaddr)
             return
 
         # The client-id is the only identity option a RELEASE carries: RFC 2131

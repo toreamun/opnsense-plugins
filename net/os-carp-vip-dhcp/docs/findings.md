@@ -174,11 +174,11 @@ and that no address has slipped in. It cannot check that the text is still true.
   - 1.19.1: REBIND ends on the clock. Before, it lasted almost twice as long as it should, with
     this lease about 15 to 20 hours past the expiry (estimated from the code).
   - 1.19.3: the lease clock, `secs` and the log of a failed renewal.
-  - In work, not released: RENEW goes straight to the server first, as `dhclient` does, with one
-    broadcast in each round. From T2 the keeper alternates REBIND and DISCOVER and keeps the lease
-    until it expires.
-- **Where**: `renewal.py:_rebind`, `dhcpclient.py:renew`; `test_keeper_renewal.py`; rows REN-1,
-  REN-2, RBD-1 and RCV-10.
+  - 1.21.0, so far as a pre-release: RENEW goes straight to the server first, as `dhclient` does,
+    with one broadcast in each round. From T2 the keeper alternates REBIND and DISCOVER and keeps
+    the lease until it expires.
+- **Where**: `renewal.py:_ask_until_expiry`, `dhcpclient.py:renew`; `test_unicast_renew.py`,
+  `test_lease_until_expiry.py`; rows REN-1, REN-2, RBD-1 and RCV-10.
 - **Certainty**: that no reply reached the keeper is in the user's logs. **Why** is not proven;
   there is no capture of a renewal that failed. Our first reading, that the ISP had dropped the
   session, was a guess. It does not fit 17 December, when the gateway answered all the time. For
@@ -187,18 +187,23 @@ and that no address has slipped in. It cannot check that the text is still true.
   lease may already have run out. The logs do not show when it was obtained. On the bench, a
   server that drops broadcast REQUESTs gives the same pattern, and a direct RENEW cures it. That
   does not prove that Orange is such a server.
-- **Open**: whether Orange answers a direct RENEW. It needs a test version on such a line.
+- **Open**: whether Orange answers a direct RENEW. The user was asked to try 1.21.0-rc.1 on
+  25 December 2026.
 
 ### Other ISPs do answer a broadcast renewal
 
 - **Seen**: our own pair has a line with a 300 s lease and the server on the local segment.
-  Broadcast renewals have been answered there since July 2026.
+  Broadcast renewals have been answered there since July 2026. On 25 December 2026 it answered
+  direct ones as well: 12 of 12 in half an hour with 1.21.0-rc.1. The first answer came after 5 ms,
+  straight to the lease's MAC and not as a broadcast.
 - **Shows**: which form an ISP answers depends on the ISP. A keeper that only sent direct renewals
   could break lines that work today.
-- **Did**: nothing in what is released, where every REQUEST is a broadcast. The direct RENEW in
-  work keeps one broadcast in every round for this reason.
+- **Did**: the direct RENEW of 1.21.0 keeps one broadcast in every round for this reason. Up to
+  1.20.0 every REQUEST is a broadcast.
 - **Where**: row REN-1.
-- **Certainty**: measured in the keeper's log; no packet capture.
+- **Certainty**: the broadcast renewals are measured in the keeper's log, the first direct
+  one also in a packet capture. The server there is the gateway itself, so the line says nothing about a
+  server behind a relay.
 
 ### Orange France needs VLAN priority 6 and identity options
 
@@ -536,8 +541,9 @@ and that no address has slipped in. It cannot check that the text is still true.
   [#128](https://github.com/toreamun/opnsense-plugins/issues/128) to find it.
 - **Did**: the RFC matrix has a column for the premise and one for its test. A direct RENEW is
   written and tested on the bench: with a server that ignores broadcasts, with one that ignores
-  direct requests, through a router, and with a server that is away at T1. Not released.
-- **Where**: `dhcpclient.py:renew`; rows REN-1, REN-2 and DSC-2.
+  direct requests, through a router, and with a server that is away at T1. It is in 1.21.0, so far
+  as a pre-release.
+- **Where**: `dhcpclient.py:renew`; `test_unicast_renew.py`; rows REN-1, REN-2 and DSC-2.
 - **Certainty**: the bench part is measured: a server that drops broadcast renewals costs the old
   code the lease, and the new code renews at once.
 - **Open**: a direct reply reaches only the master's switch port, so a backup does not hear a
@@ -550,15 +556,15 @@ and that no address has slipped in. It cannot check that the text is still true.
   T2 of its own; on the Orange line 14 hours. The log said "lease expired".
 - **Shows**: a server that is away for a while costs the lease earlier than it must. RFC 2131
   keeps it until it expires. On the Orange line the early DISCOVER happened to be what helped.
-- **Did**: 1.20.0 says in the log what happened. Decided on 23 December 2026 and in work, not
-  released: keep the lease until it expires, alternate REBIND and DISCOVER from T2, and forget the
-  old lease only when a new one is confirmed. An early DISCOVER *instead* of the lease was
+- **Did**: 1.20.0 says in the log what happened. Decided on 23 December 2026 and in 1.21.0, so far
+  as a pre-release: keep the lease until it expires, alternate REBIND and DISCOVER from T2, and
+  forget the old lease only when a new one is confirmed. An early DISCOVER *instead* of the lease was
   rejected: a master without a lease loses its default route in Enforce if the first DISCOVER does
   not bring a new one.
-- **Where**: `renewal.py:_rebind_deadline`, `renewal.py:_give_up_reason`; rows RBD-1, TMR-5 and
-  TMR-8.
-- **Certainty**: measured.
-- **Open**: the change is not released.
+- **Where**: `renewal.py:_retry_plan`, `renewal.py:_ask_until_expiry`;
+  `test_lease_until_expiry.py`; rows RBD-1, TMR-5 and TMR-8.
+- **Certainty**: measured on the bench. No real line has shown a lease kept past T2 yet.
+- **Open**: the final release.
 
 ### The lease clock must be a clock
 
@@ -587,11 +593,11 @@ and that no address has slipped in. It cannot check that the text is still true.
   15000 on an unanswered 3-day lease with the default timers, and up to 21000 with Orange's.
 - **Shows**: neither is a model for us. `dhclient` leaves too much to chance on short leases, the
   RFC rule is too sparse for them, and our own pace is far too dense on long ones.
-- **Did**: decided on 23 December 2026 and in work, not released: pauses of about 10, 20, 40, 80
-  and 160 s, then at most 5 minutes, never more than half the time left.
-- **Where**: `renewal.py:_rebind`, `constants.py:REBIND_RETRY_INTERVAL`; rows TMR-6 and TMR-7.
+- **Did**: decided on 23 December 2026 and in 1.21.0, so far as a pre-release: pauses of about 10,
+  20, 40, 80 and 160 s, then at most 5 minutes, never more than half the time left.
+- **Where**: `renewal.py:_RetryPauses`, `constants.py:RETRY_PAUSE_MAX`; rows TMR-6 and TMR-7.
 - **Certainty**: calculated and simulated, never captured from a real `dhclient`.
-- **Open**: the pauses are not released.
+- **Open**: the final release.
 
 ### A long outage overflows the secs field
 
@@ -715,12 +721,12 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Where**: `keeper.py:_on_dhcp_reply`, `policy.py:process_peer_ack`; [single-IP guide, section
   3](single-ip-wan-carp.md); row RCV-16.
 - **Certainty**: the 3 seconds are measured.
-- **Open**: this does **not** work for a backup that has never held the lease since its keeper
-  started, which is the normal state of a backup. The keeper compares with its own lease and has
-  none. Measured on two nodes, 23 December 2026: it heard the ACK, did not follow, became master
-  with the old address after 2.5 s, asked for itself and had the new one after 3.4 s. The fix, in
-  work and not released, compares with the configured address: the nodes then disagreed for 0.12
-  s. When the server answers the master alone, the backup cannot hear it, and they disagree for
+- **Open**: up to 1.20.0 this does **not** work for a backup that has never held the lease since
+  its keeper started, which is the normal state of a backup. The keeper compares with its own
+  lease and has none. Measured on two nodes, 23 December 2026: it heard the ACK, did not follow,
+  became master with the old address after 2.5 s, asked for itself and had the new one after 3.4 s.
+  1.21.0, so far a pre-release, compares with the configured address: the nodes then disagreed for
+  0.12 s. When the server answers the master alone, the backup cannot hear it, and they disagree for
   3.3 s with the fix and 3.5 s without. We accept that: the new address was in service on a master
   after 3.7 to 3.8 s in all four runs, because CARP starts over when the address changes. The
   alternatives (a broadcast renewal first, or a channel between the nodes) cost more than they
@@ -1085,7 +1091,9 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Shows**: that a direct reply reaches the keeper on the bench does not prove it for a card that
   filters on the MAC. Capture on each node's own port. ISPs with relays, physical cards and
   switches can only be learnt from users, which is why the issues matter so much.
-- **Did**: **ARP listen in promiscuous mode** is kept for such cards. It works only while the ARP
-  nudge is on.
-- **Where**: `keeper.py:effective_promisc`; row RCV-10.
+- **Did**: the option to listen in promiscuous mode is kept for such cards. Up to 1.20.0 it is
+  called **ARP listen in promiscuous mode** and works only while the ARP nudge is on. From 1.21.0
+  (so far a pre-release) it is **Listen in promiscuous mode** and no longer needs the nudge, since
+  the server's answer to a direct RENEW needs it too.
+- **Where**: `capture_bpf.py:_configure`; row RCV-10.
 - **Certainty**: measured.

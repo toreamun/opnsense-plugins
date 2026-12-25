@@ -92,8 +92,8 @@ class RoleWatcher:
     def poll_is_backup(self):
         """Poll now; True when this node is a confirmed backup. The DHCP exchange asks it
         before every send. It commits the role, so a probe that fails next cannot undo a
-        demotion. It is not the keeper's _role_tick: mid-DORA the binding holds an address
-        that is only offered, and the route reconcile would take it for a lease."""
+        demotion. It is not the keeper's _role_tick, which also reconciles the routes and
+        the MAC rewrite: work for between the exchanges, not between two sends."""
         self.poll()
         return self.last_known_master is False
 

@@ -124,16 +124,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # back (DHCP replies and ARP replies, routed below). Promiscuous
         # capture is off by default; the rationale lives in lease_keeper.py's
         # module docstring (its security posture section).
-        # Promiscuous capture serves ONLY the ARP nudge reply (unicast to the CARP vMAC);
-        # DHCP replies are forced broadcast, so they are caught without it. With the nudge
-        # disabled (interval 0) there is nothing for it to catch, so a stale promisc flag is
-        # ignored rather than needlessly receiving all segment traffic.
-        effective_promisc = bool(arp_listen_promisc and arp_nudge_interval > 0)
-        if arp_listen_promisc and not effective_promisc:
-            LOG.info("ARP listen promiscuous is set but the ARP nudge is disabled (interval "
-                     "0) -- ignoring it; promiscuous capture only serves the nudge reply")
+        # It serves the frames sent to the CARP vMAC alone, on a NIC that drops those: the
+        # ARP replies (to the nudge and to a renewal's question) and the ACK to a RENEW
+        # sent to the server itself. So it holds with the nudge off too.
         self._capture: Capture = BpfCapture(
-            iface, effective_promisc, self._on_dhcp_reply, self._on_arp_reply, vlan_pcp)
+            iface, bool(arp_listen_promisc), self._on_dhcp_reply, self._on_arp_reply, vlan_pcp)
 
         # ARP nudge component: owns the pacing and reachability state; the
         # keeper supplies the lease binding per nudge (_maybe_arp_nudge) and the
@@ -248,7 +243,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _on_arp_reply(self, frame):
         """Capture-backend ARP callback: the gateway answering our nudge
-        (reachability stamp); the nudge component does the matching."""
+        (reachability stamp) or the question of a renewal under way (the next hop's
+        MAC). Each component does its own matching."""
+        self._dhcp.on_arp_reply(frame)
         self._nudge.on_arp_reply(frame, self._dhcp.binding.yiaddr, self._nudge_target())
 
     def _chaddr_matches(self, frame):
@@ -293,7 +290,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # thread -- which routes it through the same follow hardening
         # (sane / same-class / expected-server / throttle) as a first-party
         # ACK and never acts on the capture thread.
-        if not self._follow_policy.follow_enabled or not self._dhcp.binding.yiaddr or not self._chaddr_matches(frame):
+        #
+        # Compared with the VIP's address too: a node that has been backup since it
+        # started holds no lease of its own, and is the one that must follow.
+        vip = self._follow_policy.target
+        if not self._follow_policy.follow_enabled or not vip or not self._chaddr_matches(frame):
             return
         rx = parse_reply(frame)
 
@@ -303,7 +304,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # class / expected-server / throttle) when it consumes the observation.
         # A temporary lease (a cable modem's own, see DhcpClient.is_temporary) is no
         # observation, as it is no answer to our own exchanges.
-        if (rx.mtype == ACK and rx.yiaddr and rx.yiaddr != self._dhcp.binding.yiaddr
+        if (rx.mtype == ACK and rx.yiaddr and rx.yiaddr not in (self._dhcp.binding.yiaddr, vip)
                 and plausible_host_ipv4(rx.yiaddr) and not self._dhcp.is_temporary(rx)):
             self._follow_policy.observe_peer_ack(rx)
             self._wake_loop()   # wake the maintain-loop sleep now, don't wait for the tick
@@ -369,10 +370,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         self._mismatch = (got, want, self._dhcp.acks_accepted)
         write_heartbeat(self._cfg.heartbeat_path, mismatch_line(time.time(), got, want))
 
-    def _on_changed_address(self, got, rx, phase, release_on_enforce):
+    def _on_changed_address(self, *args, **kwargs):
         """DhcpClient's changed-address hook -> the FollowPolicy decision. A
         shim because the client is constructed before the policy exists."""
-        return self._follow_policy.on_changed_address(got, rx, phase, release_on_enforce)
+        return self._follow_policy.on_changed_address(*args, **kwargs)
 
     def _dispatch_follow_update(self, old_ip, new_ip, net_args):
         """FollowPolicy's injected side-effect seam: dispatch the configd
@@ -529,10 +530,11 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         return ", ".join(parts)
 
     def _on_lease_extended(self, phase, prior_facts):
-        """A RENEW or REBIND (the Phase) landed a fresh lease: refresh the heartbeat
+        """A RENEW, a REBIND or a DISCOVER while the lease was held (the Phase) landed a
+        fresh lease: refresh the heartbeat
         and force an ARP nudge. A steady RENEW that changed nothing logs at DEBUG so
         a short lease does not fill the log between events; a RENEW that changed the
-        gateway, prefix or renew timers -- and every REBIND (recovery from a failed renew is
+        gateway, prefix or renew timers -- and every REBIND or DORA (recovery from a failed renew is
         notable) -- logs at INFO stating what changed. The default route is
         reconciled by the loop-head reconcile on the next _maintain_step entry (a
         renewed lease can carry a new option-3 gateway), so it is not repeated here."""
@@ -801,7 +803,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         flap the master's return path. So it just holds whatever binding it has and
         does the same steady upkeep as a master waiting out T1 (heartbeat, role
         poll, default route + backup egress, and follow convergence via the sleep's
-        process_peer_ack, which needs a kept binding), minus the renew. On promotion the sleep breaks and the
+        process_peer_ack), minus the renew. On promotion the sleep breaks and the
         _maintain_step gate reopens: a backup still keeping the binding from an
         earlier spell as master (the takeover hint, not reported as held; see
         _held_address) routes at once, a lease-less one after a single DORA.
@@ -810,6 +812,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         master renew the shared lease, so the age of the binding it keeps becomes
         unknown here (see DhcpClient.deadlines)."""
         self._dhcp.binding.acquired_at = None
+        self._ensure_capture()   # listening is all a backup does: it follows the master's ACK
         self._maintenance_tick(master=False)
         self._wait_and_serve(HEARTBEAT_REFRESH_INTERVAL, poll_link=False)
 
@@ -897,7 +900,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # their own periodic reconcile.
         self._reconcile_routes(role)
 
-        # Wait out T1 and RENEW; on failure REBIND until T2, then expire (renewal.py).
+        # Wait out T1 and RENEW; on failure keep asking until the lease expires (renewal.py).
         self._bound_lease_pass().run()
 
     def _bound_lease_pass(self):
@@ -909,7 +912,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             maintenance_tick=self._maintenance_tick,
             role_tick=self._role_tick,
             lease_facts=self._lease_facts,
-            on_lease_extended=self._on_lease_extended))
+            on_lease_extended=self._on_lease_extended,
+            may_change_address=lambda: self._follow_policy.follow_enabled))
 
     def _wait_for_link_return(self, secs):
         """Sleep up to secs while UNBOUND, watching for the WAN carrier to

@@ -313,10 +313,10 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         os.write(gen.fd, frame)
 
     def send_dhcp(self, msg: OutboundDhcpMessage) -> None:
-        """Broadcast one DHCP client message (an OutboundDhcpMessage) as raw encoded frames."""
+        """Send one DHCP client message (an OutboundDhcpMessage) as a raw encoded frame."""
         payload = encode_bootp_request(msg.chaddr, msg.xid, msg.ciaddr, msg.flags, msg.options, secs=msg.secs)
         dgram = encode_ipv4_udp(msg.ip_src, msg.ip_dst, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, payload)
-        self._write(encode_ether(ETHER_BROADCAST, msg.eth_src, ETHERTYPE_IPV4, dgram))
+        self._write(encode_ether(msg.eth_dst, msg.eth_src, ETHERTYPE_IPV4, dgram))
 
     def send_arp_request(self, sender_mac: str, sender_ip: str, target_ip: str) -> None:
         """Broadcast an ARP who-has target_ip tell sender_ip from sender_mac."""

@@ -267,23 +267,27 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         except OSError as e:
             LOG.warning("could not persist follow timestamp: %s", e)
 
-    def on_changed_address(self, got, rx, phase, release_on_enforce):
+    def on_changed_address(self, got, rx, phase, release_on_enforce,  # pylint: disable=too-many-arguments
+                           *, expected_server=None, sent_at=None):
         """An ACK arrived whose address differs from the one we hold/request.
 
         In follow mode: validate the address (sane, same routability class, from
         the expected server), throttle against flap/spoof storms, then adopt it
         (rewrite the CARP VIP). Otherwise (enforce reservation): alarm on the mismatch.
         Returns True if we are now bound to `got`, False if the caller should
-        re-acquire.
+        re-acquire. expected_server: the server the ACK must come from, when that is not
+        the held lease's (the OFFER's, after a DISCOVER). sent_at: when the first REQUEST
+        that drew the ACK went out; None for the peer's.
         """
         if not self.follow_enabled:
             self._refuse_mismatch(got, rx, phase, release_on_enforce)
             return False
 
         what = f"follow {self.target} -> {got}"
-        return self._followable(got, rx, phase, what) and self._follow_to(got, rx, phase, what)
+        return (self._followable(got, rx, phase, what, expected_server)
+                and self._follow_to(got, rx, phase, what, sent_at))
 
-    def _followable(self, got, rx, phase, log_label):
+    def _followable(self, got, rx, phase, log_label, expected_server=None):
         """True if an ACK for `got` may move the VIP: a plausible address of the
         target's routability class, not from another server than the one that
         leased it (checked when both are known, and not at REBIND, where any server
@@ -299,7 +303,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
                       rx.server_id)
             return False
 
-        leased_from = self._dhcp.binding.server_id
+        leased_from = expected_server or self._dhcp.binding.server_id
         if phase != Phase.REBIND and rx.server_id and leased_from and rx.server_id != leased_from:
             LOG.error("%s: ACK from unexpected server %s (leased from %s) -- not following",
                       phase, rx.server_id, leased_from)
@@ -307,7 +311,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
 
         return not self._throttled(phase, log_label)
 
-    def _follow_to(self, got, rx, phase, log_label):
+    def _follow_to(self, got, rx, phase, log_label, sent_at):
         """Dispatch the follow to `got` and adopt it. True once dispatched (or
         already asked for); False when the dispatch could not be launched, with the
         target, the binding and the throttle left as they were, so the next ACK for
@@ -341,12 +345,13 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         self._record_follow_time()
         self.target = got
         self._net_candidate = None     # the follow carries the network args itself
-        self._dhcp.adopt(rx)
+        self._dhcp.adopt(rx, sent_at=sent_at)
         return True
 
     def _refuse_mismatch(self, got, rx, phase, release_on_enforce):
         """Enforce reservation: the server gave another address than the target. Alarm,
-        publish the mismatch and, when asked, release the refused grant and forget it."""
+        publish the mismatch and, when asked, release the refused grant. A lease held
+        meanwhile is not touched."""
         # A fixed reservation must always return the target. A server that
         # keys on the client-id (option 61) also hands out another address while it
         # still holds the target for a different client identity, for example after
@@ -358,10 +363,6 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         self._publish_mismatch(got, self.target)
         if release_on_enforce:
             self._dhcp.release(got, rx.server_id)
-
-            # DORA's OFFER phase already recorded a tentative yiaddr; drop it so
-            # the run loop re-acquires instead of renewing the refused grant.
-            self._dhcp.forget_binding()
 
     def _net_change(self, address, bits, router, old_router=None):
         """Compare a lease (its address, subnet mask as bits, opt 1, and router, opt 3)
@@ -597,6 +598,6 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         # change the prefix or gateway).
         if not self.follow_enabled or not rx.yiaddr or rx.yiaddr in (self._dhcp.binding.yiaddr, self.target):
             return
-        LOG.info("observed peer DHCP ACK for %s (we hold %s) -- following early to converge",
-                 rx.yiaddr, self._dhcp.binding.yiaddr)
+        LOG.info("observed peer DHCP ACK for %s (the VIP is %s) -- following early to converge",
+                 rx.yiaddr, self.target)
         self.on_changed_address(rx.yiaddr, rx, Phase.PEER_ACK, release_on_enforce=False)

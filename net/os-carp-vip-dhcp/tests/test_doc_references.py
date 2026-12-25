@@ -1,5 +1,5 @@
-"""The two review matrices name code by function, field and quoted comment. A rename that
-forgets them leaves a reviewer without the code a row rests on."""
+"""The two review matrices and the findings name code by function, field and quoted comment. A
+rename that forgets them leaves a reviewer without the code a row or a finding rests on."""
 # pylint: disable=missing-function-docstring
 import ast
 import pathlib
@@ -11,6 +11,7 @@ import pytest
 PLUGIN = pathlib.Path(__file__).resolve().parent.parent
 SRC = PLUGIN / "src"
 RFC_MATRIX = (PLUGIN / "docs" / "rfc-matrix.md").read_text(encoding="utf-8")
+FINDINGS = (PLUGIN / "docs" / "findings.md").read_text(encoding="utf-8")
 DUTY_MATRIX = (PLUGIN.parent.parent / "REVIEW-MATRIX.md").read_text(encoding="utf-8")
 
 # `file:name`. The .c files are dhclient's, cited by line at a fixed tag.
@@ -84,3 +85,85 @@ def test_a_matrix_names_methods_of_the_right_class(matrix):
     named = {(owner, name) for owner, name in _METHOD.findall(matrix) if name not in _FILE_SUFFIXES}
     assert named
     assert not {(owner, name) for owner, name in named if name not in members.get(owner, ())}
+
+
+_FINDING = re.compile(r"^### ([^\n]+)\n(.*?)(?=^##|^---$|\Z)", re.MULTILINE | re.DOTALL)
+_OVERVIEW_ROW = re.compile(r"^\| \[(.+?)\]\(#([\w-]+)\) \| .+? \| (.+?) \|$", re.MULTILINE)
+_IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+_MAC = re.compile(r"\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b|\b[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}\b", re.IGNORECASE)
+_IPV6 = re.compile(r"\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){3,7}\b|\b[0-9a-f]{1,4}(?::[0-9a-f]{1,4})*::", re.IGNORECASE)
+_STATUSES = {"open", "settled", "experimental", "not tested"}
+
+# The start-up lease every such cable modem hands out, and the two half routes.
+_PUBLIC_KNOWLEDGE = {"192.168.100.1", "192.168.100.10", "0.0.0.0", "128.0.0.0"}
+
+
+def _findings():
+    """{title: text} for every finding, which are the headings below the overview."""
+    found = _FINDING.findall(FINDINGS.split("\n---\n", 1)[1])
+    assert len(dict(found)) == len(found), "two findings with the same title"
+    return dict(found)
+
+
+def _anchor(title):
+    return re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
+
+
+def test_the_overview_lists_every_finding_in_order():
+    rows = _OVERVIEW_ROW.findall(FINDINGS)
+    assert [title for title, _, _ in rows] == list(_findings())
+    assert not [title for title, anchor, _ in rows if anchor != _anchor(title)]
+
+
+def test_every_link_inside_the_findings_leads_somewhere():
+    anchors = {_anchor(title) for title in re.findall(r"^#+ (.+)$", FINDINGS, re.MULTILINE)}
+    assert not set(re.findall(r"\]\(#([\w-]+)\)", FINDINGS)) - anchors
+
+
+@pytest.mark.parametrize("title", _findings())
+def test_a_finding_has_its_fields(title):
+    fields = re.findall(r"^- \*\*(\w+)\*\*", _findings()[title], re.MULTILINE)
+    allowed = ["Seen", "Shows", "Did", "Where", "Certainty", "Open"]
+    assert fields == [field for field in allowed if field in fields]
+    assert not {"Seen", "Shows", "Did", "Certainty"} - set(fields)
+    assert not re.findall(r"^- \*\*\w+\*\*:?\s*(?=- \*\*|\Z)", _findings()[title], re.MULTILINE), "an empty field"
+
+
+def test_an_open_finding_says_what_is_open():
+    status = {title: state for title, _, state in _OVERVIEW_ROW.findall(FINDINGS)}
+    assert not set(status.values()) - _STATUSES
+    assert not [title for title, text in _findings().items() if status[title] == "open" and "- **Open**:" not in text]
+
+
+@pytest.mark.parametrize("name", sorted({m[0] for m in _REFERENCE.findall(FINDINGS)}))
+def test_the_findings_name_code_that_exists(name):
+    source = _source(name)
+    known = _python_names(source) if name.endswith(".py") else set(re.findall(r"\w+", source))
+    wanted = {symbol for file, symbol in _REFERENCE.findall(FINDINGS) if file == name}
+    assert not wanted - known
+
+
+def test_the_findings_name_files_and_tests_that_exist():
+    files = {path.name for root in (PLUGIN, PLUGIN.parent.parent) for path in
+             (root.rglob("*") if root == PLUGIN else root.glob("*")) if path.is_file()}
+    named = set(re.findall(r"`([\w.-]+\.(?:py|php|inc|sh|conf))[`:]", FINDINGS))
+    assert named
+    missing = named - files
+    assert not missing
+    assert not [path for path in re.findall(r"`(src/[\w./-]+)`", FINDINGS) if not (PLUGIN / path).is_file()]
+    for name, test in re.findall(r"`(test_\w+\.py)::(\w+)`", FINDINGS):
+        assert f"def {test}(" in (PLUGIN / "tests" / name).read_text(encoding="utf-8")
+
+
+def test_the_findings_name_matrix_rows_that_exist():
+    rows = set(re.findall(r"^\| ([A-Z]+-\d+) \|", RFC_MATRIX, re.MULTILINE))
+    lines = re.findall(r"\brows?\s+((?:[A-Z]+-\d+(?:,| to| and)?\s+)*[A-Z]+-\d+)", FINDINGS)
+    named = {row for line in lines for row in re.findall(r"[A-Z]+-\d+", line)}
+    assert named
+    assert not named - rows
+
+
+def test_the_findings_hold_no_address_of_a_user():
+    assert not set(_IPV4.findall(FINDINGS)) - _PUBLIC_KNOWLEDGE
+    assert not _MAC.findall(FINDINGS)
+    assert not _IPV6.findall(FINDINGS)

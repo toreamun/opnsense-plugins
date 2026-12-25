@@ -13,6 +13,20 @@ Backup egress is an opt-in feature (default off) that gives the backup node
 egress **via the master**, without reintroducing the leak or black-hole that the
 default-route feature eliminated.
 
+## Set it up
+
+1. Set **Own default route by CARP role** to Observe or Enforce on the WAN keeper. The fields
+   below are hidden until you do.
+2. Turn on advanced mode in the keeper dialog and tick **Backup egress (internet while not
+   master)**.
+3. Set **Backup egress gateway** to an internal CARP VIP, such as the LAN's.
+4. See that the master translates the backup's own address: the source of the Source NAT rule
+   must cover it.
+5. Save, **Apply**, and sync to the other node.
+
+With Observe the backup's log only says what it would do (`[observe] would route backup egress
+via`). With Enforce it says `backup egress routed via`, and `netstat -rn4` shows the routes.
+
 ## What it does
 
 The reconcile loop keeps a **backup-egress route set** installed while this node
@@ -189,7 +203,7 @@ active locally, so the recommended VIP gateway is not caught by this guard.
 | Backup egress route form | `/1`-split (default, full internet, leak-safe) or specific prefixes. |
 | Backup egress gateway | A stable next hop that means "the master": a CARP VIP (recommended) or a separate uplink gateway. Leave blank to derive the peer from an interface. |
 | Backup egress interface (for auto-derive) | Used only to derive the `/30`/`/31` peer when the gateway is blank. Ignored when a gateway is set (the route uses the gateway's own on-link interface). |
-| Backup egress prefixes | For the specific-prefixes form: IPv4 CIDRs separated by comma or space. |
+| Backup egress prefixes | For the specific-prefixes form: IPv4 CIDRs, one per entry. |
 
 ## Leak-safety guardrail
 

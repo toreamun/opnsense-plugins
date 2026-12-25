@@ -126,7 +126,8 @@ class CarpVipDhcpStatus extends AbstractStatus
         }
         if ($problems !== []) {
             $this->warn(sprintf(
-                gettext('CARP-VIP DHCP lease keeper problem: %s. HA failover may not work until resolved.'),
+                gettext('CARP-VIP DHCP lease keeper problem: %s. HA failover may not work until resolved. '
+                    . 'See Interfaces: Virtual IPs DHCP: Status.'),
                 implode(', ', $problems)
             ));
         }

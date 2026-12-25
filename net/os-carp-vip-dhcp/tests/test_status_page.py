@@ -115,6 +115,7 @@ def test_the_nudge_button_shows_the_message():
 def test_missing_status_data_is_an_error_and_not_an_empty_configuration():
     empty = _run_page_function("noKeepersRow", {"keepers": []})
     assert "No keepers configured." in empty
+    assert "tick Enabled" in empty and "CARP virtual IP with its address" in empty
     for data in ({"error": "no data"}, {"keepers": None}, {"keepers": {}}):
         row = _run_page_function("noKeepersRow", data)
         assert "Could not read the keeper status" in row and "No keepers configured" not in row

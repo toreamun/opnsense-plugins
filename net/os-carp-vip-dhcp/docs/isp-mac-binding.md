@@ -252,8 +252,10 @@ NICs, with frames captured per node: with the option on, no frame left the maste
 own MAC; failover in both directions moved the rewrite with the role, also with the
 master's keeper killed; a keeper disabled on the master and applied, and the option turned
 off, removed it; and removing the package on the master removed it. A prototype of the same netgraph graph, in the
-design tests, also ran on a VLAN WAN. Not tested: physical NICs at gigabit speed, lagg,
-netmap IPS, OPNsense 26.1, and how long the new master sends
+design tests, also ran on a VLAN WAN. On OPNsense 26.1 the
+option did the same, but in one of ten role changes the old master went on sending from the lease
+MAC for 0.6 s after the new one had started. Not tested: physical NICs at gigabit speed, lagg,
+netmap IPS, and how long the new master sends
 from its own MAC after a failover, an Apply or an upgrade before its keeper has built the
 rewrite.
 

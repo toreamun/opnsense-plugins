@@ -235,8 +235,8 @@ class BackupEgressReconciler:
                                       "address", cfg.gateway)
                 return None
             if own:
-                self._warn_unresolved("backup egress: gateway %s is this node's own address "
-                                      "(config-sync trap) -- not routing via self", cfg.gateway)
+                self._warn_unresolved("backup egress: gateway %s is this node's own address, "
+                                      "or a CARP VIP it is master of -- not routing via self", cfg.gateway)
                 return None
             return cfg.gateway
         if not cfg.peer_iface:

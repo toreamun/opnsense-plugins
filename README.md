@@ -49,7 +49,7 @@ Five steps; only the install command needs a root shell, the rest is GUI. Start 
    The script resolves the latest release, verifies the maintainer signature on its checksum manifest, and installs the package. Prefer to establish trust yourself? Use the verified [manual install](#manual-install) or [build from source](#build-from-source) below.
 3. **Add a keeper** under **Interfaces ‣ Virtual IPs DHCP**: pick the CARP VIP, tick **Enabled**, save and apply. The defaults are right for most lines: it follows a dynamic address, keeps the gateway's ARP fresh, and runs on both nodes for seamless failover.
 4. **Point your traffic at the VIP.** Keeping the lease alive is half the job; your NAT must *use* the failover-capable address. Under **Firewall ‣ NAT ‣ Source NAT**, translate outbound traffic to the **CARP VIP** (a rule left on the node's own WAN address does not fail over). On a **dynamic** address, set **Sync firewall alias** on the keeper and translate to that alias instead of a literal IP, so NAT follows the address automatically. See OPNsense's [CARP how-to: Setup outbound NAT](https://docs.opnsense.org/manual/how-tos/carp.html#setup-outbound-nat) and *Following a dynamic address* below.
-5. **Check the Status page** (or the dashboard widget). Working looks like the screenshot above: **Lease** says **held**, **CARP status** is **MASTER**, and the **ARP nudge** column shows a **green check** (the gateway answers the nudge). On the backup node, Lease shows **standby**: a backup sends no DHCP, holds no lease of its own and takes the lease over when it is promoted. CARP status is **BACKUP**, and ARP nudge shows **never** (or the age of its last nudge as master) with no check mark, since only the master nudges. That is all expected. A persistent problem raises a **dashboard banner**, so a silent failure on the spare cannot go unnoticed.
+5. **Check the Status page** (or the dashboard widget). Working looks like the screenshot above: **Lease** says **held**, **CARP status** is **MASTER**, and the **ARP nudge** column shows a **green check** (the gateway answers the nudge). On the backup node, Lease shows **standby**: a backup sends no DHCP, holds no lease of its own and takes the lease over when it is promoted. CARP status is **BACKUP**, and ARP nudge shows **never** (or the age of its last nudge as master) with no check mark, since only the master nudges. That is all expected. A persistent problem raises a **dashboard banner**, so a silent failure on the spare cannot go unnoticed. Something else? See [If it does not work](#if-it-does-not-work).
 
 - **Update:** re-run the same install command. It always fetches the latest signed release and reinstalls in place; settings are preserved. To pin a release, append its tag from the [releases page](https://github.com/toreamun/opnsense-plugins/releases):
   ```sh
@@ -59,6 +59,38 @@ Five steps; only the install command needs a root shell, the rest is GUI. Start 
 - **Help and feedback:** [open an issue](https://github.com/toreamun/opnsense-plugins/issues). Questions and "it works on my line" are as welcome as bugs. The keeper log (**Interfaces ‣ Virtual IPs DHCP ‣ Log**) and your ISP/line type help, but open one anyway if you do not have them. Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 > **Trust note on the one-liner.** The bootstrap script runs as root before it can verify itself (trust-on-first-use over GitHub TLS; the signature check it performs lives inside the as-yet-unverified script). The [manual install](#manual-install) path verifies everything before anything runs.
+
+## If it does not work
+
+Start on **Interfaces ‣ Virtual IPs DHCP ‣ Status**, on the node that is CARP master. The **Log** page says more; set its **Level** to **Debug (all)** to see the replies, timeouts and retries.
+
+| What you see | Likely cause | What to do |
+|---|---|---|
+| **No keepers configured**, though you added one | The keeper is not enabled or not applied, or this node has no CARP VIP with the keeper's address | Tick **Enabled**, save and **Apply**. If you changed the VIP's address by hand, select the VIP again in the keeper first. On the second node, check that the CARP VIP exists with the same address as on the first |
+| Service **stopped**, or a red **Heartbeat age** | The keeper does not run, or it hangs. The rest of the row may be out of date | Start or restart it with the buttons at the top of the page. If it does not stay up, look in the log for the reason |
+| Lease **not held**, and the log repeats `DHCP acquire (DISCOVER/REQUEST) failed` | The keeper gets no lease from the ISP | See [No answer from the ISP](#no-answer-from-the-isp) |
+| Lease **not held**, and the log says `refusing to follow ... across the private/public boundary` | The VIP has a private address and the ISP gives a public one, or the other way round | Give the VIP an address of the kind the ISP hands out, on both nodes. Then select it again in the keeper, save and **Apply** |
+| Lease **mismatch** | The lease policy is one of the **Enforce** choices, and the ISP gave another address than the VIP has | If the address is reserved for you, check that the keeper has the MAC and the **Client identifier** that the ISP reserved it for. If you have no reservation, choose **Follow dynamic address**; the VIP then gets the new address |
+| Lease **configuration error** | The keeper cannot use one of its settings and sends no DHCP | The ERROR line in the log says which |
+| Lease **held**, but no internet through the VIP | The VIP's subnet mask is not the ISP's, Source NAT does not use the VIP, or the node has no default route | Check all three. If they are right, the ISP may [check the source MAC](net/os-carp-vip-dhcp/docs/isp-mac-binding.md#how-to-recognise-it) |
+| Internet works, then stops after some minutes though the lease is **held** | The ISP's gateway has forgotten which MAC the VIP has | Keep the **ARP nudge** on (it is by default). If it is on, press the lightning button in its column when the internet stops. If that helps, set a shorter **ARP nudge interval** |
+| CARP status **-** | The VIP is not on the interface with the VHID the keeper knows: the VHID was changed later, or CARP is turned off on this node | Press **Apply** on the plugin's Settings page after a change of VHID, on both nodes. Look at **Interfaces ‣ Virtual IPs ‣ Status** |
+| **MASTER** on both nodes | They do not accept each other's CARP advertisements | Check that the VIP has the same address, VHID and password on both nodes, and that the switch passes multicast between them. If both have the virtual MAC on the WAN, see [network cards that drop the peer's advertisements](net/os-carp-vip-dhcp/docs/isp-mac-binding.md#network-cards-that-drop-the-peers-advertisements) |
+| VLAN priority **not applied** | The keeper sends DHCP without the priority, and the ISP may ignore it | Hold the pointer over the warning: it says what to do |
+| Lease **standby** on the backup | Nothing is wrong: a backup sends no DHCP | - |
+
+### No answer from the ISP
+
+Set the log to **Debug (all)** and see how far the exchange gets. `no DHCP OFFER` means that no usable answer came. (If the log also says `ignoring a temporary lease`, the lease was shorter than the keeper accepts. A modem can give such leases while it starts, so wait a few minutes. If it goes on, your ISP may use very short leases: see **Ignore leases shorter than** in the keeper.) The usual causes:
+
+1. **The old lease is in the way.** Many lines give one address only. If you changed the WAN from DHCP to static, its old DHCP client can go on running and keep the lease; a reboot stops it. Some ISPs also hold the address on the old MAC, from some minutes up to the length of the lease. The keeper goes on trying.
+2. **The ISP wants more than a MAC.** If your WAN needed a VLAN priority, a hostname, a client identifier or other DHCP options, the keeper needs them too. With the basic DHCP settings of the WAN, a hostname was also sent as the client identifier; the help text of **DHCP hostname** says how to do the same in the keeper.
+3. **The line accepts one MAC only.** See [lines that allow only one MAC per port](net/os-carp-vip-dhcp/docs/isp-mac-binding.md#lines-that-allow-only-one-mac-per-port-cable-maxcpe1).
+4. **Something on the way drops the frames.** The keeper normally sends from the CARP virtual MAC, and a hypervisor or a switch may only let through the MAC it knows. Most of our testing has been on Proxmox; if you use something else, tell us how it went.
+
+A `DHCPNAK` in the log means that the server hears the keeper and refuses the address it asks for. One at the start is normal when the VIP has a placeholder address: the keeper then asks for a new one. If the refusals go on and no lease follows, it is usually for the ISP to solve.
+
+Still stuck, or not sure? [Open an issue](https://github.com/toreamun/opnsense-plugins/issues) with the plugin version (at the bottom of the Status page), your ISP and line type, and the log if you have it. The log holds your public address and MAC addresses, so look through it first and mask what you like. Of the options in **Send Options** it shows the codes and lengths, not the values, except a client identifier that is a MAC address.
 
 ## Where it lives in the GUI
 

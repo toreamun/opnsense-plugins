@@ -152,6 +152,11 @@ namespace {
         $message = lasting($heartbeat);
         check(str_contains($message, $want), "'$heartbeat' should say '$want', said '$message'");
         check(str_contains($message, VIP), "'$heartbeat' should name the keeper, said '$message'");
+        // OPNsense shows a banner as plain text, without the status's own link.
+        check(
+            str_ends_with($message, 'See Interfaces: Virtual IPs DHCP: Status.'),
+            "'$heartbeat' should say where to look, said '$message'"
+        );
     }
     check(lasting($healthy, 590) === '', 'a heartbeat of 590 s is fresh');
     check(str_contains(lasting($healthy, 610), 'daemon stalled'), 'a heartbeat of 610 s is stale');

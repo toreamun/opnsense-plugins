@@ -394,5 +394,9 @@
     <div class="col-md-12">
         {{ lang._('CARP demotion (this node)') }}: <strong id="carp_demotion">-</strong>
         &nbsp;&middot;&nbsp; {{ lang._('Plugin version') }}: <strong>{{ pluginVersion }}</strong>
+        <br>{{ lang._('Something not as expected?') }}
+        <a href="/ui/carpvipdhcp/log">{{ lang._('Keeper log') }}</a>
+        &nbsp;&middot;&nbsp;
+        <a href="https://github.com/toreamun/opnsense-plugins#if-it-does-not-work" target="_blank" rel="noopener noreferrer">{{ lang._('Troubleshooting') }}</a>
     </div>
 </div>

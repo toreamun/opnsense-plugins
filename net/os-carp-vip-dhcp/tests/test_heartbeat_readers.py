@@ -126,9 +126,6 @@ def test_the_carp_hook_judges_the_lines_the_writer_writes(tmp_path, line, code):
     assert _run(tmp_path, conf=_record(), hb=line) == code
 
 
-_VOLT = os.path.join(_SRC, "opnsense", "mvc", "app", "views", "OPNsense", "CarpVipDhcp", "status.volt")
-
-
 def _stale_limit(path, pattern):
     with open(path, encoding="utf-8") as f:
         (value,) = re.findall(pattern, f.read(), re.MULTILINE)
@@ -136,13 +133,13 @@ def _stale_limit(path, pattern):
 
 
 def test_the_readers_agree_on_when_a_heartbeat_is_stale():
-    # The banner, the CARP eligibility hook and the status page each hold the age past
+    # The banner, the CARP eligibility hook and status.py each hold the age past
     # which a heartbeat counts as stale; a node the hook demotes must not look healthy
     # on the page, or the reverse.
     limits = {
         "banner": _stale_limit(_PHP, r"const HEARTBEAT_STALE_SECS = (\d+);"),
         "hook": _stale_limit(_HOOK, r"^HEARTBEAT_STALE_SECS=(\d+)$"),
-        "status page": _stale_limit(_VOLT, r"const HEARTBEAT_STALE_SECS = (\d+);"),
+        "status.py": status.HEARTBEAT_STALE_SECS,
     }
     assert len(set(limits.values())) == 1, limits
 

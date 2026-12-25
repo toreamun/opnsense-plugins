@@ -29,6 +29,9 @@ namespace OPNsense\CarpVipDhcp;
  */
 class StatusController extends \OPNsense\Base\IndexController
 {
+    /**
+     * @return void
+     */
     public function indexAction()
     {
         // Installed plugin version, resolved once per page load (not per status

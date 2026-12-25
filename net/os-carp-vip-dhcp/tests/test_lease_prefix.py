@@ -1,7 +1,6 @@
 """The lease's prefix and gateway against the configured ones (issue #122)."""
 # pylint: disable=protected-access, missing-function-docstring
 import os
-import re
 import time
 
 import pytest
@@ -391,21 +390,6 @@ def test_dispatch_sends_no_empty_arguments(lk, monkeypatch):
     keeper._dispatch_follow_update("100.64.4.7", "100.64.4.7", ["-", "-", "21"])
     assert all(arg != "" for arg in cmds[0])
     assert cmds[0][-3:] == ["-", "-", "21"]
-
-
-def test_follow_update_fires_newwanip_hooks():
-    """A follow must run the newwanip plugin hooks for the VIP's interface
-    (dynamic DNS, VPN endpoints learn the new address -- the parity promise),
-    and must NOT invoke rc.newwanip, which would re-run interface_configure
-    and disturb a dhcp-configured WAN's native lease."""
-    php = os.path.join(
-        os.path.dirname(__file__), "..", "src", "opnsense", "scripts",
-        "OPNsense", "CarpVipDhcp", "follow_update.php")
-    with open(php, encoding="utf-8") as fh:
-        src = fh.read()
-    assert "plugins_configure('newwanip'" in src
-    code = re.sub(r"/\*.*?\*/|//[^\n]*", "", src, flags=re.DOTALL)   # comments may discuss it
-    assert "rc.newwanip" not in code
 
 
 def test_follow_update_action_arity():

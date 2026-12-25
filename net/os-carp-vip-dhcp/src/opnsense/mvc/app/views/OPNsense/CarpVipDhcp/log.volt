@@ -91,7 +91,7 @@
         <label id="level-wrapper" for="level_filter" style="margin: 0 1em 0 0;">
             <strong>{{ lang._('Level') }}:</strong>
             <select id="level_filter" class="form-control" style="display: inline-block; width: auto;">
-                <option value="DEBUG">{{ lang._('Debug (all)') }}</option>
+                <option value="">{{ lang._('Debug (all)') }}</option>
                 <option value="INFO" selected="selected">INFO</option>
                 <option value="WARNING">WARNING</option>
                 <option value="ERROR">ERROR</option>

@@ -2,6 +2,7 @@
 # unchanged commit red. Dependabot proposes newer ones. .pre-commit-config.yaml runs the same ruff
 # and flake8: change it with them (tests/test_ruff_config.py).
 flake8==7.5.0
+jinja2==3.1.6
 pylint==4.2.1
 pyright==1.1.414
 pytest==9.2.0

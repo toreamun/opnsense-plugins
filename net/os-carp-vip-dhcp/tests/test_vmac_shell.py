@@ -8,6 +8,7 @@ was removed and what was left alone. Runs where a POSIX sh is on PATH; under CI
 """
 # pylint: disable=missing-function-docstring
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -506,6 +507,15 @@ def test_deinstall_never_takes_an_unreadable_scan_for_clean(tmp_path, knobs):
     assert "could not remove the source-MAC rewrite" in res.stderr and "unreadable:" in res.stderr
     assert "unreadable: none" not in res.stderr
     assert not (tmp_path / "etc").exists()
+
+
+def test_deinstall_removes_the_banner_state_file():
+    banner = os.path.join(_PLUGIN, "src", "opnsense", "mvc", "app", "library", "OPNsense", "System", "Status",
+                          "CarpVipDhcpStatus.php")
+    with open(banner, encoding="utf-8") as f:
+        (state_file,) = re.findall(r"PROBLEM_SINCE_FILE = '([^']+)'", f.read())
+    with open(os.path.join(_PLUGIN, "+POST_DEINSTALL.post"), encoding="utf-8") as f:
+        assert state_file in f.read().split()
 
 
 def test_deinstall_with_nothing_there_is_silent(tmp_path):

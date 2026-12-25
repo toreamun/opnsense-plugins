@@ -12,6 +12,7 @@ by leasekeeper/heartbeat.py. _HEARTBEAT_TOKEN_PARSERS below lists the key=value 
 here; a MISMATCH line is handled apart.
 """
 import json
+import os
 import time
 import xml.etree.ElementTree as ET
 
@@ -40,6 +41,10 @@ CONFIG_XML = "/conf/config.xml"
 # intervals). Older = stale -> the GUI shows it as unconfirmed.
 ARP_CONFIRM_NUDGE_INTERVALS = 3
 ARP_CONFIRM_FLOOR = 90
+
+# A keeper rewrites its heartbeat about every 30 s, so an older one means a stalled keeper.
+# The health banner and the CARP hook use the same limit.
+HEARTBEAT_STALE_SECS = 600
 
 
 def live_pid(path):
@@ -135,6 +140,36 @@ def parse_heartbeat_file(path):
     except OSError:
         raw = ""
     return parse_heartbeat_text(raw)
+
+
+def modified_at(path):
+    """When the file was last written, in whole seconds; 0 when it cannot be read."""
+    try:
+        return int(os.stat(path).st_mtime)
+    except OSError:
+        return 0
+
+
+def heartbeat_fields(kid, running, run_dir):
+    """The status fields of a keeper's heartbeat file, and `stalled`: True when the last one is
+    old, or a running keeper has written none for as long since it started. The file outlives
+    a stop, so a heartbeat from before the start is another run's and is not shown. A
+    heartbeat far in the future (the clock was set back) is as good as an old one: a keeper
+    that runs soon writes again. The health banner judges alike, but waits to see if it lasts."""
+    fields = parse_heartbeat_file(run_file(kid, "hb", run_dir))
+    now = int(time.time())
+    started_at = modified_at(run_file(kid, "pid", run_dir)) if running else 0
+    if started_at > now:
+        started_at = 0   # the clock was set back after the start: it cannot be compared
+
+    if fields["hb_epoch"] is not None and fields["hb_epoch"] < started_at:
+        fields = parse_heartbeat_text("")
+
+    if fields["hb_epoch"] is None:
+        stalled = 0 < started_at < now - HEARTBEAT_STALE_SECS
+    else:
+        stalled = abs(fields["hb_age"]) > HEARTBEAT_STALE_SECS
+    return {**fields, "stalled": stalled}
 
 
 def live_carp_roles():
@@ -267,7 +302,7 @@ def read_keeper_statuses(carp_roles, descriptions_by_device, keeper_conf=KEEPER_
             "pid": pid,
         }
 
-        entry.update(parse_heartbeat_file(run_file(kid, "hb", run_dir)))
+        entry.update(heartbeat_fields(kid, pid is not None, run_dir))
         age = entry.get("arp_reply_age")
         entry["arp_confirmed"] = (
             age is not None and age <= max(ARP_CONFIRM_FLOOR, arp_nudge_interval * ARP_CONFIRM_NUDGE_INTERVALS))

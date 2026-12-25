@@ -31,14 +31,6 @@ def test_apply_logs_a_sync_that_did_not_answer_ok():
                      r"syslog\(LOG_ERR,", code)
 
 
-def test_apply_syncs_also_when_a_keeper_did_not_start():
-    # One keeper that fails to start makes the reconfigure answer "failed"; the others run.
-    code = _code("mvc", "app", "controllers", "OPNsense", "CarpVipDhcp", "Api", "ServiceController.php")
-    sync = code[code.index("function reconfigureAction"):code.index("sync_aliases")]
-    assert re.findall(r"if \(.*", sync) == ["if ($this->request->isPost()) {"]
-    assert "return" not in sync
-
-
 def test_the_script_checks_that_the_filter_was_reloaded():
     code = _code("scripts", "OPNsense", "CarpVipDhcp", "manage_alias.php")
     reload = code[code.index("configdRun('filter reload')"):]

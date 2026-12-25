@@ -241,6 +241,48 @@ def test_a_backup_spell_makes_the_lease_age_unknown(lk, monkeypatch):
     assert k._dhcp.binding.yiaddr is None
 
 
+def test_a_backup_spell_does_not_shorten_the_lease(lk, monkeypatch):
+    # A backup does not see the master renew, but its own ACK still says how long the lease
+    # runs at least. Promoted 400 s into an hour's lease while the server is silent, the
+    # keeper asks until the expiry of that ACK, not for the T2 - T1 from the promotion (1350 s) alone.
+    k, clock = _clock_keeper(lk, monkeypatch, lease=3600)
+    promoted = _backup_until(k, clock, k.t0 + 400)
+    assert k.exchanges[0] == promoted
+    assert k._dhcp.binding.yiaddr is None
+    assert k.t0 + 3600 <= clock["now"] <= k.t0 + 3600 + lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT + _TICK
+
+
+def test_a_second_backup_spell_in_the_same_outage_does_not_shorten_the_lease(lk, monkeypatch):
+    # Demoted again before any answer: the lease's age was unknown already, its expiry is not.
+    k, clock = _clock_keeper(lk, monkeypatch, lease=3600)
+    first = k.t0 + 400
+
+    def demoted_later():
+        if clock["now"] > first:
+            k._probe_carp_master = lambda: not first + 300 <= clock["now"] < first + 700
+    k.on_sleep = demoted_later
+    _backup_until(k, clock, first)
+    assert k._dhcp.binding.yiaddr == "100.64.4.7" and first + 300 <= clock["now"] < first + 700
+
+    while k._dhcp.binding.yiaddr:
+        k._maintain_step()
+    assert clock["now"] >= k.t0 + 3600
+
+
+def test_an_answered_renewal_replaces_the_expiry_kept_from_a_backup_spell(lk, monkeypatch):
+    # The server shortens the lease to 600 s in the ACK after the promotion: the next spell
+    # goes by that lease, not by the hour the first one had.
+    k, clock = _clock_keeper(lk, monkeypatch, lease=3600)
+    k.replies.append(_reply(lk, lk.ACK, "100.64.4.7", lease=600))
+    renewed = _backup_until(k, clock, k.t0 + 400)
+
+    k.requests[1:] = []
+    promoted = _backup_until(k, clock, renewed + 100)
+    assert k._dhcp.binding.yiaddr is None
+    assert promoted + 225 < renewed + 600 <= clock["now"]
+    assert clock["now"] <= renewed + 600 + lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT + _TICK
+
+
 def test_a_promoted_node_with_an_old_binding_renews_at_once(lk, monkeypatch, caplog):
     # guard: passes today. Backup for longer than the whole lease: on promotion the
     # kept binding is renewed at once and retried for the usual window, and the lease

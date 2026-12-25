@@ -262,17 +262,21 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
                  self._dhcp.binding.yiaddr, self._dhcp.renewal_round.summary(), clock_at(give_up_at - now))
         return now + REBIND_PROGRESS_LOG_INTERVAL
 
-    @staticmethod
-    def _retry_plan(deadlines, window_secs):
+    def _retry_plan(self, deadlines, window_secs):
         """How long to keep asking when a RENEW goes unanswered. On the lease clock: until the
         expiry, with DISCOVER from T2 on. With an unknown age (a backup spell) the lease can
-        have run out already and its T2 says nothing: for `window_secs` (T2 - T1) from now,
-        with DISCOVER from the start. A moment, never a sum of sleeps: each unanswered
-        exchange takes time too."""
+        have run out already and its T2 says nothing: for `window_secs` (T2 - T1) from now, or
+        until the expiry the lease had before the spell when that is later, with DISCOVER from
+        the start. A moment, never a sum of sleeps: each unanswered exchange takes time too."""
         if deadlines is not None:
             return _RetryPlan(discover_from=deadlines[1], give_up_at=deadlines[2])
         now = time.monotonic()
-        return _RetryPlan(discover_from=now, give_up_at=now + window_secs)
+        give_up_at = now + window_secs
+        earliest_expiry_at = self._dhcp.binding.earliest_expiry_at
+
+        if earliest_expiry_at is not None:
+            give_up_at = max(give_up_at, earliest_expiry_at)
+        return _RetryPlan(discover_from=now, give_up_at=give_up_at)
 
     @staticmethod
     def _describe(plan):

@@ -104,6 +104,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [Why we do not use dhclient](#why-we-do-not-use-dhclient) | source | settled |
 | [Broadcast renewals rested on a premise nobody had tested](#broadcast-renewals-rested-on-a-premise-nobody-had-tested) | source, bench | open |
 | [The lease was given up at T2](#the-lease-was-given-up-at-t2) | field, source | open |
+| [A short backup spell made the keeper give up a valid lease](#a-short-backup-spell-made-the-keeper-give-up-a-valid-lease) | source | open |
 | [The lease clock must be a clock](#the-lease-clock-must-be-a-clock) | field, source, bench | settled |
 | [dhclient's pauses between renewals have no fixed limit](#dhclients-pauses-between-renewals-have-no-fixed-limit) | source | open |
 | [A long outage overflows the secs field](#a-long-outage-overflows-the-secs-field) | source, bench | settled |
@@ -441,8 +442,8 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Where**: `keeper.py:_passive_backup_step`;
   `test_keeper_loop.py::test_backup_takes_passive_path_and_never_transmits`; row WIRE-8.
 - **Certainty**: measured by the user in the switch.
-- **Open**: a promoted node does not know if its lease ran out long ago, and tries to renew it for
-  T2 - T1 before it starts over (row REN-6). A node older than 1.14 still sends as backup, so
+- **Open**: a promoted node does not know if its lease ran out long ago, and tries to renew it for at
+  least T2 - T1 before it starts over (row REN-6). A node older than 1.14 still sends as backup, so
   upgrade the backup first.
 
 ### Some Intel cards drop the peer's CARP advertisements
@@ -570,6 +571,24 @@ and that no address has slipped in. It cannot check that the text is still true.
   `test_lease_until_expiry.py`; rows RBD-1, TMR-5 and TMR-8.
 - **Certainty**: measured on the bench. No real line has shown a lease kept past T2 yet.
 - **Open**: the final release.
+
+### A short backup spell made the keeper give up a valid lease
+
+- **Seen**: simulated in a review of the renewal code, December 2026. A backup does not see the
+  master renew, so it forgot how old its lease was, and after a promotion it asked for T2 - T1
+  from then. With the server away, a role change of 40 seconds made it give up an hour's lease 30
+  minutes early. Older than 1.20.0, but hidden while the lease was given up at T2 anyway.
+- **Shows**: not knowing the age is not knowing nothing. The expiry from the node's own last ACK
+  still holds as the earliest one, as the master's renewals normally move it later. (A server can
+  shorten a lease, see [above](#a-server-may-shorten-the-lease-and-repeat-its-answer); the keeper
+  then asks for that much longer.)
+- **Did**: from 1.21.0 the keeper gives such a lease up at that expiry or T2 - T1 after the
+  promotion, whichever is later.
+- **Where**: `dhcpclient.py:forget_lease_age`, `renewal.py:_retry_plan`;
+  `test_lease_timing.py::test_a_backup_spell_does_not_shorten_the_lease`; rows REN-6 and TMR-5.
+- **Certainty**: simulated and unit tested; not seen on a real line.
+- **Open**: the final release. The other way is kept as it was: after a spell near or past the expiry the lease is
+  still tried for T2 - T1, as the master may have renewed it.
 
 ### The lease clock must be a clock
 

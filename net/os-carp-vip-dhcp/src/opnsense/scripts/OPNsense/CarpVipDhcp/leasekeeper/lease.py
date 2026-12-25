@@ -12,7 +12,7 @@ class Lease:  # pylint: disable=too-many-instance-attributes
     """The held DHCP binding: address, granting server, timing, and the
     routing facts (options 3/1) the Parameter Request List asks for. Only an ACK
     changes it, never an OFFER. yiaddr None = unbound; forget_binding() clears
-    yiaddr and acquired_at, so the other fields survive as hints (logging, the
+    yiaddr and the lease's clock, so the other fields survive as hints (logging, the
     ARP-nudge target) until the next bind."""
     yiaddr: str | None = None
     server_id: str | None = None
@@ -41,6 +41,11 @@ class Lease:  # pylint: disable=too-many-instance-attributes
     # client records the local time at which the DHCPREQUEST message is sent"); None
     # when the age is unknown (no lease yet, or a backup spell: see Keeper).
     acquired_at: float | None = None
+
+    # With an unknown age: the expiry (monotonic) the lease had by its own last ACK. The
+    # peer's renewals since then normally move it later, so it is the earliest one. Read
+    # only while acquired_at is None.
+    earliest_expiry_at: float | None = None
 
 
 @dataclass

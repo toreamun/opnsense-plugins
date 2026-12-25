@@ -810,8 +810,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         _maintain_step has already committed the backup role at its gate, so this
         tick's heartbeat reflects master=0/demote_now=0. A backup does not see the
         master renew the shared lease, so the age of the binding it keeps becomes
-        unknown here (see DhcpClient.deadlines)."""
-        self._dhcp.binding.acquired_at = None
+        unknown here (see DhcpClient.forget_lease_age)."""
+        self._dhcp.forget_lease_age()
         self._ensure_capture()   # listening is all a backup does: it follows the master's ACK
         self._maintenance_tick(master=False)
         self._wait_and_serve(HEARTBEAT_REFRESH_INTERVAL, poll_link=False)

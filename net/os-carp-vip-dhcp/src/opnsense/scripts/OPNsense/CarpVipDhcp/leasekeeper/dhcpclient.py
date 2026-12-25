@@ -502,7 +502,18 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         the caller's nudge target."""
         self.binding.yiaddr = None
         self.binding.acquired_at = None
+        self.binding.earliest_expiry_at = None
         self.renewal_round.active = False  # a dropped lease ends a renewal round
+
+    def forget_lease_age(self):
+        """The peer is master and renews the shared lease unseen, so the age of the binding
+        kept here becomes unknown. The expiry it had stays as the earliest one: the lease is
+        not given up before it (BoundLeasePass._retry_plan)."""
+        deadlines = self.deadlines()
+        if deadlines is None:
+            return   # unknown already: the expiry kept then still holds
+        self.binding.earliest_expiry_at = deadlines[2]
+        self.binding.acquired_at = None
 
     def acquire(self, request_ip):
         """Get a lease. The first acquire after (re)start tries INIT-REBOOT (a

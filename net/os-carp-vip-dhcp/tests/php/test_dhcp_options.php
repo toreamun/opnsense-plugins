@@ -102,6 +102,9 @@ refuses('dhcp-class-identifier "a\\b"', 'backslash is not supported');
 refuses('dhcp-class-identifier "a|b"', 'character not supported yet');
 refuses('dhcp-client-identifier "user@isp"', 'character not supported yet');
 refuses('dhcp-class-identifier "a"b"', 'one pair of double quotes');
+refuses('SEND dhcp-class-identifier "x"', "remove 'send' and the ';'");
+refuses('dhcp-class-identifier "x";', "remove 'send' and the ';'");
+refuses('dhcp-class-identifier "x', 'one pair of double quotes');
 refuses('option-90 abc', 'neither text in quotes nor colon-separated hex');
 refuses('option-90 01:002', 'neither text in quotes nor colon-separated hex');
 refuses('option-90 01 02', 'neither text in quotes nor colon-separated hex');
@@ -136,8 +139,13 @@ $r = DhcpOptions::parseRequestOptions("routers\nrouters\nsubnet-mask");
 check($r['codes'] === [3, 1], 'request: duplicates dropped, first position kept');
 $r = DhcpOptions::parseRequestOptions('subnet-mask, routers');
 check($r['codes'] === [] && strpos($r['errors'][0], 'one option name per line, no commas') !== false, 'request: commas');
+$r = DhcpOptions::parseRequestOptions('subnet-mask,routers');
+check(count($r['errors']) === 1 && str_contains($r['errors'][0], 'no commas'), 'request: a comma without a space');
 $r = DhcpOptions::parseRequestOptions('subnet-mask routers');
-check($r['codes'] === [] && count($r['errors']) === 1, 'request: two names on one line');
+check(
+    $r['codes'] === [] && str_contains($r['errors'][0], 'one option name per line, no commas'),
+    'request: two names on one line'
+);
 $r = DhcpOptions::parseRequestOptions('no-such-option');
 check($r['codes'] === [] && strpos($r['errors'][0], 'Unknown option name') !== false, 'request: unknown name');
 check(DhcpOptions::parseRequestOptions('') === ['codes' => [], 'errors' => []], 'request: empty');

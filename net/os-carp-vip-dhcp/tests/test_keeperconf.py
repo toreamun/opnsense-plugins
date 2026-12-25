@@ -152,12 +152,12 @@ def test_keeper_conf_key_names_agree_across_readers():
     def py_get_keys(rel):                   # Python readers: `rec.get("key"...)`
         return set(re.findall(r'rec\.get\("(\w+)"', _read_plugin_file(rel)))
 
-    def php_field_keys(rel):                # PHP readers: `$record['key']` / `$fresh_fields` / `$stale_fields`
+    def php_field_keys(rel):                # PHP readers: `$record['key']` / `$freshFields` / `$staleFields`
         # Anchor to the record (or the lists of fresh/stale fields) so a heartbeat
         # literal like 'bound=' elsewhere in the file is not mistaken for a key.
         text = _read_plugin_file(rel)
         return set(re.findall(r"\$record\['(\w+)'\]", text)) | \
-            set(re.findall(r'\$(?:fresh_fields|stale_fields)\b[^;\n]*?["\'](\w+)=', text))
+            set(re.findall(r'\$(?:freshFields|staleFields)\b[^;\n]*?["\'](\w+)=', text))
 
     readers = {
         # The rc.d service and the CARP status hook both source this one parser.
@@ -169,8 +169,8 @@ def test_keeper_conf_key_names_agree_across_readers():
             "src/opnsense/scripts/OPNsense/CarpVipDhcp/logparse.py"),
         "CarpVipDhcpStatus.php": php_field_keys(
             "src/opnsense/mvc/app/library/OPNsense/System/Status/CarpVipDhcpStatus.php"),
-        "follow_update.php": php_field_keys(
-            "src/opnsense/scripts/OPNsense/CarpVipDhcp/follow_update.php"),
+        "FollowUpdate.php": php_field_keys(
+            "src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/FollowUpdate.php"),
     }
 
     for name, consumed in readers.items():

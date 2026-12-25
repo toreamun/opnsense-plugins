@@ -60,4 +60,5 @@ if /sbin/kldstat -q -m ng_patch 2>/dev/null; then
 fi
 rm -rf /usr/local/etc/carpvipdhcp
 rm -f /var/run/carpvipdhcp-*.hb /var/run/carpvipdhcp-follow-* \
-      /var/run/carpvipdhcp-follow_update.lock /var/run/carpvipdhcp-vmac.*
+      /var/run/carpvipdhcp-follow_update.lock /var/run/carpvipdhcp-vmac.* \
+      /var/run/carpvipdhcp-notice.state

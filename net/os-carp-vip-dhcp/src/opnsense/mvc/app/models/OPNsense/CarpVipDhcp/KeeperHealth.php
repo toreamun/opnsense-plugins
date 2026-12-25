@@ -51,9 +51,9 @@ final class KeeperHealth
      * The addresses of the enabled keepers whose CARP VIP does not exist. The template
      * writes no keeper.conf record for such a keeper, and nothing else says why.
      *
-     * @param array $keepers each ['enabled' => bool, 'carpVip' => address]
-     * @param array $vips    the virtualip.vip entries: 'mode', 'subnet'
-     * @return array         the addresses, in the keepers' order
+     * @param array<array{enabled: bool, carpVip: string}> $keepers
+     * @param array<array<string, string>> $vips the virtualip.vip entries: 'mode', 'subnet'
+     * @return list<string> the addresses, in the keepers' order
      */
     public static function keepersWithoutCarpVip(array $keepers, array $vips): array
     {

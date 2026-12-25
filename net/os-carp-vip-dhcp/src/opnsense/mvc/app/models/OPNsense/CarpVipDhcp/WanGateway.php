@@ -42,7 +42,8 @@ final class WanGateway
      * the new address (a retry, or HA sync got there first) is reported too: its routing
      * may still have to be applied.
      *
-     * @return array [bool an entry was changed, bool an entry was already on the new address]
+     * @param array<string, mixed> $config
+     * @return array{bool, bool} whether an entry was changed, and whether one was already on the new address
      */
     public static function repoint(array &$config, string $interface, string $oldGateway, string $newGateway): array
     {
@@ -57,7 +58,10 @@ final class WanGateway
         return [$changed, $alreadyMoved];
     }
 
-    private static function repointList(&$items, array $move, bool &$changed, bool &$alreadyMoved): void
+    /**
+     * @param array{string, string, string} $move interface, old gateway, new gateway
+     */
+    private static function repointList(mixed &$items, array $move, bool &$changed, bool &$alreadyMoved): void
     {
         if (!is_array($items)) {
             return;

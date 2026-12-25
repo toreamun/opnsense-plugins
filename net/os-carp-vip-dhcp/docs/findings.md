@@ -136,10 +136,12 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [FRR and the kernel can disagree about the default route](#frr-and-the-kernel-can-disagree-about-the-default-route) | production, bench | open |
 | [The once-a-minute re-assert loses no packets](#the-once-a-minute-re-assert-loses-no-packets) | bench | settled |
 | [Enforce was built for one WAN](#enforce-was-built-for-one-wan) | field, source | open |
+| [A new master without a lease has no default route in Enforce](#a-new-master-without-a-lease-has-no-default-route-in-enforce) | bench, source | open |
 | [A backup can reach the internet through a CARP VIP](#a-backup-can-reach-the-internet-through-a-carp-vip) | production, bench | settled |
 | **OPNsense, configd and packages** | | |
 | [Saving on the master changes nothing on the backup](#saving-on-the-master-changes-nothing-on-the-backup) | field, source | settled |
 | [Syncing the virtual IPs overwrites the address on the other node](#syncing-the-virtual-ips-overwrites-the-address-on-the-other-node) | source | settled |
+| [A WAN that gets its own address can lose the VIP](#a-wan-that-gets-its-own-address-can-lose-the-vip) | bench, source | settled |
 | [Config sync does not migrate settings](#config-sync-does-not-migrate-settings) | source | open |
 | [One invalid value stops every keeper's migration](#one-invalid-value-stops-every-keepers-migration) | source | settled |
 | [What configd does and does not do](#what-configd-does-and-does-not-do) | bench, source | settled |
@@ -197,10 +199,11 @@ and that no address has slipped in. It cannot check that the text is still true.
   lease may already have run out. The logs do not show when it was obtained. On the bench, a
   server that drops broadcast REQUESTs gives the same pattern, and a direct RENEW cures it. That
   does not prove that Orange is such a server.
-- **Open**: whether Orange answers a direct RENEW. The user runs 1.21.0-rc.1 on both nodes since
-  25 December 2026, and none has been sent there yet: a keeper that has just started holds no
-  lease, so its first failover binds anew (BOUND) and does not renew. The next failover renews, or
-  T1, 20 to 24 hours after the lease was given.
+  That Orange answers a **direct** RENEW is confirmed: on 25 December 2026, with 1.21.0-rc.1 on both
+  nodes, two failovers, one each way, renewed at once, and the user's log says that both were answered
+  when sent to the server. The ACK had `giaddr` set, so there is a relay in between.
+- **Open**: the first ordinary renewal at T1, without a failover before it. That a broadcast
+  renewal would have been ignored at the same moment is not shown.
 
 ### Other ISPs do answer a broadcast renewal
 
@@ -215,7 +218,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Where**: row REN-1.
 - **Certainty**: the broadcast renewals are measured in the keeper's log, the first direct
   one also in a packet capture. The server there is the gateway itself, so the line says nothing about a
-  server behind a relay.
+  server behind a relay. The Orange line above has one, and answers.
 
 ### Orange France needs VLAN priority 6 and identity options
 
@@ -529,7 +532,12 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Where**: `keeper.py:_maintenance_tick`, `capture_bpf.py:_read_loop`;
   `test_keeper_capture.py::test_a_capture_that_dies_between_renewals_is_restarted_in_the_upkeep`;
   row WIRE-7.
-- **Certainty**: read in the source of FreeBSD and OPNsense; no user has reported it.
+- **Certainty**: the deaf keeper is read in the source of FreeBSD and OPNsense, and no user has
+  reported it. The bench could not show it: when the WAN card is detached and comes back, the node
+  also loses the CARP role, and the promotion after that restarts the capture in older versions too.
+  That was seen in two ways of bringing the card back, on 25 December 2026. The change matters when
+  a capture dies and no promotion follows: on a node that stays master, or stays backup (1.20.0 did
+  neither). A unit test covers it.
 - **Open**: the final release.
 
 ### The new master announces the VIP from its own MAC
@@ -1010,6 +1018,22 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Open**: whether to build priorities waits for how the user wants it to work. The code has a
   place for a check that the line is alive, but no such check.
 
+### A new master without a lease has no default route in Enforce
+
+- **Seen**: bench, OPNsense 26.7, 25 December 2026, one run: the DHCP server went silent, and three
+  seconds later the role moved to a node that held no lease of its own. That node had the VIP but no
+  default route for about 90 seconds, until the server answered again.
+- **Shows**: Enforce installs a route only for a lease the node holds itself. If the DHCP server is
+  away when the role moves, a new master that has kept no lease from an earlier time as master has no
+  default route until it answers. When the server answers at once, the route comes with the lease.
+- **Did**: nothing yet. It takes a role change while the server is away, planned or not.
+- **Where**: `route.py:reconcile`; the same rule in 1.20.0.
+- **Certainty**: measured once, on the code of 1.21.0. For 1.20.0 it is read in the source, not
+  measured.
+- **Open**: whether such a node should use a router it knows for a limited time: the one in the
+  master's last answer, or the gateway the WAN is configured with, as long as it answers ARP and the
+  server has not refused the address.
+
 ### A backup can reach the internet through a CARP VIP
 
 - **Seen**: with two half routes (`0.0.0.0/1` and `128.0.0.0/1`) through the LAN's CARP VIP our
@@ -1062,6 +1086,26 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Where**: OPNsense's `rc.filter_synchronize` and its XMLRPC receiver; [single-IP guide,
   6.3](single-ip-wan-carp.md#sync-vips).
 - **Certainty**: read in OPNsense's source (26.1.3 and the development version), not tried on a pair.
+
+### A WAN that gets its own address can lose the VIP
+
+- **Seen**: bench, 25 and 26 December 2026. The WAN interface was a DHCP client too, and had no
+  address of its own until OPNsense's client got one. Our keeper was stopped. On 26.1 the VIP went
+  away in the same moment as the WAN got its address, was back after 0.8 seconds, and the node was
+  master again after four. On 26.7, with CARP switched off (`net.inet.carp.allow=0`), it went away in
+  the same way and did not come back when CARP was switched on again 47 seconds later.
+- **Shows**: OPNsense's `dhclient-script` sets the address with `ifconfig <if> inet <address>`,
+  without `alias`. That replaces the first address on the interface, which is the VIP when the WAN
+  has none of its own. `rc.newwanip` then sets the virtual IPs up again, but
+  `interface_carp_configure` skips them while CARP is off. Without the VIP the node cannot be master,
+  and the keeper sends no DHCP.
+- **Did**: nothing in the plugin. A bench test had started the DHCP server while CARP was off, and
+  its keeper never got a lease: it now switches CARP on first. Another waits until the WAN has its
+  address.
+- **Where**: OPNsense's `dhclient-script`, `rc.newwanip` and `interfaces.inc`.
+- **Certainty**: each case measured once. That `ifconfig` without `alias` is
+  what removes the VIP is read in the script and fits the time to the second; it was not tried by
+  itself.
 
 ### Config sync does not migrate settings
 

@@ -663,7 +663,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
             # A pending peer-ACK observation follows now (rationale + the
             # dual-master window it closes: FollowPolicy.process_peer_ack).
-            self._follow_policy.process_peer_ack()
+            self._follow_policy.process_peer_ack(is_backup=self._role.last_known_master is False)
 
             # Link-return fast path: only while UNBOUND (and not the passive-backup
             # hold, which cannot act on it), poll carrier every few seconds; a

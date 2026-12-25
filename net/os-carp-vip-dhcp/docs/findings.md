@@ -772,7 +772,13 @@ and that no address has slipped in. It cannot check that the text is still true.
   3.3 s with the fix and 3.5 s without. We accept that: the new address was in service on a master
   after 3.7 to 3.8 s in all four runs, because CARP starts over when the address changes. The
   alternatives (a broadcast renewal first, or a channel between the nodes) cost more than they
-  give. One run of each case.
+  give. One run of each case. A backup that has been master refused the ACK when the ISP moved the
+  line to another DHCP server as well: it compared with the server it remembered. Simulated, both
+  nodes were master for 4.5 s when the new server refused the old address, and 23.5 s when it
+  answered only a DISCOVER. From 1.21.0 a backup takes the master's ACK from any server, and both
+  are 0 s; the checks of the address itself still apply. The price is a server that gives the new
+  address in its answer to a RENEW: the master refuses that until its REBIND, and both nodes are
+  master for 8 s instead of 4.5, as already with a backup that never had the lease.
 
 ### Fail over on loss is never triggered
 

@@ -580,14 +580,20 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         maintain tick keeps polling -- convergence is delayed, never lost."""
         self._observed_peer_ack = rx
 
-    def process_peer_ack(self):
+    def process_peer_ack(self, is_backup=False):
         """Adopt an address change first seen in the PEER's DHCP ACK (same shared
         chaddr) without waiting for our own renewal timer. The capture thread only
         records the observation; the follow itself runs here on the main thread,
         through the same hardening/throttle as a first-party ACK. This collapses
         the follow window that would otherwise leave the two nodes advertising
         different VIP addresses long enough for the backup to promote (transient
-        dual-master; see docs/single-ip-wan-carp.md section 3)."""
+        dual-master; see docs/single-ip-wan-carp.md section 3).
+
+        A backup takes the ACK from any server, whether it has held the lease or not: the
+        server it remembers from its own time as master can be gone. (The master refuses a
+        new server's ACK to its RENEW and takes it at the REBIND some 10 s later; the backup
+        is then the early one.) On a master another node's ACK is unexpected, so its server
+        is checked."""
         rx = self._observed_peer_ack
         if rx is None:
             return
@@ -600,4 +606,5 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             return
         LOG.info("observed peer DHCP ACK for %s (the VIP is %s) -- following early to converge",
                  rx.yiaddr, self.target)
-        self.on_changed_address(rx.yiaddr, rx, Phase.PEER_ACK, release_on_enforce=False)
+        self.on_changed_address(rx.yiaddr, rx, Phase.PEER_ACK, release_on_enforce=False,
+                                expected_server=rx.server_id if is_backup else None)

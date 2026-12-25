@@ -151,10 +151,9 @@ updates the alias content live on a follow, so rules track the address; it reloa
 and keeps the states. *(A CARP advertisement's HMAC covers the VIP addresses (not their prefix length), so during a
 follow the two nodes briefly advertise different addresses; if they adopted the new address more than ~3 s
 apart the backup could stop validating the master's adverts and promote - a transient
-**dual-master** (lab-confirmed). A backup that has held the lease since its keeper started
-can see the peer's DHCP ACK on the shared chaddr and then follows in the same exchange. One that has
-not, the usual state of a backup, ignores that ACK, and is expected to follow only after it has
-briefly become master ([finding](findings.md#two-addresses-for-three-seconds-give-two-masters)).)*
+**dual-master** (lab-confirmed). A backup listens for the master's DHCP ACK on the shared chaddr and
+follows in the same exchange. When the server answers the master alone, the backup cannot hear it and
+follows only after it has briefly become master ([finding](findings.md#two-addresses-for-three-seconds-give-two-masters)).)*
 
 An alternative binds the public address as an **IP-alias VIP on top of a CARP VIP that
 carries a stable private *election* address** (same vhid, hence the same virtual MAC, so they
@@ -878,7 +877,8 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
   shared segment an attacker who reads the CARP adverts (to derive the virtual MAC) can
   send a spoofed ACK and drive the VIP to an address of their choosing (throttled to one
   move per 60 s). During a T2 **REBIND** the expected-server check is intentionally
-  relaxed (any server may answer - legitimate DHCP), widening the window. This is the
+  relaxed (any server may answer - legitimate DHCP), and a backup takes the master's ACK
+  from any server, widening the window. This is the
   same untrusted-shared-L2 exposure as the ARP-spoofing bullet above, and moot where the
   ISP isolates you per VLAN/port. On a shared L2, pin the address (lease policy **Enforce reservation**) or use a
   strict upstream.
@@ -926,7 +926,7 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
   in hex, or the chaddr override if one is set). Going back is the same with **None**.
 - **Follow tracks an ISP renumber, including cross-subnet:** the keeper rewrites the CARP
   VIP to the new address (after checking it is sane, in the same routability class, and
-  from the expected server). It also compares every lease's subnet mask and gateway with
+  from the expected server; a backup takes the master's answer from any server). It also compares every lease's subnet mask and gateway with
   the VIP's prefix and the WAN gateway, also when the address stays the same, and updates
   them and reapplies routing when they differ, so outbound keeps working - parity with a
   plain DHCP interface. The gateway it moves is the one IPv4 gateway on the VIP's

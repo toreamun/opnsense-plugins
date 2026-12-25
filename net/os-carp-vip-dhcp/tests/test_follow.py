@@ -185,6 +185,34 @@ def test_process_observed_rejects_wrong_server(lk, tmp_path):
 
 
 @pytest.mark.real_time   # waits for a real wake-up, within a second
+@pytest.mark.parametrize("master, acquired_at, fired", [
+    (False, None, ["100.64.4.60"]),     # backup since before its lease could be renewed
+    (False, 1.0, ["100.64.4.60"]),      # demoted while it waited for T1: it still knows the lease's age
+    (True, 1.0, []),
+    (None, 1.0, []),
+])
+def test_only_a_backup_follows_the_masters_ack_from_a_new_server(lk, tmp_path, master, acquired_at, fired):
+    # The ISP moved the line to another DHCP server and another address. A backup that has been
+    # master remembers the old server; if it refuses, both nodes are master, each with its own address.
+    keeper = _observe_keeper(lk, tmp_path)
+    keeper._role.last_known_master = master
+    keeper._dhcp.binding.acquired_at = acquired_at
+    keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60", server="100.64.4.9"))
+    keeper._wait_and_serve(1)
+    assert keeper.fired == fired
+    if fired:
+        assert keeper._dhcp.binding.server_id == "100.64.4.9"
+
+
+def test_a_backup_still_checks_the_address_in_the_masters_ack(lk, tmp_path):
+    keeper = _observe_keeper(lk, tmp_path)
+    for address in ("8.8.8.8", "169.254.1.1"):
+        keeper._follow_policy._observed_peer_ack = _ack(lk, address, server="100.64.4.9")
+        keeper._follow_policy.process_peer_ack(is_backup=True)
+    assert keeper.fired == []
+
+
+@pytest.mark.real_time   # waits for a real wake-up, within a second
 def test_observed_serviced_by_maintain_loop(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
     keeper._follow_policy._observed_peer_ack = _ack(lk, "100.64.4.60")

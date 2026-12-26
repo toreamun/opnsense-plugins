@@ -294,10 +294,10 @@ are examples, substitute your own.*
 > same settings are also under _Interfaces ‣ Assignments_ (edit the interface row). There
 > **Save** only queues a change and **Apply** activates it; a reboot before Apply discards it.
 
-> **NAT menu:** the Firewall ‣ NAT menu carries both a **Source NAT** page and a legacy
-> **Outbound** page (both are present on 26.1 and 26.7). Either can host the source-NAT rule
-> this guide needs; the steps below use **Source NAT** (_Firewall ‣ NAT ‣ Source NAT_). See
-> also OPNsense's CARP how-to,
+> **NAT menu:** the steps below use **Source NAT** (_Firewall ‣ NAT ‣ Source NAT_). From
+> 26.1.11 its rules work only in the mode **Hybrid** or **Manual**, and not in *Automatic*, the
+> default. The older **Outbound** page is in the menu only on a firewall that still
+> has legacy rules, or from 26.7 the plugin for them. See also OPNsense's CARP how-to,
 > [Setup Source NAT](https://docs.opnsense.org/manual/how-tos/carp.html#setup-source-nat).
 
 > **Pre-flight: confirm the ISP serves the virtual MAC (do this *first*).** The whole

@@ -1252,13 +1252,19 @@ and that no address has slipped in. It cannot check that the text is still true.
   database of the other, and the keeper is not restarted. It crashes when a file in the package is on the disk and
   belongs to no package. `pkg add -f` leaves such files: it does not remove the ones that the new
   version no longer has. 26.7 has `pkg` 2.8.4, where the way back worked.
+
+  When the modules of `leasekeeper` moved into `dhcp/` and `host/`, a bench test on 26.7 found the old
+  ones still there after `pkg add -f`, and 15 files left after the uninstall.
+  With the old modules removed at installation, the way back worked on 26.1 too. Up again after that
+  crashed there: the older version leaves `dhcp/` and `host/` behind.
 - **Shows**: a package of scripts only must not name a FreeBSD version. And the way back is a path
   of its own, to be tested on both series: from one version to the next up to 1.21.0-rc.1 no
   upgrade meets the crash, but going back does, and so does the upgrade after that.
 - **Did**: it does not any more (1.20.0). `install.sh` stops before it changes anything if Python
   is too old for the latest release (a pinned one is not checked). The notes of 1.20.0 tell how to
-  go back on 26.1: remove the package and the plugin's two folders first.
-- **Where**: `Makefile`, `install.sh`, `+PRE_DEINSTALL.post`; `test_install_script.py`,
+  go back on 26.1: remove the package and the plugin's two folders first. The installation removes
+  the modules that have moved. A module that is moved or removed later must be added there.
+- **Where**: `Makefile`, `install.sh`, `+POST_INSTALL.post`, `+PRE_DEINSTALL.post`; `test_install_script.py`,
   `test_package_scripts.py`.
 - **Certainty**: measured, with a backtrace of the crash. The upgrades between versions were
   compared by their lists of files; 1.19.3 to 1.20.0 was also run.

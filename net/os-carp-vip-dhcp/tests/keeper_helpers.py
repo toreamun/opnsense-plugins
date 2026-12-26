@@ -306,7 +306,7 @@ def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
     capture = lk.BpfCapture("eth0", False, lambda _f: None, lambda _f: None)
     c.frames, c.kinds, c.replies = [], [], list(replies)
     capture._write = c.frames.append
-    c._capture = capture
+    c._capture = c.next_hop_query._capture = capture
     del c._send_expecting_reply            # _client's recorder; the class's method is back
     send = c._send_expecting_reply
 
@@ -343,7 +343,7 @@ def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
     dhcp = k._dhcp
     k.requests, k.exchanges, k.replies, k.on_sleep = [], [], [], lambda: None
     k.ack = _reply(lk, lk.ACK, "100.64.4.7", lease=lease)
-    dhcp._capture = k._capture             # the no-op capture: the client's own send path runs
+    dhcp._capture = dhcp.next_hop_query._capture = k._capture   # the no-op capture: the client's own send path runs
 
     send = dhcp._send_expecting_reply
 

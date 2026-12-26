@@ -25,7 +25,6 @@ from .constants import (
     LEASE_TIME_FLOOR,
     LOGGER_NAME,
     NAK,
-    NEXT_HOP_ARP_TIMEOUT,
     OFFER,
     REBIND_PROGRESS_LOG_INTERVAL,
     REDISCOVER_ATTEMPTS,
@@ -35,7 +34,6 @@ from .constants import (
     REPLY_LOG_INTERVAL,
     REPLY_QUEUE_MAX,
     SEND_RETRY_DELAY,
-    ArpOp,
     DhcpOptCode,
     DhcpOptName,
     Phase,
@@ -44,6 +42,7 @@ from .constants import (
 )
 from .identity import fmt_send_option
 from .lease import HeldLease, Lease, RoundTally
+from .nexthop import NextHopQuery
 from .util import (
     RateLimit,
     is_bug,
@@ -52,7 +51,6 @@ from .util import (
     mask_to_bits,
     new_xid,
     plausible_host_ipv4,
-    plausible_next_hop_mac,
 )
 from .wire import (
     DhcpReply,
@@ -156,13 +154,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self._no_address_log = RateLimit(REPLY_LOG_INTERVAL)
         self._other_offer_log = RateLimit(REBIND_PROGRESS_LOG_INTERVAL)   # see _discover; main thread only
 
-        # The next hop's MAC, asked for with ARP before a unicast RENEW: the (sender,
-        # target) addresses the reply must have while the question is open, else None.
-        # The answer carries its question: a reply that the capture thread took to an
-        # earlier one may be stored late.
-        self._arp_question = None
-        self._arp_answer = None               # (question, MAC)
-        self._arp_answered = threading.Event()
+        self.next_hop_query = NextHopQuery(capture, chaddr)   # asked before a unicast RENEW
         self._renew_answered_unicast = None   # how the last RENEW was answered (None = not yet)
 
         # BOOTP 'secs' (RFC 1542 3.2, RFC 2131 3.1): monotonic start of the exchange,
@@ -227,17 +219,6 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         if len(self._replies) < REPLY_QUEUE_MAX:   # any host on the segment can answer a broadcast xid
             self._replies.append(rx)
         self._reply_ready.set()
-
-    def on_arp_reply(self, frame):
-        """Take the next hop's MAC from the reply to this client's own open question (see
-        _unicast_route); any other ARP reply is none of its business. Capture thread."""
-        question = (frame.sender_ip, frame.target_ip)
-        if frame.op != ArpOp.REPLY or question != self._arp_question:
-            return
-        if not plausible_next_hop_mac(frame.sender_mac, self.chaddr):
-            return
-        self._arp_answer = (question, frame.sender_mac)
-        self._arp_answered.set()
 
     def _should_log_traceback(self, err):
         """exc_info for the log line of a failed send: True for a bug (see is_bug), at
@@ -789,21 +770,14 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         if self._is_backup() or self._is_stopping() or self._past_t2(deadlines):
             return None
 
-        question = (next_hop, yiaddr)
-        self._arp_answer = None
-        self._arp_answered.clear()
-        self._arp_question = question
         try:
-            self._capture.send_arp_request(self.chaddr, yiaddr, next_hop)
-            self._arp_answered.wait(NEXT_HOP_ARP_TIMEOUT)
+            mac = self.next_hop_query.ask(yiaddr, next_hop)
         except Exception as e:  # pylint: disable=broad-exception-caught
             LOG.warning("ARP request for %s failed -- the RENEW is broadcast: %s",
                         next_hop, e, exc_info=self._should_log_traceback(e))
-        finally:
-            self._arp_question = None
+            return None
 
-        answered, mac = self._arp_answer or (None, None)
-        if answered != question or mac is None:
+        if mac is None:
             LOG.debug("no ARP reply from %s, the way to the server %s -- the RENEW is broadcast",
                       next_hop, server_ip)
             return None

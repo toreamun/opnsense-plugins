@@ -245,7 +245,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     def _on_arp_reply(self, frame):
         """An ARP reply from the capture: an answer to our nudge, or to the question for the next
         hop of a renewal under way. Each component does its own matching."""
-        self._dhcp.on_arp_reply(frame)
+        self._dhcp.next_hop_query.on_arp_reply(frame)
         self._nudge.on_arp_reply(frame, self._dhcp.binding.yiaddr, self._nudge_target())
 
     def _chaddr_matches(self, frame):

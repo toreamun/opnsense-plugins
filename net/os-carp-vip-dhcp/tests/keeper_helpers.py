@@ -171,7 +171,7 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
         return False
     monkeypatch.setattr(k, "_wait_and_serve", sleep)
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _secs: True)   # T1 reached
-    monkeypatch.setattr(k._dhcp, "renewal_times", lambda: (0, window, "test"))
+    monkeypatch.setattr(k._dhcp.binding, "renewal_times", lambda: (0, window, "test"))
 
     def rediscover(_may_change_address, _until):
         clock["now"] += 18                     # three attempts of 4 s, 2 s and 4 s between them

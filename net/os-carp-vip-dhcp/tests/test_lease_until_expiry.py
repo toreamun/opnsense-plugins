@@ -435,5 +435,5 @@ def test_a_discover_round_does_not_pause_past_the_expiry(lk, monkeypatch):
     # Nothing is asked for the old lease then, and the re-acquire should start at once.
     k, clock = _line(lk, monkeypatch, tick=0)
     k._dhcp.binding.acquired_at = clock["now"] - 597     # it expires in 3 s
-    assert k._dhcp.rediscover(True, k._dhcp.deadlines()[2]) is False
+    assert k._dhcp.rediscover(True, k._dhcp.binding.deadlines()[2]) is False
     assert clock["now"] == k._dhcp.binding.acquired_at + 597 + 4      # one reply wait, no pause

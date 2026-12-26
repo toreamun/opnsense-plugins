@@ -30,7 +30,7 @@ from keeper_helpers import (
 def test_timing_derived(lk):
     c = _client(lk)
     c.binding.lease_time = 1800
-    assert c.renewal_times() == (900, 1575, lk.TimingSource.DERIVED)
+    assert c.binding.renewal_times() == (900, 1575, lk.TimingSource.DERIVED)
 
 
 def test_timing_honours_server(lk):
@@ -38,7 +38,7 @@ def test_timing_honours_server(lk):
     c.binding.lease_time = 1800
     c.binding.server_t1 = 600
     c.binding.server_t2 = 1200
-    assert c.renewal_times() == (600, 1200, lk.TimingSource.SERVER)
+    assert c.binding.renewal_times() == (600, 1200, lk.TimingSource.SERVER)
 
 
 def test_timing_source_tokens_are_wire_stable(lk):
@@ -737,12 +737,12 @@ def test_an_ack_without_a_usable_lease_time_says_so_once(lk, caplog):
     with caplog.at_level("INFO", logger="lease-keeper"):
         c = _client(lk)
         c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=1800))
-        c.renewal_times()
+        c.binding.renewal_times()
         assert not told()                      # an ACK with a lease time: nothing to say
 
         c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=None))
-        c.renewal_times()
-        c.renewal_times()
+        c.binding.renewal_times()
+        c.binding.renewal_times()
     assert len(told()) == 1 and f"assuming {lk.FALLBACK_LEASE_TIME}s" in told()[0]
 
 
@@ -759,7 +759,7 @@ def test_an_ack_with_a_malformed_lease_time_still_gets_an_expiry(lk, length):
     c = _client(lk)
     c.adopt(rx)
     assert c.binding.lease_time == lk.FALLBACK_LEASE_TIME
-    t1, t2, _src = c.renewal_times()
+    t1, t2, _src = c.binding.renewal_times()
     assert 0 < t1 < t2 < c.binding.lease_time
 
 

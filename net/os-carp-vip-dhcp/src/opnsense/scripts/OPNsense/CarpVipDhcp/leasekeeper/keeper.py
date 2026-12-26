@@ -322,7 +322,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 return
             self._mismatch = None
 
-        t1, t2, src = self._dhcp.renewal_times()
+        t1, t2, src = self._dhcp.binding.renewal_times()
         now = time.time()
         nudge = None
         if self._nudge.interval:
@@ -812,8 +812,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         _maintain_step has already committed the backup role at its gate, so this
         tick's heartbeat reflects master=0/demote_now=0. A backup does not see the
         master renew the shared lease, so the age of the binding it keeps becomes
-        unknown here (see DhcpClient.forget_lease_age)."""
-        self._dhcp.forget_lease_age()
+        unknown here (see Lease.forget_age)."""
+        self._dhcp.binding.forget_age()
         self._maintenance_tick(master=False)
         self._wait_and_serve(HEARTBEAT_REFRESH_INTERVAL, poll_link=False)
 
@@ -931,7 +931,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _lease_times_text(self):
         """'lease=600s, renews ~12:05, expires ~12:10' for the lease just taken."""
-        renews_in, _rebinds_in, expires_in = self._dhcp.seconds_to_deadlines()
+        renews_in, _rebinds_in, expires_in = self._dhcp.binding.seconds_to_deadlines()
         return (f"lease={self._dhcp.binding.lease_time}s, renews ~{clock_at(renews_in)}, "
                 f"expires ~{clock_at(expires_in)}")
 

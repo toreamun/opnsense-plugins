@@ -83,7 +83,7 @@ def test_the_rounds_after_a_failed_one_still_go_to_the_server_until_t2(lk, monke
     assert c.renew(rebind=True) is False
     assert [_way(f) for f in _requests(c)] == [(MAC, SERVER, False)] * 2 + [BROADCAST]
 
-    clock["now"] = c.deadlines()[1]
+    clock["now"] = c.binding.deadlines()[1]
     c.frames.clear()
     assert c.renew(rebind=True) is False
     assert [_way(f) for f in _requests(c)] == [BROADCAST] * 3

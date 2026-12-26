@@ -346,7 +346,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Shows**: use the time in each ACK, never the usual length. A reply nobody waits for is not by
   itself a sign of a fault.
 - **Did**: nothing needed.
-- **Where**: `dhcpclient.py:renewal_times`; row RCV-22.
+- **Where**: `lease.py:renewal_times`; row RCV-22.
 - **Certainty**: measured. Whether the server sent four or the LAGG multiplied them is unknown.
 
 ### Starlink kept the IPv6 prefix through a new MAC and DUID
@@ -620,7 +620,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   then asks for that much longer.)
 - **Did**: from 1.21.0 the keeper gives such a lease up at that expiry or T2 - T1 after the
   promotion, whichever is later.
-- **Where**: `dhcpclient.py:forget_lease_age`, `renewal.py:_retry_plan`;
+- **Where**: `lease.py:forget_age`, `renewal.py:_retry_plan`;
   `test_lease_timing.py::test_a_backup_spell_does_not_shorten_the_lease`; rows REN-6 and TMR-5.
 - **Certainty**: simulated and unit tested; not seen on a real line.
 - **Open**: the final release. The other way is kept as it was: after a spell near or past the expiry the lease is
@@ -638,7 +638,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   makes one REBIND attempt (up to three REQUESTs); woken after the expiry it sends only DISCOVER.
   1.21.0 counts the ARP nudge's interval and the wait between two link returns the same way: a
   wall clock set back two hours stopped the nudges for two hours.
-- **Where**: `dhcpclient.py:deadlines`;
+- **Where**: `lease.py:deadlines`;
   `test_lease_timing.py::test_t1_is_counted_from_the_request_that_obtained_the_lease`; rows TMR-2,
   TMR-4 and TMR-5.
 - **Certainty**: measured on the bench; the nudges with a fake clock.

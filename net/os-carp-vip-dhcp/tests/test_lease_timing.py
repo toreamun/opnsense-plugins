@@ -33,7 +33,7 @@ def _timed_client(lk, lease, t1=None, t2=None):
 ])
 def test_timing_keeps_t1_before_t2_before_expiry(lk, lease, t1, t2, expected):
     c = _timed_client(lk, lease, t1, t2)
-    got_t1, got_t2, src = c.renewal_times()
+    got_t1, got_t2, src = c.binding.renewal_times()
     assert 0 < got_t1 < got_t2 < lease
     assert (got_t1, got_t2, str(src)) == expected
 
@@ -45,7 +45,7 @@ def test_timing_is_ordered_for_every_lease_and_server_timer(lk):
                   lease, lease + 1, 2 * lease)
         for t1 in values:
             for t2 in values:
-                got_t1, got_t2, _src = _timed_client(lk, lease, t1, t2).renewal_times()
+                got_t1, got_t2, _src = _timed_client(lk, lease, t1, t2).binding.renewal_times()
                 if not 0 < got_t1 < got_t2 < lease:
                     unordered.append((lease, t1, t2, got_t1, got_t2))
 
@@ -61,12 +61,12 @@ def test_unordered_server_timers_are_reported_once(lk, caplog):
     with caplog.at_level("INFO", logger="lease-keeper"):
         ordered = _timed_client(lk, 3600, 600, 1200)
         for _ in range(3):
-            ordered.renewal_times()
+            ordered.binding.renewal_times()
         assert not rejected()                  # a usable pair is not reported
 
         c = _timed_client(lk, 3600, 3600, 3600)
         for _ in range(3):
-            c.renewal_times()
+            c.binding.renewal_times()
     assert len(rejected()) == 1
 
 
@@ -75,7 +75,7 @@ def test_short_server_t1_is_floored_at_30_seconds(lk):
     # T1 is raised to MIN_T1, and T2 keeps T1_T2_MIN_GAP behind it, so a server (or a
     # spoofed ACK) cannot drive the renewals into a tight broadcast loop.
     want = (lk.MIN_T1, lk.MIN_T1 + lk.T1_T2_MIN_GAP, lk.TimingSource.SERVER)
-    assert _timed_client(lk, 600, 10, 20).renewal_times() == want
+    assert _timed_client(lk, 600, 10, 20).binding.renewal_times() == want
 
 
 # ---- The lease runs from the REQUEST that obtained it ----
@@ -300,7 +300,7 @@ def test_an_infinite_lease_has_a_usable_clock(lk, monkeypatch):
     # guard: passes today. RFC 2131 3.3 (matrix row TMR-15): a lease time of 0xffffffff
     # is infinity. Its timers are ordered and the T1 wait starts without raising.
     k, _clock = _clock_keeper(lk, monkeypatch, lease=0xffffffff)
-    t1, t2, _src = k._dhcp.renewal_times()
+    t1, t2, _src = k._dhcp.binding.renewal_times()
     assert 0 < t1 < t2 < 0xffffffff
 
     k.on_sleep = k._signals.request_stop

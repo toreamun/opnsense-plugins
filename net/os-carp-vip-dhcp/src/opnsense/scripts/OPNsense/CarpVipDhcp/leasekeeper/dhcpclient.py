@@ -24,7 +24,6 @@ from .constants import (
     IPV4_BROADCAST,
     LEASE_TIME_FLOOR,
     LOGGER_NAME,
-    MIN_T1,
     NAK,
     NEXT_HOP_ARP_TIMEOUT,
     OFFER,
@@ -36,22 +35,17 @@ from .constants import (
     REPLY_LOG_INTERVAL,
     REPLY_QUEUE_MAX,
     SEND_RETRY_DELAY,
-    T1_FACTOR,
-    T1_T2_MIN_GAP,
-    T2_FACTOR,
     ArpOp,
     DhcpOptCode,
     DhcpOptName,
     Phase,
     SendMsgType,
-    TimingSource,
     mtype_name,
 )
 from .identity import fmt_send_option
 from .lease import HeldLease, Lease, RoundTally
 from .util import (
     RateLimit,
-    in_subnet,
     is_bug,
     jittered,
     mac_to_bytes,
@@ -59,7 +53,6 @@ from .util import (
     new_xid,
     plausible_host_ipv4,
     plausible_next_hop_mac,
-    usable_gateway,
 )
 from .wire import (
     DhcpReply,
@@ -149,7 +142,6 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
 
         self._min_lease_time = options.min_lease_time   # 0 = off; see is_temporary
         self._temporary_logged = False   # logged once until a real lease is absorbed
-        self._logged_unordered_timers = None  # the (lease, T1, T2) last reported as out of order
         self._no_lease_time_logged = False  # an ACK without a usable option 51, logged once
         self.renewal_round = RoundTally()  # the current renewal round (see renew())
         self.acquire_round = RoundTally()  # the current or last acquire (see acquire())
@@ -472,16 +464,6 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.binding.earliest_expiry_at = None
         self.renewal_round.active = False  # a dropped lease ends a renewal round
 
-    def forget_lease_age(self):
-        """The peer is master and renews the shared lease unseen, so the age of the binding
-        kept here becomes unknown. The expiry it had stays as the earliest one: the lease is
-        not given up before it (BoundLeasePass._retry_plan)."""
-        deadlines = self.deadlines()
-        if deadlines is None:
-            return   # unknown already: the expiry kept then still holds
-        self.binding.earliest_expiry_at = deadlines[2]
-        self.binding.acquired_at = None
-
     def acquire(self, request_ip):
         """Get a lease. The first acquire after (re)start tries INIT-REBOOT (a
         direct REQUEST for our known address) before a full DISCOVER; after that,
@@ -726,7 +708,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         # earlier call, minutes ago, must not pass for an answer to this one.
         self.xid = new_xid()
 
-        deadlines = self.deadlines()
+        deadlines = self.binding.deadlines()
         expiry_at = deadlines[2] if deadlines is not None else None
         sent_at = None
         unicast_route = self._unicast_route(yiaddr, deadlines)
@@ -798,7 +780,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         ARP at each renewal, so a router replaced since the last one is never sent to.
         Nothing is asked on a stop, past T2 or as a backup, whose frames would move the
         shared MAC."""
-        server_ip, next_hop = self.binding.server_id, self._next_hop(yiaddr)
+        server_ip, next_hop = self.binding.server_id, self.binding.next_hop()
         if server_ip is None or next_hop is None:
             return None
         self._ensure_capture()
@@ -826,18 +808,6 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
                       next_hop, server_ip)
             return None
         return UnicastRoute(server_ip, mac)
-
-    def _next_hop(self, yiaddr):
-        """The address a frame to the leasing server is handed to: the server itself when
-        this lease's own mask puts it on-link, else this lease's own router (never one
-        remembered from an earlier lease). None when neither is known."""
-        binding = self.binding
-        if not binding.server_id or not plausible_host_ipv4(binding.server_id) or binding.server_id == yiaddr:
-            return None
-        if binding.lease_mask_bits and in_subnet(binding.server_id, yiaddr, binding.lease_mask_bits):
-            return binding.server_id
-        router = binding.lease_router
-        return router if router and usable_gateway(router, yiaddr, binding.lease_mask_bits) else None
 
     def _log_answered_way(self, phase, route):
         """Say which kind of REQUEST the server answered, as it tells what the line accepts:
@@ -895,56 +865,3 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         except Exception as e:  # pylint: disable=broad-exception-caught
             LOG.warning("DHCP RELEASE of %s failed (server %s): %s",
                         yiaddr, server_id or "broadcast", e, exc_info=self._should_log_traceback(e))
-
-    def deadlines(self):
-        """(t1_at, t2_at, expiry_at) on the monotonic clock, counted from the REQUEST
-        the lease came from, or None when the lease's age is unknown."""
-        start = self.binding.acquired_at
-        if start is None:
-            return None
-        t1, t2, _src = self.renewal_times()
-        return start + t1, start + t2, start + max(1, self.binding.lease_time)
-
-    def seconds_to_deadlines(self):
-        """(T1, T2, expiry) as seconds from now: on the lease clock when the age is
-        known, else the plain durations, as if the lease started now."""
-        deadlines = self.deadlines()
-        if deadlines is None:
-            t1, t2, _src = self.renewal_times()
-            return t1, t2, max(1, self.binding.lease_time)
-        now = time.monotonic()
-        return tuple(at - now for at in deadlines)
-
-    def renewal_times(self):
-        """Effective renew (T1) / rebind (T2) seconds and where they came from.
-
-        RFC 2131 4.4.5: T1 MUST be earlier than T2, and T2 earlier than the
-        expiry. A timer the server left out (option 58/59) is 0.5 / 0.875 of the
-        lease, and so are both when the pair is not ordered. The heartbeat asks
-        every 30 s, so a rejected pair is logged only when it, or the lease,
-        differs from the last one rejected.
-        The MIN_T1 floor and the T1_T2_MIN_GAP gap stay where they fit inside
-        the lease, so a tiny or hostile T1 cannot spin the renewals.
-        """
-        lease = max(1, self.binding.lease_time)
-        server_t1, server_t2 = self.binding.server_t1, self.binding.server_t2
-        t1 = server_t1 or int(lease * T1_FACTOR)
-        t2 = server_t2 or int(lease * T2_FACTOR)
-        src = TimingSource.SERVER if (server_t1 or server_t2) else TimingSource.DERIVED
-
-        if src == TimingSource.SERVER and not 0 < t1 < t2 < lease:
-            if self._logged_unordered_timers != (lease, server_t1, server_t2):
-                self._logged_unordered_timers = (lease, server_t1, server_t2)
-                LOG.info("server renew timers T1=%s T2=%s are not inside the %ss lease in order "
-                         "-- using 0.5 / 0.875 of the lease", server_t1, server_t2, lease)
-            t1, t2, src = int(lease * T1_FACTOR), int(lease * T2_FACTOR), TimingSource.DERIVED
-
-        if max(MIN_T1, t1) < lease - 1:
-            t1 = max(MIN_T1, t1)
-        if t1 + T1_T2_MIN_GAP < lease:
-            t2 = max(t2, t1 + T1_T2_MIN_GAP)
-        t2 = min(t2, lease - 1)
-        if not 0 < t1 < t2 < lease:   # only a lease of a few seconds, set directly
-            t1 = max(1, lease // 2)
-            t2 = max(t1 + 1, min(int(lease * T2_FACTOR), lease - 1))
-        return t1, t2, src

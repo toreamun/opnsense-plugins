@@ -91,7 +91,7 @@ def test_an_ack_after_the_lease_has_run_out_is_not_taken(lk, monkeypatch):
     # The send itself takes the lease past its end, and the ACK is in when it returns.
     c, clock = _wire_client(lk, monkeypatch, real_wait=True)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", lease=600))
-    clock["now"] = c.deadlines()[2] - 0.1
+    clock["now"] = c.binding.deadlines()[2] - 0.1
 
     def slow_write(_frame):
         clock["now"] += 0.2

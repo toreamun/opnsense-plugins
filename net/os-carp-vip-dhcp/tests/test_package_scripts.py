@@ -2,6 +2,7 @@
 file tree. Removing the source-MAC rewrite is in test_vmac_shell.py."""
 # pylint: disable=missing-function-docstring
 import os
+import re
 import shutil
 import subprocess
 
@@ -18,8 +19,7 @@ def _run(script, root):
     """The package script, run in root with every absolute path of the firewall made relative."""
     with open(os.path.join(_PLUGIN, script), encoding="utf-8") as f:
         text = f.read()
-    for top in ("/usr/", "/var/", "/sbin/"):
-        text = text.replace(f" {top}", f" .{top}")
+    text = re.sub(r"(?<![\w.])/(?=(?:usr|var|sbin)/)", "./", text)
     subprocess.run(["sh", "-c", text], cwd=root, check=True, timeout=30)
 
 
@@ -46,6 +46,7 @@ def test_every_run_file_is_removed_and_nothing_else(tmp_path):
     for name in ("carpvipdhcp-192_0_2_10.hb",
                  "carpvipdhcp-192_0_2_10.hb.tmp",      # a keeper killed while it wrote its heartbeat
                  "carpvipdhcp-follow-192_0_2_10", "carpvipdhcp-notice.state",
+                 "carpvipdhcp-follow_update.lock", "carpvipdhcp-vmac.lock", "carpvipdhcp-vmac.left.vmac_vtnet0",
                  "another.hb", "carpvipdhcp-192_0_2_10.hb.saved"):     # not ours, and a copy made by hand
         (run / name).write_text("")
 

@@ -1,4 +1,8 @@
-// ESLint for the plugin's pages and dashboard widget: npx eslint@10.17.0 .
+// ESLint for the plugin's pages and dashboard widget:
+//   npx eslint@10.17.0 --max-warnings 0 . $(git ls-files '*.volt')
+//
+// The pages are named because ESLint passes over a file that no entry below matches, without a
+// word, unless it was asked for by name.
 //
 // The rules are listed here and nothing is imported, so npx needs no node_modules in the repo.
 
@@ -11,6 +15,9 @@ const pageScript = {
         const end = text.indexOf('</script>');
         if (start < '<script>'.length || end < start) {
             throw new Error('no <script> in the page');
+        }
+        if (text.includes('<script', end)) {
+            throw new Error('a second <script> in the page: only the first would be linted');
         }
         const linesBefore = text.slice(0, start).replace(/[^\n]/g, '');
         return [{ text: linesBefore + text.slice(start, end), filename: 'script.js' }];
@@ -45,16 +52,14 @@ const pageGlobals = Object.fromEntries([
 ].map((name) => [name, 'readonly']));
 
 export default [
-    { linterOptions: { reportUnusedDisableDirectives: 'error' } },
+    { linterOptions: { reportUnusedDisableDirectives: 'error' }, rules },
     { files: ['**/*.volt'], plugins: { page: { processors: { script: pageScript } } }, processor: 'page/script' },
     {
         files: ['**/*.volt/*.js'],
         languageOptions: { sourceType: 'script', globals: pageGlobals },
-        rules,
     },
     {
         files: ['net/*/src/opnsense/www/js/widgets/*.js'],
         languageOptions: { sourceType: 'module', globals: { $: 'readonly', BaseTableWidget: 'readonly' } },
-        rules,
     },
 ];

@@ -7,6 +7,8 @@ if [ -x /usr/local/etc/rc.d/carpvipdhcp ]; then
 fi
 # Remove the Python bytecode caches BEFORE pkg deletes the scripts, so pkg can
 # then remove the now-empty script directories cleanly. The keepers are stopped
-# above, so they do not write them again.
+# above and do not write them again. An open Status page or widget can: status.py runs
+# at every refresh. In the moment before pkg deletes it, that leaves a cache behind,
+# which does no harm.
 rm -rf /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/__pycache__ \
        /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/__pycache__

@@ -42,7 +42,7 @@ def _line(lk, monkeypatch, answer=lambda _kind, _now: None, *, follow=True, **kw
         if reply is None:
             clock["now"] += timeout
         return reply
-    k._dhcp._wait_for_dhcp_reply = wait
+    k._dhcp.exchange.wait_for_reply = wait
 
     forget, tick = k._dhcp.forget_binding, k._maintenance_tick
     monkeypatch.setattr(k._dhcp, "forget_binding", lambda: k.dropped.append(now()) or forget())
@@ -183,14 +183,14 @@ def test_each_round_has_an_xid_of_its_own(lk, monkeypatch):
 
 def test_the_failure_line_counts_the_discovers_that_were_not_sent(lk, monkeypatch):
     k, _clock = _line(lk, monkeypatch)
-    send = k._dhcp._send_expecting_reply
+    send = k._dhcp.exchange.send
 
     def failing(mtype, *args, **kwargs):
         if mtype == lk.SendMsgType.DISCOVER:
             raise OSError("no buffer space")
         return send(mtype, *args, **kwargs)
 
-    k._dhcp._send_expecting_reply = failing
+    k._dhcp.exchange.send = failing
     seen = []
     monkeypatch.setattr(lk.RoundTally, "summary", lambda self: seen.append(self.send_failures) or "")
     k._maintain_step()
@@ -380,7 +380,7 @@ def test_the_window_of_a_lease_of_unknown_age_starts_at_the_early_renew(lk, monk
 def test_a_backup_that_never_held_the_lease_follows_the_masters_ack(lk, tmp_path):
     # The usual state of a backup: since 1.14 it sends no DHCP, so it has no binding.
     k = _follow_keeper(lk, tmp_path)
-    k._dhcp.xid, k._dhcp.binding.yiaddr, k._dhcp.binding.server_id = 0x11111111, None, None
+    k._dhcp.exchange.xid, k._dhcp.binding.yiaddr, k._dhcp.binding.server_id = 0x11111111, None, None
     k._on_dhcp_reply(_peer_ack(lk, OTHER))
     assert _woken(k)
     k._follow_policy.process_peer_ack()
@@ -424,7 +424,7 @@ def test_a_backup_sends_no_release(lk, monkeypatch, backup, sent):
                                              ("8.8.8.8", {})], ids=["the VIP's own", "wrong MAC", "public"])
 def test_a_backup_without_a_lease_ignores_what_it_should(lk, tmp_path, address, kwargs):
     k = _follow_keeper(lk, tmp_path)
-    k._dhcp.xid, k._dhcp.binding.yiaddr, k._dhcp.binding.server_id = 0x11111111, None, None
+    k._dhcp.exchange.xid, k._dhcp.binding.yiaddr, k._dhcp.binding.server_id = 0x11111111, None, None
     k._on_dhcp_reply(_peer_ack(lk, address, **kwargs))
     assert not (_woken(k) and address == ADDR)      # the VIP's own address is no reason to wake
     k._follow_policy.process_peer_ack()

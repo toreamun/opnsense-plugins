@@ -49,7 +49,7 @@ def test_a_failed_send_shows_a_traceback_only_for_a_bug(lk, monkeypatch, caplog,
         if len(sent) >= sent_before_failing:
             raise error
         sent.append(frame)
-    c._capture._write = write
+    c.exchange._capture._write = write
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
         run_exchange(lk, c)
@@ -67,7 +67,7 @@ def test_a_bug_in_the_sends_shows_its_traceback_again_after_the_window(lk, monke
 
     def bug(_frame):
         raise TypeError("a bug")
-    c._capture._write = bug
+    c.exchange._capture._write = bug
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
         c.renew()
@@ -86,7 +86,7 @@ def test_a_network_error_does_not_use_up_the_traceback_of_a_later_bug(lk, monkey
 
     def write(_frame):
         raise errors.pop(0)
-    c._capture._write = write
+    c.exchange._capture._write = write
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
         c.renew()
@@ -101,7 +101,7 @@ def test_every_failed_attempt_keeps_its_line(lk, monkeypatch, caplog):
 
     def bug(_frame):
         raise TypeError("a bug")
-    c._capture._write = bug
+    c.exchange._capture._write = bug
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
         c.acquire(None)

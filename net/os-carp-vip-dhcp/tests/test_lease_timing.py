@@ -364,15 +364,15 @@ def test_a_reply_for_our_mac_with_another_xid_is_counted_during_a_renewal(lk, mo
     # A reply to our MAC that carries another xid is not ours to use (RFC 2131 4.4.5,
     # matrix row REN-5), but one that arrives during a renewal that fails is a clue.
     k, _clock = _clock_keeper(lk, monkeypatch)
-    wait = k._dhcp._wait_for_dhcp_reply
+    wait = k._dhcp.exchange.wait_for_reply
     fed = []
 
     def wait_with_a_foreign_reply(*args):
         if not fed:
             fed.append(True)
-            k._on_dhcp_reply(_peer_ack(lk, "100.64.4.7", xid=k._dhcp.xid ^ 1))
+            k._on_dhcp_reply(_peer_ack(lk, "100.64.4.7", xid=k._dhcp.exchange.xid ^ 1))
         return wait(*args)
-    k._dhcp._wait_for_dhcp_reply = wait_with_a_foreign_reply
+    k._dhcp.exchange.wait_for_reply = wait_with_a_foreign_reply
     k.on_sleep = lambda: k.exchanges and k._signals.request_stop()   # stop after the T1 renewal
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
@@ -386,8 +386,8 @@ def test_a_steady_renew_stays_out_of_the_info_log(lk, monkeypatch, caplog):
     # leaves no line at INFO or above. The client's own reply wait runs here, so the
     # reply goes through feed() while its REQUEST is waiting for it.
     k, clock = _clock_keeper(lk, monkeypatch)
-    del k._dhcp._wait_for_dhcp_reply
-    k._dhcp._reply_ready = _ScriptedEvent(clock, on_wait=lambda: k._dhcp.feed(k.ack))
+    del k._dhcp.exchange.wait_for_reply
+    k._dhcp.exchange._reply_ready = _ScriptedEvent(clock, on_wait=lambda: k._dhcp.feed(k.ack))
 
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()

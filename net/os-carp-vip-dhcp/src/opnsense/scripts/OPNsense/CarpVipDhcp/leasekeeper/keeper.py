@@ -34,7 +34,8 @@ from .constants import (
     ExitCode,
     Phase,
 )
-from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks
+from .dhcpclient import DhcpClient, DhcpHooks
+from .exchange import ClientOptions
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
 from .identity import fmt_client_id, identity_options
 from .ifparse import carrier_up
@@ -253,7 +254,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         CARP virtual MAC). Used to accept the PEER's ACK on the shared chaddr:
         the peer node runs an identical keeper on the very same chaddr."""
         # The BOOTP chaddr field is 16 bytes; compare only the 6-byte MAC.
-        return frame.chaddr[:6] == self._dhcp.chaddr_bytes
+        return frame.chaddr[:6] == self._dhcp.exchange.chaddr_bytes
 
     def _on_dhcp_reply(self, frame):
         # Runs on the capture thread under the backend's handler guard
@@ -261,15 +262,14 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if frame.op != BootpOp.REPLY:
             return
 
-        # First-party path: a reply to OUR in-flight exchange (random xid,
-        # regenerated per DORA). Parsed and fed to the waiting client sequence.
-        # Replies are matched on xid (and, for the peer path below, chaddr) only.
+        # First-party path: a reply to OUR exchange under way, which has a random xid of its
+        # own. Replies are matched on xid (and, for the peer path below, chaddr) only.
         # RFC 6842 section 3 has servers echo option 61 and clients discard a reply
         # whose client-id differs from their own; the keeper does not decode or
         # compare the echoed client-id (an xid mismatch already rejects a reply to
         # another exchange, and a server that alters the echo would otherwise
         # block the lease entirely).
-        if frame.xid == self._dhcp.xid:
+        if frame.xid == self._dhcp.exchange.xid:
             self._dhcp.feed(parse_reply(frame))
             return
 
@@ -742,7 +742,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         extras = ""
         if self._cfg.vlan_pcp:
             extras += f", VLAN priority {self._cfg.vlan_pcp}"
-        if send_summary := self._dhcp.send_options_summary():
+        if send_summary := self._dhcp.exchange.send_options_summary():
             extras += f", send options {send_summary}"
 
         # The client-id is the ISP-visible identity when the server keys on option 61,
@@ -750,7 +750,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         LOG.info("lease-keeper %s up on %s (vhid %s, default-route %s): "
                  "CARP MAC %s%s, client-id %s%s, requesting %s",
                  __version__, self._cfg.iface, self._cfg.vhid or "none", self._default_reconciler.mode,
-                 self._cfg.chaddr, ethsrc, fmt_client_id(self._dhcp.client_id), extras,
+                 self._cfg.chaddr, ethsrc, fmt_client_id(self._dhcp.exchange.client_id), extras,
                  self._follow_policy.target or "any")
         self._role.seed_initial_role()
         time.sleep(CAPTURE_WARMUP)

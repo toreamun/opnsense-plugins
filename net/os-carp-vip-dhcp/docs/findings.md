@@ -658,7 +658,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Did**: from 1.21.0 the replies are queued and taken in order; the first that fits counts. A
   reply that is in before the wait begins is read at once, and not up to a second later. A reply
   to the exchange before, or one read after the lease ran out, is not taken.
-- **Where**: `dhcpclient.py:_next_reply`;
+- **Where**: `exchange.py:_next_reply`;
   `test_reply_queue.py::test_an_ack_with_a_nak_right_behind_it_keeps_the_lease`; rows RCV-8 and
   RCV-22.
 - **Certainty**: shown with a test; no user has reported it.

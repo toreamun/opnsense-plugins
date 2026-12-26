@@ -174,7 +174,7 @@ def test_a_demotion_during_the_acquire_is_no_failure_and_starts_no_backoff(lk, m
     k._dhcp._is_backup = lambda: True
     k._dhcp._ensure_capture = lambda: None
     sent = []
-    k._dhcp._send_expecting_reply = lambda *a, **kw: sent.append(a)
+    k._dhcp.exchange.send = lambda *a, **kw: sent.append(a)
 
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()
@@ -191,8 +191,8 @@ def test_a_later_acquire_the_server_leaves_unanswered_is_a_failure_again(lk, mon
     del k._dhcp.acquire
     k._dhcp._acquire_started = True
     k._dhcp._ensure_capture = lambda: None
-    k._dhcp._send_expecting_reply = lambda *a, **kw: None
-    k._dhcp._wait_for_dhcp_reply = lambda *a, **kw: None     # the server stays silent
+    k._dhcp.exchange.send = lambda *a, **kw: None
+    k._dhcp.exchange.wait_for_reply = lambda *a, **kw: None     # the server stays silent
     no_pauses(monkeypatch, lk)                               # the DORA's own retry pauses
     k._dhcp._is_backup = lambda: True
 
@@ -259,10 +259,10 @@ def test_a_wall_clock_set_back_does_not_hold_a_link_return(lk, monkeypatch):
 
 def test_on_dhcp_reply_captures_option56_message(lk):
     keeper = _keeper(lk)
-    frame = _dhcp_frame(lk, keeper._dhcp.xid, [("message-type", lk.NAK), ("server_id", "100.64.4.1"),
-                                               ("message", "pool exhausted"), "end"])
+    frame = _dhcp_frame(lk, keeper._dhcp.exchange.xid, [("message-type", lk.NAK), ("server_id", "100.64.4.1"),
+                                                        ("message", "pool exhausted"), "end"])
     keeper._on_dhcp_reply(frame)
-    assert keeper._dhcp._replies[-1].message == "pool exhausted"
+    assert keeper._dhcp.exchange._replies[-1].message == "pool exhausted"
 
 
 @pytest.mark.parametrize("message, expect", [
@@ -272,9 +272,9 @@ def test_on_dhcp_reply_captures_option56_message(lk):
 ])
 def test_dhcpnak_logs_reason(lk, caplog, message, expect):
     keeper = _keeper(lk)
-    keeper._dhcp._replies.append(_reply(lk, lk.NAK, lease=None, message=message))
+    keeper._dhcp.exchange._replies.append(_reply(lk, lk.NAK, lease=None, message=message))
     with caplog.at_level("WARNING", logger="lease-keeper"):
-        assert keeper._dhcp._wait_for_dhcp_reply(lk.ACK, 0.2, "DORA").mtype == lk.NAK
+        assert keeper._dhcp.exchange.wait_for_reply(lk.ACK, 0.2, "DORA").mtype == lk.NAK
     assert any(expect in r.getMessage() for r in caplog.records)
 
 
@@ -283,9 +283,9 @@ def test_dhcpnak_in_reboot_names_the_client_identity_cause(lk, caplog, phase, hi
     # A NAK to INIT-REBOOT is what a server keyed on option 61 sends after a client-id
     # change; the hint belongs there only, not on every NAK.
     keeper = _keeper(lk)
-    keeper._dhcp._replies.append(_reply(lk, lk.NAK, lease=None, message="requested address not available"))
+    keeper._dhcp.exchange._replies.append(_reply(lk, lk.NAK, lease=None, message="requested address not available"))
     with caplog.at_level("WARNING", logger="lease-keeper"):
-        keeper._dhcp._wait_for_dhcp_reply(lk.ACK, 0.2, phase)
+        keeper._dhcp.exchange.wait_for_reply(lk.ACK, 0.2, phase)
     assert any("client-id was changed" in r.getMessage() for r in caplog.records) is hinted
 
 
@@ -309,52 +309,52 @@ def test_close_releases_the_wake_socket(lk):
 
 def test_id_opts_empty_by_default(lk):
     keeper = _keeper(lk)
-    assert keeper._dhcp._id_opts == []
+    assert keeper._dhcp.exchange._id_opts == []
 
 
 def test_id_opts_built_from_args(lk):
     keeper = _keeper(lk, vendor_class="MSFT 5.0", client_id="keeper-1", hostname="vip")
-    assert ("vendor_class_id", "MSFT 5.0") in keeper._dhcp._id_opts
-    assert ("client_id", b"keeper-1") in keeper._dhcp._id_opts
-    assert ("hostname", "vip") in keeper._dhcp._id_opts
+    assert ("vendor_class_id", "MSFT 5.0") in keeper._dhcp.exchange._id_opts
+    assert ("client_id", b"keeper-1") in keeper._dhcp.exchange._id_opts
+    assert ("hostname", "vip") in keeper._dhcp.exchange._id_opts
 
 
 @pytest.mark.parametrize("setting", ["mac", "MAC", " Mac "])
 def test_client_id_mac_sends_type1_plus_chaddr(lk, setting):
     # "mac" = hardware type 1 + the chaddr (the dhclient default form), any case.
     keeper = _keeper(lk, client_id=setting)
-    assert keeper._dhcp.client_id == b"\x01" + CHADDR
+    assert keeper._dhcp.exchange.client_id == b"\x01" + CHADDR
 
 
 def test_client_id_mac_uses_chaddr_not_eth_src(lk):
     # A separate frame source MAC must not leak into the identity: option 61 mirrors
     # chaddr, which is what the server keys the lease on.
     keeper = _keeper(lk, client_id="mac", eth_src="02:11:22:33:44:55")
-    assert keeper._dhcp.client_id == b"\x01" + CHADDR
+    assert keeper._dhcp.exchange.client_id == b"\x01" + CHADDR
 
 
 def test_client_id_text_is_sent_as_text(lk):
     # A value that only contains "mac" is still text, as is a MAC typed by hand.
-    assert _keeper(lk, client_id="macbook")._dhcp.client_id == b"macbook"
-    assert _keeper(lk, client_id=CHADDR_STR)._dhcp.client_id == CHADDR_STR.encode()
+    assert _keeper(lk, client_id="macbook")._dhcp.exchange.client_id == b"macbook"
+    assert _keeper(lk, client_id=CHADDR_STR)._dhcp.exchange.client_id == CHADDR_STR.encode()
 
 
 def test_client_id_absent_when_empty(lk):
-    assert _keeper(lk, client_id="")._dhcp.client_id is None
-    assert _keeper(lk)._dhcp.client_id is None
+    assert _keeper(lk, client_id="")._dhcp.exchange.client_id is None
+    assert _keeper(lk)._dhcp.exchange.client_id is None
 
 
 def test_client_id_mac_on_the_wire(lk):
     # Option 61, length 7, type 1, then the 6 MAC bytes: the bytes a server compares.
     keeper = _keeper(lk, client_id="mac")
-    raw = lk._encode_dhcp_options([(lk.DhcpOptName.CLIENT_ID, keeper._dhcp.client_id)])
+    raw = lk._encode_dhcp_options([(lk.DhcpOptName.CLIENT_ID, keeper._dhcp.exchange.client_id)])
     assert raw == bytes([61, 7, 1]) + CHADDR + bytes([255])
 
 
 def _release_options(keeper):
     # A capture stand-in that keeps every OutboundDhcpMessage, to inspect the options sent.
     sent = []
-    keeper._dhcp._capture = types.SimpleNamespace(send_dhcp=sent.append)
+    keeper._dhcp.exchange._capture = types.SimpleNamespace(send_dhcp=sent.append)
     keeper._dhcp.release("100.64.4.7", "100.64.4.1")
     assert len(sent) == 1
     return [o for o in sent[0].options if isinstance(o, tuple)]
@@ -690,8 +690,8 @@ def test_a_demotion_seen_by_an_exchange_outlives_a_failed_probe(lk, monkeypatch)
     k._probe_carp_master = lambda: next(roles, None)
     sent = []
     monkeypatch.setattr(k._dhcp, "_ensure_capture", lambda: None)
-    monkeypatch.setattr(k._dhcp, "_send_expecting_reply", lambda mtype, *_a, **_kw: sent.append(mtype))
-    monkeypatch.setattr(k._dhcp, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
+    monkeypatch.setattr(k._dhcp.exchange, "send", lambda mtype, *_a, **_kw: sent.append(mtype))
+    monkeypatch.setattr(k._dhcp.exchange, "wait_for_reply", lambda *_a, **_kw: None)
     no_pauses(monkeypatch, lk)
 
     assert k._dhcp.acquire("100.64.4.7") is False

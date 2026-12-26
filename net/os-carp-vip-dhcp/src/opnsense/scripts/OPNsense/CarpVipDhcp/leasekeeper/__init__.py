@@ -12,6 +12,7 @@ wires up and runs the Keeper defined here. Modules, leaf-first:
   identity   -- the client-id, vendor class and host name
   lease      -- the binding and its clock, and the tally of a renewal round
   nexthop    -- the ARP question for the way to the server
+  exchange   -- the messages of one exchange and the wait for their replies
   dhcpclient -- the RFC 2131 client (DORA/renew/release)
   policy     -- ArpNudge + FollowPolicy
   keeper     -- Keeper orchestration

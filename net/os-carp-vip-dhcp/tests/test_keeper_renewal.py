@@ -768,5 +768,5 @@ def test_replies_outside_a_renewal_round_are_not_counted(lk, monkeypatch):
     k, _clock = _clock_keeper(lk, monkeypatch)
     before = k._dhcp.renewal_round.summary()
     k._dhcp.feed(_reply(lk, lk.OFFER, "100.64.4.7"))
-    k._on_dhcp_reply(_peer_ack(lk, "100.64.4.7", xid=k._dhcp.xid ^ 1))
+    k._on_dhcp_reply(_peer_ack(lk, "100.64.4.7", xid=k._dhcp.exchange.xid ^ 1))
     assert k._dhcp.renewal_round.summary() == before

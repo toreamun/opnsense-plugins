@@ -48,13 +48,13 @@ def _bound(lk, monkeypatch, *, server=SERVER, mask=MASK,  # pylint: disable=too-
     monkeypatch.setattr("leasekeeper.nexthop.NEXT_HOP_ARP_TIMEOUT", 0.01)
     c, clock = _wire_client(lk, monkeypatch, replies)
     c.adopt(_reply(lk, lk.ACK, ADDR, server=server, mask=mask, router=router))
-    write = c._capture._write
+    write = c.exchange._capture._write
 
     def answering_write(frame):
         write(frame)
         if mac and _ethertype(frame) == ARP:
             c.next_hop_query.on_arp_reply(lk.ArpFrame(lk.ArpOp.REPLY, _arp_targets(c)[-1], ADDR, mac))
-    monkeypatch.setattr(c._capture, "_write", answering_write)
+    monkeypatch.setattr(c.exchange._capture, "_write", answering_write)
     return c, clock
 
 
@@ -158,8 +158,8 @@ def test_an_unanswered_arp_request_makes_every_attempt_broadcast(lk, monkeypatch
 def test_a_mac_that_cannot_be_the_next_hop_is_not_used(lk, monkeypatch, mac):
     # zero, broadcast, multicast, our own (an ISP's VRRP group with our VHID), none
     c, _clock = _bound(lk, monkeypatch)
-    monkeypatch.setattr(c._capture, "_write", c.frames.append)
-    monkeypatch.setattr(c._capture, "send_arp_request",
+    monkeypatch.setattr(c.exchange._capture, "_write", c.frames.append)
+    monkeypatch.setattr(c.exchange._capture, "send_arp_request",
                         lambda *_a: c.next_hop_query.on_arp_reply(lk.ArpFrame(lk.ArpOp.REPLY, SERVER, ADDR, mac)))
     c.renew()
     assert [_way(f) for f in _requests(c)] == [BROADCAST] * 3
@@ -169,7 +169,7 @@ def test_a_mac_that_cannot_be_the_next_hop_is_not_used(lk, monkeypatch, mac):
 def test_only_the_reply_to_our_question_gives_the_mac(lk, monkeypatch, change):
     c, _clock = _bound(lk, monkeypatch)
     reply = lk.ArpFrame(lk.ArpOp.REPLY, SERVER, ADDR, MAC)._replace(**change)
-    monkeypatch.setattr(c._capture, "send_arp_request", lambda *_a: c.next_hop_query.on_arp_reply(reply))
+    monkeypatch.setattr(c.exchange._capture, "send_arp_request", lambda *_a: c.next_hop_query.on_arp_reply(reply))
     c.renew()
     assert _way(_requests(c)[0]) == BROADCAST
 
@@ -178,7 +178,7 @@ def test_the_mac_is_asked_for_anew_at_every_renewal(lk, monkeypatch):
     c, _clock = _bound(lk, monkeypatch)
     c.renew()
     c.frames.clear()
-    monkeypatch.setattr(c._capture, "_write", c.frames.append)   # the next hop is silent now
+    monkeypatch.setattr(c.exchange._capture, "_write", c.frames.append)   # the next hop is silent now
     c.renew()
     assert [_way(f) for f in _requests(c)] == [BROADCAST] * 3
 
@@ -258,7 +258,7 @@ def test_a_reply_to_an_earlier_question_does_not_answer_the_next(lk, monkeypatch
     def late_answer(*_a):
         c.next_hop_query._answer = ((old_question.sender_ip, old_question.target_ip), MAC)
         c.next_hop_query._answered.set()
-    monkeypatch.setattr(c._capture, "send_arp_request", late_answer)
+    monkeypatch.setattr(c.exchange._capture, "send_arp_request", late_answer)
     c.renew()
     assert [_way(f) for f in _requests(c)] == [BROADCAST] * 3
 
@@ -268,7 +268,7 @@ def test_an_arp_request_that_cannot_be_sent_leaves_the_renew_broadcast(lk, monke
 
     def refuse(*_a):
         raise OSError("no buffer space")
-    monkeypatch.setattr(c._capture, "send_arp_request", refuse)
+    monkeypatch.setattr(c.exchange._capture, "send_arp_request", refuse)
     c.renew()
     assert [_way(f) for f in _requests(c)] == [BROADCAST] * 3
     assert "no buffer space" in caplog.text
@@ -327,7 +327,7 @@ def test_a_reply_from_the_capture_thread_ends_the_arp_wait_at_once(lk, monkeypat
         reply = lk.ArpFrame(lk.ArpOp.REPLY, SERVER, ADDR, MAC)
         threads.append(threading.Timer(0.02, c.next_hop_query.on_arp_reply, [reply]))
         threads[0].start()
-    monkeypatch.setattr(c._capture, "send_arp_request", ask)
+    monkeypatch.setattr(c.exchange._capture, "send_arp_request", ask)
     c.renew()
     threads[0].join()
     assert _way(_requests(c)[0]) == (MAC, SERVER, False)

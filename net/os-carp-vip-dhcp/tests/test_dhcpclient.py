@@ -56,7 +56,7 @@ def test_dhcpreply_giaddr_defaults_none(lk):
 
 def test_reboot_request_shape_and_bind(lk):
     c = _client(lk)
-    c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, "100.64.4.7")
+    c.exchange.wait_for_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, "100.64.4.7")
     assert c.init_reboot("100.64.4.7") is True
     assert c.binding.yiaddr == "100.64.4.7" and c.binding.server_id == "100.64.4.1"
 
@@ -68,7 +68,7 @@ def test_reboot_request_shape_and_bind(lk):
 
 def test_reboot_nak_falls_through(lk):
     c = _client(lk)
-    c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.NAK, server=None, lease=None)
+    c.exchange.wait_for_reply = lambda want, timeout, *a: _reply(lk, lk.NAK, server=None, lease=None)
     assert c.init_reboot("100.64.4.7") is False
     assert c.binding.yiaddr is None
 
@@ -113,7 +113,7 @@ def test_an_init_reboot_ack_for_another_address_returns_the_follow_decision(lk, 
     # The grant is a fresh one, so an enforced reservation must release it.
     c = _client(lk)
     ack = _reply(lk, lk.ACK, "100.64.4.60")
-    c._wait_for_dhcp_reply = lambda want, timeout, *a: ack
+    c.exchange.wait_for_reply = lambda want, timeout, *a: ack
     asked = []
     c._on_changed_address = lambda *args, **kwargs: asked.append((args, kwargs)) or decision
     assert c.init_reboot("100.64.4.7") is decision
@@ -127,7 +127,7 @@ def test_a_dora_ack_for_another_address_returns_the_follow_decision(lk, decision
     c = _client(lk)
     offer = _reply(lk, lk.OFFER, "100.64.4.60", server="100.64.4.1")
     ack = _reply(lk, lk.ACK, "100.64.4.60")
-    c._wait_for_dhcp_reply = lambda want, timeout, *a: ack
+    c.exchange.wait_for_reply = lambda want, timeout, *a: ack
     asked = []
     c._on_changed_address = lambda *args, **kwargs: asked.append((args, kwargs)) or decision
     assert c._request_offer(offer, "100.64.4.7") is decision
@@ -212,8 +212,8 @@ def test_feed_wakes_the_waiting_sequence(lk):
     c = _client(lk)
     rx = _reply(lk, lk.ACK, "100.64.4.7")
     c.feed(rx)
-    assert list(c._replies) == [rx]
-    assert c._reply_ready.is_set()        # the waiting _wait_for_dhcp_reply returns at once
+    assert list(c.exchange._replies) == [rx]
+    assert c.exchange._reply_ready.is_set()        # the waiting wait_for_reply returns at once
 
 
 def test_parse_reply_extracts_fields_and_relay(lk):
@@ -238,7 +238,7 @@ def test_client_id_mac_follows_the_chaddr_override(lk):
     # --chaddr), so "mac" must follow it, never the NIC's own MAC.
     override = "02:aa:bb:cc:dd:ee"
     keeper = lk.Keeper("eth0", override, "100.64.4.7", heartbeat_path=None, client_id="mac")
-    assert keeper._dhcp.client_id == b"\x01" + bytes.fromhex("02aabbccddee")
+    assert keeper._dhcp.exchange.client_id == b"\x01" + bytes.fromhex("02aabbccddee")
 
 
 def test_fmt_client_id(lk):
@@ -276,7 +276,7 @@ def test_renew_omits_server_id_and_requested_addr(lk):
     # requested_addr, and ciaddr MUST be the client's address.
     c = _client(lk)
     c.binding.server_id, c.binding.yiaddr, c.binding.lease_time = "100.64.4.1", "100.64.4.7", 1800
-    c._wait_for_dhcp_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, c.binding.yiaddr, server=c.binding.server_id)
+    c.exchange.wait_for_reply = lambda *_a: _reply(lk, lk.ACK, c.binding.yiaddr, server=c.binding.server_id)
 
     assert c.renew() is True   # RENEW (T1)
     assert c.renew(rebind=True) is True  # REBIND (T2)
@@ -288,7 +288,7 @@ def test_renew_omits_server_id_and_requested_addr(lk):
         # assert on the ACTUAL assembled option list, not the stubbed extras
         # (which are always empty here) -- so a regression that re-added
         # server_id to renew's opts would fail this.
-        wire = [o for o in lk.build_outbound_options(mtype, extra, c._id_opts) if isinstance(o, tuple)]
+        wire = [o for o in lk.build_outbound_options(mtype, extra, c.exchange._id_opts) if isinstance(o, tuple)]
         assert all(o[0] != "server_id" for o in wire)
         assert all(o[0] != "requested_addr" for o in wire)
 
@@ -332,7 +332,7 @@ def test_failed_dora_clears_unconfirmed_offer(lk):
         _reply(lk, lk.OFFER, "100.64.4.7", router="100.64.4.1"),  # OFFER
         _reply(lk, lk.NAK, lease=None),                     # REQUEST -> NAK
     ])
-    c._wait_for_dhcp_reply = lambda want, timeout, *a: next(replies, None)
+    c.exchange.wait_for_reply = lambda want, timeout, *a: next(replies, None)
 
     assert c.dora("100.64.4.7") is False
     assert c.binding.yiaddr is None   # cleared -> re-acquire, never a phantom bound
@@ -354,7 +354,7 @@ def test_failed_dora_after_offer_timeout_clears_yiaddr(lk, monkeypatch):
         if calls["n"] == 1:
             return _reply(lk, lk.OFFER, "100.64.4.7", router="100.64.4.1")
         return None
-    c._wait_for_dhcp_reply = reply
+    c.exchange.wait_for_reply = reply
 
     assert c.dora("100.64.4.7") is False
     assert c.binding.yiaddr is None
@@ -370,7 +370,7 @@ def test_renew_keeps_lease_router_when_ack_omits_option3(lk):
     assert c.binding.lease_router == "100.64.4.1"
 
     c._ensure_capture = lambda: None
-    c._wait_for_dhcp_reply = lambda _want, _timeout, *a: _reply(lk, lk.ACK, "100.64.4.7")   # same lease, no opt 3
+    c.exchange.wait_for_reply = lambda _want, _timeout, *a: _reply(lk, lk.ACK, "100.64.4.7")   # same lease, no opt 3
     assert c.renew() is True
     assert c.binding.lease_router == "100.64.4.1"
 
@@ -414,7 +414,7 @@ def test_demotion_during_init_reboot_sends_no_discover(lk, monkeypatch):
 def test_demotion_between_offer_and_request_sends_no_request(lk, monkeypatch):
     # The DISCOVER phase can take half a minute, so the first REQUEST checks too.
     c, sent = _unanswered_client(lk, monkeypatch, [True, False])
-    monkeypatch.setattr(c, "_wait_for_dhcp_reply",
+    monkeypatch.setattr(c.exchange, "wait_for_reply",
                         lambda *_a, **_kw: _reply(lk, lk.OFFER, "100.64.4.7"))
     assert c.dora("100.64.4.7") is False
     assert len(sent) == 1                   # the DISCOVER only
@@ -428,7 +428,7 @@ def test_renew_nak_forgets_binding(lk):
     c = _client(lk)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
     c._ensure_capture = lambda: None
-    c._wait_for_dhcp_reply = lambda _want, _timeout, *a: _reply(lk, lk.NAK, lease=None)
+    c.exchange.wait_for_reply = lambda _want, _timeout, *a: _reply(lk, lk.NAK, lease=None)
 
     assert c.renew() is False
     assert c.binding.yiaddr is None          # forgotten -> reconcile withdraws, next step re-acquires
@@ -452,18 +452,18 @@ def test_temporary_lease_is_judged_on_the_server_value(lk, lease, minimum, tempo
     c = _client(lk, min_lease_time=minimum)
     rx = _reply(lk, lk.OFFER, "192.168.100.10", **{**_BOOTSTRAP, "lease": lease})
     c.feed(rx)
-    got = c._wait_for_dhcp_reply(lk.OFFER, 0.2, "DORA")
+    got = c.exchange.wait_for_reply(lk.OFFER, 0.2, "DORA")
     assert got is (None if temporary else rx)
 
 
 def test_temporary_lease_never_touches_the_binding_and_a_nak_still_counts(lk):
     c = _client(lk, min_lease_time=60)
     c.feed(_reply(lk, lk.ACK, "192.168.100.10", **_BOOTSTRAP))
-    assert c._wait_for_dhcp_reply(lk.ACK, 0.2, "DORA") is None
+    assert c.exchange.wait_for_reply(lk.ACK, 0.2, "DORA") is None
     assert c.binding.yiaddr is None and c.binding.server_id is None   # 192.168.100.1 never kept
 
     c.feed(_reply(lk, lk.NAK, server="100.64.4.1", lease=None))
-    assert c._wait_for_dhcp_reply(lk.ACK, 0.2, "DORA").mtype == lk.NAK   # a NAK is still an answer
+    assert c.exchange.wait_for_reply(lk.ACK, 0.2, "DORA").mtype == lk.NAK   # a NAK is still an answer
 
 
 def test_temporary_lease_is_logged_once_until_a_real_lease(lk, caplog):
@@ -472,13 +472,13 @@ def test_temporary_lease_is_logged_once_until_a_real_lease(lk, caplog):
     with caplog.at_level("INFO", logger="lease-keeper"):
         for _ in range(3):
             c.feed(temp)
-            c._wait_for_dhcp_reply(lk.OFFER, 0.1, "DORA")
+            c.exchange.wait_for_reply(lk.OFFER, 0.1, "DORA")
         assert caplog.text.count("ignoring a temporary lease") == 1
         assert "192.168.100.10 from 192.168.100.1 for 30s" in caplog.text
 
         c._absorb_ack(_reply(lk, lk.ACK, "100.64.4.7", lease=1800), lk.FALLBACK_LEASE_TIME)
         c.feed(temp)
-        c._wait_for_dhcp_reply(lk.OFFER, 0.1, "DORA")
+        c.exchange.wait_for_reply(lk.OFFER, 0.1, "DORA")
     assert caplog.text.count("ignoring a temporary lease") == 2   # a new episode logs again
 
 
@@ -519,7 +519,7 @@ def test_a_temporary_reply_never_replaces_a_real_one_waiting_to_be_read(lk):
     real = _reply(lk, lk.OFFER, "100.64.4.7", **_REAL)
     c.feed(real)
     c.feed(_reply(lk, lk.OFFER, "192.168.100.10", **_BOOTSTRAP))
-    assert c._wait_for_dhcp_reply(lk.OFFER, 0.5, "DORA") is real
+    assert c.exchange.wait_for_reply(lk.OFFER, 0.5, "DORA") is real
 
 
 def test_a_real_lease_later_in_the_same_wait_is_taken(lk):
@@ -529,7 +529,7 @@ def test_a_real_lease_later_in_the_same_wait_is_taken(lk):
     timer = threading.Timer(0.05, c.feed, [real])
     timer.start()
     try:
-        assert c._wait_for_dhcp_reply(lk.OFFER, 2.0, "DORA") is real
+        assert c.exchange.wait_for_reply(lk.OFFER, 2.0, "DORA") is real
     finally:
         timer.cancel()
 
@@ -590,7 +590,7 @@ def test_release_goes_to_the_server_that_last_extended_the_lease(lk):
     assert _renewed_by(lk, c, "100.64.4.2")
 
     sent = []
-    c._capture = types.SimpleNamespace(send_dhcp=sent.append)
+    c.exchange._capture = types.SimpleNamespace(send_dhcp=sent.append)
     c.release()
     assert sent[0].ip_dst == "100.64.4.2"
     assert (lk.DhcpOptName.SERVER_ID, "100.64.4.2") in sent[0].options
@@ -682,7 +682,7 @@ def test_each_init_reboot_draws_a_new_xid_and_keeps_it_for_its_retransmission(lk
     # the xid ties a reply to its request).
     c, _clock = _wire_client(lk, monkeypatch)
     xids = iter([0x11111111, 0x22222222])
-    monkeypatch.setattr("leasekeeper.dhcpclient.new_xid", lambda: next(xids))
+    monkeypatch.setattr("leasekeeper.exchange.new_xid", lambda: next(xids))
     assert c.init_reboot("100.64.4.7") is False
     assert c.init_reboot("100.64.4.7") is False
     assert [_xid(f) for f in c.frames] == [0x11111111] * 2 + [0x22222222] * 2
@@ -699,7 +699,7 @@ def test_an_init_reboot_lease_counts_from_its_first_request(lk, monkeypatch):
 
 def test_an_init_reboot_does_not_take_a_reply_left_from_before(lk, monkeypatch):
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
-    c._replies.append(_reply(lk, lk.ACK, "100.64.4.7"))     # the answer to an earlier exchange
+    c.exchange._replies.append(_reply(lk, lk.ACK, "100.64.4.7"))     # the answer to an earlier exchange
     assert c.init_reboot("100.64.4.7") is False
     assert not c.binding.yiaddr
 
@@ -786,7 +786,7 @@ def test_a_reply_after_an_unanswered_request_is_logged_at_info(lk, monkeypatch, 
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
     ack = _reply(lk, lk.ACK, "100.64.4.7", lease=900)
-    c._reply_ready.on_wait = lambda: len(c.frames) == 2 and not c._replies and c.feed(ack)
+    c.exchange._reply_ready.on_wait = lambda: len(c.frames) == 2 and not c.exchange._replies and c.feed(ack)
 
     with caplog.at_level("INFO", logger="lease-keeper"):
         assert c.renew() is True
@@ -821,7 +821,7 @@ def test_a_late_reply_does_not_silence_the_reply_after_a_retry(lk, monkeypatch, 
 
     with caplog.at_level("INFO", logger="lease-keeper"):
         c.feed(_reply(lk, lk.ACK, "100.64.4.7"))     # late: nothing outstanding
-        c._reply_ready.on_wait = lambda: len(c.frames) == 2 and not c._replies and c.feed(ack)
+        c.exchange._reply_ready.on_wait = lambda: len(c.frames) == 2 and not c.exchange._replies and c.feed(ack)
         assert c.renew() is True
     assert len(_messages(caplog, "no request waiting")) == 1
     after_retry = [m for m in _messages(caplog, "DHCP reply") if "no request waiting" not in m]
@@ -879,7 +879,7 @@ def test_a_request_that_was_not_sent_is_counted_as_a_send_failure(lk, monkeypatc
 
     def broken(_frame):
         raise OSError("bpf write failed")
-    c._capture._write = broken
+    c.exchange._capture._write = broken
 
     assert c.renew() is False
     assert c.renewal_round.requests == 0 and c.renewal_round.send_failures == 1
@@ -890,13 +890,13 @@ def test_a_reply_after_a_failed_send_is_logged_at_info(lk, monkeypatch, caplog):
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
     ack = _reply(lk, lk.ACK, "100.64.4.7")
-    c._reply_ready.on_wait = lambda: not c._replies and c.feed(ack)
+    c.exchange._reply_ready.on_wait = lambda: not c.exchange._replies and c.feed(ack)
 
     assert c.renew() is True                         # answered: nothing outstanding
 
     def broken(_frame):
         raise OSError("bpf write failed")
-    c._capture._write = broken
+    c.exchange._capture._write = broken
     assert c.renew() is False
 
     with caplog.at_level("INFO", logger="lease-keeper"):
@@ -910,7 +910,7 @@ def test_a_second_reply_to_an_answered_request_stays_at_debug(lk, monkeypatch, c
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
     ack = _reply(lk, lk.ACK, "100.64.4.7")
-    c._reply_ready.on_wait = lambda: not c._replies and c.feed(ack)
+    c.exchange._reply_ready.on_wait = lambda: not c.exchange._replies and c.feed(ack)
     c._late_log = c._retry_log = lk.RateLimit(0)   # every line the throttles would let through
 
     with caplog.at_level("INFO", logger="lease-keeper"):
@@ -924,10 +924,10 @@ def test_replies_after_a_round_that_needed_a_retry_stay_at_debug(lk, monkeypatch
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7"))
     ack = _reply(lk, lk.ACK, "100.64.4.7")
-    c._reply_ready.on_wait = lambda: len(c.frames) == 2 and not c._replies and c.feed(ack)
+    c.exchange._reply_ready.on_wait = lambda: len(c.frames) == 2 and not c.exchange._replies and c.feed(ack)
     assert c.renew() is True
 
-    c._reply_ready.on_wait = lambda: not c._replies and c.feed(ack)
+    c.exchange._reply_ready.on_wait = lambda: not c.exchange._replies and c.feed(ack)
     c._late_log = c._retry_log = lk.RateLimit(0)   # every line the throttles would let through
     with caplog.at_level("INFO", logger="lease-keeper"):
         c.feed(ack)                                  # a duplicate of the round's ACK
@@ -949,7 +949,7 @@ def test_the_reply_wait_runs_on_the_monotonic_clock(lk, monkeypatch):
         waits.append(1)
         if len(waits) > 100:
             raise AssertionError("the reply wait did not end")
-    c._reply_ready.on_wait = count
+    c.exchange._reply_ready.on_wait = count
 
     started = clock["now"]
     assert c.renew() is False
@@ -974,8 +974,8 @@ def test_a_stop_during_a_pause_between_attempts_ends_the_exchange_within_a_secon
         stop_at[0] = min(stop_at[0], clock["now"] + 0.5)
         if pause == "after a failed send":
             raise OSError("no buffer space")
-    monkeypatch.setattr(c, "_send_expecting_reply", send)
-    monkeypatch.setattr(c, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
+    monkeypatch.setattr(c.exchange, "send", send)
+    monkeypatch.setattr(c.exchange, "wait_for_reply", lambda *_a, **_kw: None)
     monkeypatch.setattr(c, "_is_stopping", lambda: clock["now"] >= stop_at[0])
 
     offer = _reply(lk, lk.OFFER, "192.0.2.10")
@@ -991,7 +991,7 @@ def test_the_exchanges_pause_only_through_the_stoppable_pause():
     # A plain time.sleep in an exchange would wait out a stop (see the test above).
     import inspect  # pylint: disable=import-outside-toplevel
 
-    from leasekeeper import dhcpclient  # pylint: disable=import-outside-toplevel
-    source = inspect.getsource(dhcpclient)
+    from leasekeeper import dhcpclient, exchange  # pylint: disable=import-outside-toplevel
+    source = inspect.getsource(dhcpclient) + inspect.getsource(exchange)
     pause = inspect.getsource(dhcpclient.DhcpClient._pause)
     assert source.count("time.sleep(") == pause.count("time.sleep(") == 1

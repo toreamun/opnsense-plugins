@@ -26,7 +26,7 @@ def _client(lk, id_opts=None, on_changed=None, min_lease_time=0, is_backup=None)
                           ensure_capture=lambda: None,
                           on_changed_address=on_changed or (lambda *a: False)))
     c.sent = []
-    c._send_expecting_reply = lambda mtype, extra, ciaddr="0.0.0.0", **_kw: c.sent.append((mtype, extra, ciaddr))
+    c.exchange.send = lambda mtype, extra, ciaddr="0.0.0.0", **_kw: c.sent.append((mtype, extra, ciaddr))
     return c
 
 
@@ -171,7 +171,7 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
         return False
     monkeypatch.setattr(k, "_wait_and_serve", sleep)
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _secs: True)   # T1 reached
-    monkeypatch.setattr(k._dhcp, "renewal_times", lambda: (0, window, "test"))
+    monkeypatch.setattr(k._dhcp.binding, "renewal_times", lambda: (0, window, "test"))
 
     def rediscover(_may_change_address, _until):
         clock["now"] += 18                     # three attempts of 4 s, 2 s and 4 s between them
@@ -194,8 +194,8 @@ def _unanswered_client(lk, monkeypatch, roles):
     roles = list(roles)
     c = _client(lk, is_backup=lambda: (roles.pop(0) if len(roles) > 1 else roles[0]) is False)
     sent = []
-    monkeypatch.setattr(c, "_send_expecting_reply", lambda mtype, *_a, **_kw: sent.append(mtype))
-    monkeypatch.setattr(c, "_wait_for_dhcp_reply", lambda *_a, **_kw: None)
+    monkeypatch.setattr(c.exchange, "send", lambda mtype, *_a, **_kw: sent.append(mtype))
+    monkeypatch.setattr(c.exchange, "wait_for_reply", lambda *_a, **_kw: None)
     no_pauses(monkeypatch, lk)
     return c, sent
 
@@ -206,7 +206,7 @@ _BOOTSTRAP = {"server": "192.168.100.1", "lease": 30, "router": "192.168.100.1",
 
 def _answering_client(lk, monkeypatch, answers, **kw):
     """A client whose every send is answered at once by the next reply in `answers`
-    (None = silence), through the real _wait_for_dhcp_reply; timeouts and backoff
+    (None = silence), through the real wait_for_reply; timeouts and backoff
     shortened so a full DORA runs in well under a second."""
     monkeypatch.setattr("leasekeeper.dhcpclient.ACQUIRE_REPLY_TIMEOUT", 0.05)
     monkeypatch.setattr("leasekeeper.dhcpclient.RENEW_REPLY_TIMEOUT", 0.05)
@@ -220,7 +220,7 @@ def _answering_client(lk, monkeypatch, answers, **kw):
         rx = next(replies, None)
         if rx is not None:
             c.feed(rx)
-    c._send_expecting_reply = send
+    c.exchange.send = send
     return c
 
 
@@ -249,7 +249,7 @@ class _RecordingVmac:
 
 
 def _renewed_by(lk, client, server, yiaddr="100.64.4.7", rebind=False):
-    client._wait_for_dhcp_reply = lambda *a: _reply(lk, lk.ACK, yiaddr, server=server)
+    client.exchange.wait_for_reply = lambda *a: _reply(lk, lk.ACK, yiaddr, server=server)
     return client.renew(rebind=rebind)
 
 
@@ -294,11 +294,11 @@ class _ScriptedEvent:
 
 
 def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
-    """A DhcpClient whose own _send_expecting_reply runs and whose frames are encoded by the real
+    """A DhcpClient whose own Exchange.send runs and whose frames are encoded by the real
     capture backend and kept in c.frames (c.kinds has each message type). Reply waits
     come from `replies`, in order; a wait with no reply left, or a None, takes its whole
     timeout on the fake clock. real_wait: the client's own reply wait runs instead, on a
-    _ScriptedEvent (c._reply_ready)."""
+    _ScriptedEvent (c.exchange._reply_ready)."""
     clock = _fake_clock(monkeypatch)
     no_jitter(monkeypatch)
     c = _client(lk)
@@ -306,9 +306,9 @@ def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
     capture = lk.BpfCapture("eth0", False, lambda _f: None, lambda _f: None)
     c.frames, c.kinds, c.replies = [], [], list(replies)
     capture._write = c.frames.append
-    c._capture = capture
-    del c._send_expecting_reply            # _client's recorder; the class's method is back
-    send = c._send_expecting_reply
+    c.exchange._capture = c.next_hop_query._capture = capture
+    del c.exchange.send            # _client's recorder; the class's method is back
+    send = c.exchange.send
 
     def send_dhcp(mtype, extra, ciaddr="0.0.0.0", **kwargs):
         c.kinds.append(mtype)
@@ -319,11 +319,11 @@ def _wire_client(lk, monkeypatch, replies=(), real_wait=False):
         if rx is None:
             clock["now"] += timeout
         return rx
-    c._send_expecting_reply = send_dhcp
+    c.exchange.send = send_dhcp
     if real_wait:
-        c._reply_ready = _ScriptedEvent(clock)
+        c.exchange._reply_ready = _ScriptedEvent(clock)
     else:
-        c._wait_for_dhcp_reply = wait
+        c.exchange.wait_for_reply = wait
     return c, clock
 
 
@@ -343,21 +343,23 @@ def _clock_keeper(lk, monkeypatch, lease=600, real_sleep=False, tick=_TICK):
     dhcp = k._dhcp
     k.requests, k.exchanges, k.replies, k.on_sleep = [], [], [], lambda: None
     k.ack = _reply(lk, lk.ACK, "100.64.4.7", lease=lease)
-    dhcp._capture = k._capture             # the no-op capture: the client's own send path runs
 
-    send = dhcp._send_expecting_reply
+    # The no-op capture: the client's own send path runs.
+    dhcp.exchange._capture = dhcp.next_hop_query._capture = k._capture
+
+    send = dhcp.exchange.send
 
     def send_dhcp(*args, **kwargs):
         k.requests.append(clock["now"])
         send(*args, **kwargs)
-    dhcp._send_expecting_reply = send_dhcp
+    dhcp.exchange.send = send_dhcp
 
     def wait(_want, timeout, *_a):
         rx = k.replies.pop(0) if k.replies else None
         if rx is None:
             clock["now"] += timeout
         return rx
-    dhcp._wait_for_dhcp_reply = wait
+    dhcp.exchange.wait_for_reply = wait
 
     renew = dhcp.renew
 

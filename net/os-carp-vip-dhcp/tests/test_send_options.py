@@ -19,7 +19,7 @@ def _keeper(lk, **kw):
     keeper = lk.Keeper("eth0", CHADDR_STR, "100.64.4.7", **kw)
     sent = []
     keeper.sent = sent
-    keeper._capture = keeper._dhcp._capture = types.SimpleNamespace(
+    keeper._capture = keeper._dhcp.exchange._capture = types.SimpleNamespace(
         send_dhcp=sent.append, start=lambda: True, stop=lambda: None, alive=lambda: True,
         vlan_pcp_error=None)
     keeper._probe_carp_master = lambda: True
@@ -53,7 +53,7 @@ def test_request_list_drops_duplicates(lk):
 
 def test_requests_carry_the_send_options_and_request_list(lk):
     keeper = _keeper(lk, send_opts=[SAGEM, TOKEN], request_codes=[119, 6])
-    keeper._dhcp._send_expecting_reply(lk.SendMsgType.DISCOVER, [])
+    keeper._dhcp.exchange.send(lk.SendMsgType.DISCOVER, [])
     opts = _wire(keeper.sent[0].options)
     assert SAGEM in opts and TOKEN in opts
     assert (lk.DhcpOptName.PARAM_REQ_LIST, [119, 6, 1, 3, 51, 54, 58, 59]) in opts
@@ -67,9 +67,9 @@ def test_release_carries_no_send_options(lk):
 
 def test_send_options_summary_shows_codes_and_lengths_only(lk):
     keeper = _keeper(lk, send_opts=[SAGEM, TOKEN])
-    assert keeper._dhcp.send_options_summary() == "60 (5 bytes), 90 (10 bytes)"
-    assert _keeper(lk, send_opts=[(90, b"\x01")])._dhcp.send_options_summary() == "90 (1 byte)"
-    assert _keeper(lk)._dhcp.send_options_summary() == ""
+    assert keeper._dhcp.exchange.send_options_summary() == "60 (5 bytes), 90 (10 bytes)"
+    assert _keeper(lk, send_opts=[(90, b"\x01")])._dhcp.exchange.send_options_summary() == "90 (1 byte)"
+    assert _keeper(lk)._dhcp.exchange.send_options_summary() == ""
 
 
 # ---- configuration errors ----
@@ -98,7 +98,7 @@ def test_release_carries_a_client_id_from_send_options(lk):
     keeper = _keeper(lk, send_opts=[cid])
     keeper._dhcp.release("100.64.4.7", "100.64.4.1")
     assert (lk.DhcpOptName.CLIENT_ID, cid[1]) in _wire(keeper.sent[0].options)
-    assert keeper._dhcp.client_id == cid[1]
+    assert keeper._dhcp.exchange.client_id == cid[1]
 
 
 def test_an_option_too_long_to_encode_is_a_config_error_not_a_crash(lk):

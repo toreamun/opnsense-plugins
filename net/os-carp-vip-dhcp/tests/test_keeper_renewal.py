@@ -59,7 +59,7 @@ def test_demotion_during_rebind_stops_transmit(lk, monkeypatch):
     k._role.last_known_master = True
     monkeypatch.setattr(k, "_probe_carp_master", lambda: True)
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _secs: True)     # T1 elapsed, still master
-    monkeypatch.setattr(k._dhcp, "renewal_times", lambda: (1, 4, "server"))
+    monkeypatch.setattr(k._dhcp.binding, "renewal_times", lambda: (1, 4, "server"))
 
     def sleep(*_a, **_kw):
         k._probe_carp_master = lambda: False                      # demoted during REBIND
@@ -205,7 +205,7 @@ def test_maintain_step_head_installs_when_bound(lk, monkeypatch):
     rec = _RecordingReconciler()
     k._default_reconciler = rec
     k._probe_carp_master = lambda: True
-    k._dhcp.renewal_times = lambda: (0, 100, "test")
+    k._dhcp.binding.renewal_times = lambda: (0, 100, "test")
 
     # stop right after the head reconcile
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: False)
@@ -232,7 +232,7 @@ def test_rebind_loop_drives_default_route_reconcile(lk, monkeypatch):
     clock = _fake_clock(monkeypatch)
     k._wait_and_serve = lambda secs: clock.update(now=clock["now"] + secs) or True   # one pause, no real sleep
     k._dhcp.binding.acquired_at = clock["now"]
-    k._dhcp.renewal_times = lambda: (0, 100, "test")
+    k._dhcp.binding.renewal_times = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
     k._dhcp.renew = lambda rebind=False: bool(rebind)  # RENEW fails; first REBIND attempt succeeds
@@ -386,7 +386,7 @@ def test_renew_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     k._maybe_arp_nudge = lambda *_a, **_k: None
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
     k._acquire_step = lambda: None              # isolate the head on the unbound re-entry
-    k._dhcp.renewal_times = lambda: (0, 100, "test")
+    k._dhcp.binding.renewal_times = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
     rebinds = {"n": 0}
@@ -422,7 +422,7 @@ def test_rebind_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     k._wait_and_serve = lambda secs: clock.update(now=clock["now"] + secs) or True
     k._dhcp.binding.acquired_at = clock["now"]
     k._acquire_step = lambda: None              # isolate the head on the unbound re-entry
-    k._dhcp.renewal_times = lambda: (0, 100, "test")
+    k._dhcp.binding.renewal_times = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
 
@@ -451,7 +451,7 @@ def test_renew_changed_gateway_reconciled_by_next_head(lk, monkeypatch):
     k._publish_heartbeat = lambda: None
     k._maybe_arp_nudge = lambda *_a, **_k: None
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
-    k._dhcp.renewal_times = lambda: (0, 100, "test")
+    k._dhcp.binding.renewal_times = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
 
@@ -768,5 +768,5 @@ def test_replies_outside_a_renewal_round_are_not_counted(lk, monkeypatch):
     k, _clock = _clock_keeper(lk, monkeypatch)
     before = k._dhcp.renewal_round.summary()
     k._dhcp.feed(_reply(lk, lk.OFFER, "100.64.4.7"))
-    k._on_dhcp_reply(_peer_ack(lk, "100.64.4.7", xid=k._dhcp.xid ^ 1))
+    k._on_dhcp_reply(_peer_ack(lk, "100.64.4.7", xid=k._dhcp.exchange.xid ^ 1))
     assert k._dhcp.renewal_round.summary() == before

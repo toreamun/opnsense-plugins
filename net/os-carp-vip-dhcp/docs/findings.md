@@ -251,7 +251,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   changed, on purpose: the change itself would cause the wait. The keeper's Hostname field sets
   only option 12. OPNsense's also sends it as option 61, except when the interface uses the
   advanced DHCP settings.
-- **Where**: `CarpVipDhcp.xml:clientIdentifier`, `dhcpclient.py:_client_id_bytes`; [single-IP
+- **Where**: `CarpVipDhcp.xml:clientIdentifier`, `identity.py:_client_id_bytes`; [single-IP
   guide, 9.2](single-ip-wan-carp.md#s9).
 - **Certainty**: measured.
 
@@ -346,7 +346,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Shows**: use the time in each ACK, never the usual length. A reply nobody waits for is not by
   itself a sign of a fault.
 - **Did**: nothing needed.
-- **Where**: `dhcpclient.py:renewal_times`; row RCV-22.
+- **Where**: `lease.py:renewal_times`; row RCV-22.
 - **Certainty**: measured. Whether the server sent four or the LAGG multiplied them is unknown.
 
 ### Starlink kept the IPv6 prefix through a new MAC and DUID
@@ -620,7 +620,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   then asks for that much longer.)
 - **Did**: from 1.21.0 the keeper gives such a lease up at that expiry or T2 - T1 after the
   promotion, whichever is later.
-- **Where**: `dhcpclient.py:forget_lease_age`, `renewal.py:_retry_plan`;
+- **Where**: `lease.py:forget_age`, `renewal.py:_retry_plan`;
   `test_lease_timing.py::test_a_backup_spell_does_not_shorten_the_lease`; rows REN-6 and TMR-5.
 - **Certainty**: simulated and unit tested; not seen on a real line.
 - **Open**: the final release. The other way is kept as it was: after a spell near or past the expiry the lease is
@@ -638,7 +638,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   makes one REBIND attempt (up to three REQUESTs); woken after the expiry it sends only DISCOVER.
   1.21.0 counts the ARP nudge's interval and the wait between two link returns the same way: a
   wall clock set back two hours stopped the nudges for two hours.
-- **Where**: `dhcpclient.py:deadlines`;
+- **Where**: `lease.py:deadlines`;
   `test_lease_timing.py::test_t1_is_counted_from_the_request_that_obtained_the_lease`; rows TMR-2,
   TMR-4 and TMR-5.
 - **Certainty**: measured on the bench; the nudges with a fake clock.
@@ -658,7 +658,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Did**: from 1.21.0 the replies are queued and taken in order; the first that fits counts. A
   reply that is in before the wait begins is read at once, and not up to a second later. A reply
   to the exchange before, or one read after the lease ran out, is not taken.
-- **Where**: `dhcpclient.py:_next_reply`;
+- **Where**: `exchange.py:_next_reply`;
   `test_reply_queue.py::test_an_ack_with_a_nak_right_behind_it_keeps_the_lease`; rows RCV-8 and
   RCV-22.
 - **Certainty**: shown with a test; no user has reported it.

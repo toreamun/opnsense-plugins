@@ -1,10 +1,27 @@
 """What the DHCP client knows of its lease: the binding, what one renewal round sent and got
-back, and the lease still held while a new one is asked for. Data only; the client
-(dhcpclient.py) changes it."""
+back, and the lease still held while a new one is asked for. What follows from the binding
+alone, such as when to renew it, is answered here; the client (dhcpclient.py) changes it."""
+import logging
+import time
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from .constants import ACK, FALLBACK_LEASE_TIME, NAK, OFFER
+from .constants import (
+    ACK,
+    FALLBACK_LEASE_TIME,
+    LOGGER_NAME,
+    MIN_T1,
+    NAK,
+    OFFER,
+    T1_FACTOR,
+    T1_T2_MIN_GAP,
+    T2_FACTOR,
+    TimingSource,
+)
+from .util import in_subnet, plausible_host_ipv4, usable_gateway
+
+
+LOG = logging.getLogger(LOGGER_NAME)
 
 
 @dataclass
@@ -46,6 +63,83 @@ class Lease:  # pylint: disable=too-many-instance-attributes
     # peer's renewals since then normally move it later, so it is the earliest one. Read
     # only while acquired_at is None.
     earliest_expiry_at: float | None = None
+
+    # The (lease time, T1, T2) last logged as out of order (see renewal_times).
+    logged_unordered_timers: tuple | None = None
+
+    def forget_age(self):
+        """The peer is master and renews the shared lease unseen, so the age of the binding
+        kept here becomes unknown. The expiry it had stays as the earliest one: the lease is
+        not given up before it (BoundLeasePass._retry_plan)."""
+        deadlines = self.deadlines()
+        if deadlines is None:
+            return   # unknown already: the expiry kept then still holds
+        self.earliest_expiry_at = deadlines[2]
+        self.acquired_at = None
+
+    def deadlines(self):
+        """(t1_at, t2_at, expiry_at) on the monotonic clock, counted from the REQUEST
+        the lease came from, or None when the lease's age is unknown."""
+        start = self.acquired_at
+        if start is None:
+            return None
+        t1, t2, _src = self.renewal_times()
+        return start + t1, start + t2, start + max(1, self.lease_time)
+
+    def seconds_to_deadlines(self):
+        """(T1, T2, expiry) as seconds from now: on the lease clock when the age is
+        known, else the plain durations, as if the lease started now."""
+        deadlines = self.deadlines()
+        if deadlines is None:
+            t1, t2, _src = self.renewal_times()
+            return t1, t2, max(1, self.lease_time)
+        now = time.monotonic()
+        return tuple(at - now for at in deadlines)
+
+    def renewal_times(self):
+        """Effective renew (T1) / rebind (T2) seconds and where they came from.
+
+        RFC 2131 4.4.5: T1 MUST be earlier than T2, and T2 earlier than the
+        expiry. A timer the server left out (option 58/59) is 0.5 / 0.875 of the
+        lease, and so are both when the pair is not ordered. The heartbeat asks
+        every 30 s, so a rejected pair is logged only when it, or the lease,
+        differs from the last one rejected.
+        The MIN_T1 floor and the T1_T2_MIN_GAP gap stay where they fit inside
+        the lease, so a tiny or hostile T1 cannot spin the renewals.
+        """
+        lease = max(1, self.lease_time)
+        server_t1, server_t2 = self.server_t1, self.server_t2
+        t1 = server_t1 or int(lease * T1_FACTOR)
+        t2 = server_t2 or int(lease * T2_FACTOR)
+        src = TimingSource.SERVER if (server_t1 or server_t2) else TimingSource.DERIVED
+
+        if src == TimingSource.SERVER and not 0 < t1 < t2 < lease:
+            if self.logged_unordered_timers != (lease, server_t1, server_t2):
+                self.logged_unordered_timers = (lease, server_t1, server_t2)
+                LOG.info("server renew timers T1=%s T2=%s are not inside the %ss lease in order "
+                         "-- using 0.5 / 0.875 of the lease", server_t1, server_t2, lease)
+            t1, t2, src = int(lease * T1_FACTOR), int(lease * T2_FACTOR), TimingSource.DERIVED
+
+        if max(MIN_T1, t1) < lease - 1:
+            t1 = max(MIN_T1, t1)
+        if t1 + T1_T2_MIN_GAP < lease:
+            t2 = max(t2, t1 + T1_T2_MIN_GAP)
+        t2 = min(t2, lease - 1)
+        if not 0 < t1 < t2 < lease:   # only a lease of a few seconds, set directly
+            t1 = max(1, lease // 2)
+            t2 = max(t1 + 1, min(int(lease * T2_FACTOR), lease - 1))
+        return t1, t2, src
+
+    def next_hop(self):
+        """The address a frame to the leasing server is handed to: the server itself when
+        this lease's own mask puts it on-link, else this lease's own router (never one
+        remembered from an earlier lease). None when neither is known."""
+        if not self.server_id or not plausible_host_ipv4(self.server_id) or self.server_id == self.yiaddr:
+            return None
+        if self.lease_mask_bits and in_subnet(self.server_id, self.yiaddr, self.lease_mask_bits):
+            return self.server_id
+        router = self.lease_router
+        return router if router and usable_gateway(router, self.yiaddr, self.lease_mask_bits) else None
 
 
 @dataclass

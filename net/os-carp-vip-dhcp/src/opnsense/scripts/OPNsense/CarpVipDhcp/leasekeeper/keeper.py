@@ -34,8 +34,10 @@ from .constants import (
     ExitCode,
     Phase,
 )
-from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks, fmt_client_id, identity_options
+from .dhcpclient import DhcpClient, DhcpHooks
+from .exchange import ClientOptions
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
+from .identity import fmt_client_id, identity_options
 from .ifparse import carrier_up
 from .policy import ArpNudge, FollowHooks, FollowPolicy, NetConfig
 from .renewal import BoundLeasePass, RenewalHooks
@@ -242,10 +244,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             time.sleep(1)
 
     def _on_arp_reply(self, frame):
-        """Capture-backend ARP callback: the gateway answering our nudge
-        (reachability stamp) or the question of a renewal under way (the next hop's
-        MAC). Each component does its own matching."""
-        self._dhcp.on_arp_reply(frame)
+        """An ARP reply from the capture: an answer to our nudge, or to the question for the next
+        hop of a renewal under way. Each component does its own matching."""
+        self._dhcp.next_hop_query.on_arp_reply(frame)
         self._nudge.on_arp_reply(frame, self._dhcp.binding.yiaddr, self._nudge_target())
 
     def _chaddr_matches(self, frame):
@@ -253,7 +254,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         CARP virtual MAC). Used to accept the PEER's ACK on the shared chaddr:
         the peer node runs an identical keeper on the very same chaddr."""
         # The BOOTP chaddr field is 16 bytes; compare only the 6-byte MAC.
-        return frame.chaddr[:6] == self._dhcp.chaddr_bytes
+        return frame.chaddr[:6] == self._dhcp.exchange.chaddr_bytes
 
     def _on_dhcp_reply(self, frame):
         # Runs on the capture thread under the backend's handler guard
@@ -261,15 +262,14 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         if frame.op != BootpOp.REPLY:
             return
 
-        # First-party path: a reply to OUR in-flight exchange (random xid,
-        # regenerated per DORA). Parsed and fed to the waiting client sequence.
-        # Replies are matched on xid (and, for the peer path below, chaddr) only.
+        # First-party path: a reply to OUR exchange under way, which has a random xid of its
+        # own. Replies are matched on xid (and, for the peer path below, chaddr) only.
         # RFC 6842 section 3 has servers echo option 61 and clients discard a reply
         # whose client-id differs from their own; the keeper does not decode or
         # compare the echoed client-id (an xid mismatch already rejects a reply to
         # another exchange, and a server that alters the echo would otherwise
         # block the lease entirely).
-        if frame.xid == self._dhcp.xid:
+        if frame.xid == self._dhcp.exchange.xid:
             self._dhcp.feed(parse_reply(frame))
             return
 
@@ -322,7 +322,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                 return
             self._mismatch = None
 
-        t1, t2, src = self._dhcp.renewal_times()
+        t1, t2, src = self._dhcp.binding.renewal_times()
         now = time.time()
         nudge = None
         if self._nudge.interval:
@@ -742,7 +742,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         extras = ""
         if self._cfg.vlan_pcp:
             extras += f", VLAN priority {self._cfg.vlan_pcp}"
-        if send_summary := self._dhcp.send_options_summary():
+        if send_summary := self._dhcp.exchange.send_options_summary():
             extras += f", send options {send_summary}"
 
         # The client-id is the ISP-visible identity when the server keys on option 61,
@@ -750,7 +750,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         LOG.info("lease-keeper %s up on %s (vhid %s, default-route %s): "
                  "CARP MAC %s%s, client-id %s%s, requesting %s",
                  __version__, self._cfg.iface, self._cfg.vhid or "none", self._default_reconciler.mode,
-                 self._cfg.chaddr, ethsrc, fmt_client_id(self._dhcp.client_id), extras,
+                 self._cfg.chaddr, ethsrc, fmt_client_id(self._dhcp.exchange.client_id), extras,
                  self._follow_policy.target or "any")
         self._role.seed_initial_role()
         time.sleep(CAPTURE_WARMUP)
@@ -812,8 +812,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         _maintain_step has already committed the backup role at its gate, so this
         tick's heartbeat reflects master=0/demote_now=0. A backup does not see the
         master renew the shared lease, so the age of the binding it keeps becomes
-        unknown here (see DhcpClient.forget_lease_age)."""
-        self._dhcp.forget_lease_age()
+        unknown here (see Lease.forget_age)."""
+        self._dhcp.binding.forget_age()
         self._maintenance_tick(master=False)
         self._wait_and_serve(HEARTBEAT_REFRESH_INTERVAL, poll_link=False)
 
@@ -931,7 +931,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _lease_times_text(self):
         """'lease=600s, renews ~12:05, expires ~12:10' for the lease just taken."""
-        renews_in, _rebinds_in, expires_in = self._dhcp.seconds_to_deadlines()
+        renews_in, _rebinds_in, expires_in = self._dhcp.binding.seconds_to_deadlines()
         return (f"lease={self._dhcp.binding.lease_time}s, renews ~{clock_at(renews_in)}, "
                 f"expires ~{clock_at(expires_in)}")
 

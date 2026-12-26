@@ -7,7 +7,7 @@ import logging
 
 import pytest
 from fakes import FakeNgctl
-from leasekeeper import vmac as vm
+from leasekeeper.host import vmac as vm
 
 
 VHID = "149"

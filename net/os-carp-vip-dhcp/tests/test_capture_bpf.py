@@ -8,7 +8,7 @@ import types
 
 import pytest
 from keeper_helpers import _keeper
-from leasekeeper import capture_bpf
+from leasekeeper.dhcp import capture_bpf
 
 
 def test_read_loop_uses_its_own_buflen_arg(lk, monkeypatch):
@@ -81,9 +81,9 @@ def test_bpf_vlan_priority_failure_keeps_the_capture(lk, monkeypatch, caplog):
 
 def test_backend_unavailable_reason_contract(lk, monkeypatch):
     # bpf: a reason when fcntl is missing (non-POSIX), None when present.
-    monkeypatch.setattr("leasekeeper.capture_bpf.fcntl", None)
+    monkeypatch.setattr("leasekeeper.dhcp.capture_bpf.fcntl", None)
     assert lk.BpfCapture.unavailable_reason() is not None
-    monkeypatch.setattr("leasekeeper.capture_bpf.fcntl", object())
+    monkeypatch.setattr("leasekeeper.dhcp.capture_bpf.fcntl", object())
     assert lk.BpfCapture.unavailable_reason() is None
 
 
@@ -103,7 +103,7 @@ def test_a_decoder_error_is_a_throttled_warning_with_its_traceback(lk, monkeypat
     # that reports how many it hid.
     def bug(*_a):
         raise IndexError("a bounds bug")
-    monkeypatch.setattr("leasekeeper.capture_bpf.decode_arp", bug)
+    monkeypatch.setattr("leasekeeper.dhcp.capture_bpf.decode_arp", bug)
     now = {"t": 100.0}
     monkeypatch.setattr(lk.time, "monotonic", lambda: now["t"])
     cap = lk.BpfCapture("eth0", False, lambda f: None, lambda f: None)

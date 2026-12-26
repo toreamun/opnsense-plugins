@@ -682,7 +682,7 @@ def test_each_init_reboot_draws_a_new_xid_and_keeps_it_for_its_retransmission(lk
     # the xid ties a reply to its request).
     c, _clock = _wire_client(lk, monkeypatch)
     xids = iter([0x11111111, 0x22222222])
-    monkeypatch.setattr("leasekeeper.exchange.new_xid", lambda: next(xids))
+    monkeypatch.setattr("leasekeeper.dhcp.exchange.new_xid", lambda: next(xids))
     assert c.init_reboot("100.64.4.7") is False
     assert c.init_reboot("100.64.4.7") is False
     assert [_xid(f) for f in c.frames] == [0x11111111] * 2 + [0x22222222] * 2
@@ -963,8 +963,8 @@ def test_a_stop_during_a_pause_between_attempts_ends_the_exchange_within_a_secon
     # stop that comes while the exchange waits out its pause must be seen by the pause
     # itself: within a second, with nothing more sent.
     clock = _fake_clock(monkeypatch)
-    monkeypatch.setattr("leasekeeper.dhcpclient.SEND_RETRY_DELAY", 8)
-    monkeypatch.setattr("leasekeeper.dhcpclient.jittered", lambda _secs: 8)
+    monkeypatch.setattr("leasekeeper.dhcp.dhcpclient.SEND_RETRY_DELAY", 8)
+    monkeypatch.setattr("leasekeeper.dhcp.dhcpclient.jittered", lambda _secs: 8)
     c = _client(lk)
     c.binding.server_id, c.binding.yiaddr = "192.0.2.1", "192.0.2.10"
     stop_at, sent = [float("inf")], []
@@ -991,7 +991,7 @@ def test_the_exchanges_pause_only_through_the_stoppable_pause():
     # A plain time.sleep in an exchange would wait out a stop (see the test above).
     import inspect  # pylint: disable=import-outside-toplevel
 
-    from leasekeeper import dhcpclient, exchange  # pylint: disable=import-outside-toplevel
+    from leasekeeper.dhcp import dhcpclient, exchange  # pylint: disable=import-outside-toplevel
     source = inspect.getsource(dhcpclient) + inspect.getsource(exchange)
     pause = inspect.getsource(dhcpclient.DhcpClient._pause)
     assert source.count("time.sleep(") == pause.count("time.sleep(") == 1

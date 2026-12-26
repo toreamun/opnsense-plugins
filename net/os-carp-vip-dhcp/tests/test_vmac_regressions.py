@@ -1,4 +1,4 @@
-"""Regression tests for leasekeeper/vmac.py from the reviews of the source-MAC rewrite
+"""Regression tests for leasekeeper/host/vmac.py from the reviews of the source-MAC rewrite
 (PR #135: Copilot's three rounds and our own adversarial review, and the findings of
 2026-11-05). The tests by design topic are in test_vmac.py."""
 # pylint: disable=protected-access, missing-function-docstring
@@ -8,7 +8,7 @@ import re
 
 import pytest
 from fakes import FakeNgctl, NgKnobs
-from leasekeeper import vmac as vm
+from leasekeeper.host import vmac as vm
 from vmac_helpers import NODE, VHID, VMAC, WANTED, _built, _egress, _fake_clock, _use_fake_ngctl, _warnings
 
 

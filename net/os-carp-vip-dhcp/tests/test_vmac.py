@@ -1,4 +1,4 @@
-"""Tests for leasekeeper/vmac.py: the source-MAC rewrite while CARP master (#131).
+"""Tests for leasekeeper/host/vmac.py: the source-MAC rewrite while CARP master (#131).
 
 FakeNgctl stands in for ngctl and kldload and prints what FreeBSD 15 prints (captured on
 the bench). The cases follow the design notes, section 11.7.9: inert when off, build in
@@ -12,7 +12,7 @@ import os
 
 import pytest
 from fakes import FakeNgctl, NgKnobs
-from leasekeeper import vmac as vm
+from leasekeeper.host import vmac as vm
 from vmac_helpers import (
     GETCONFIG,
     GETSTATS,

@@ -27,7 +27,7 @@ namespace OPNsense\CarpVipDhcp;
 /**
  * The save-time requirements of "Send from the lease MAC while master" (vmacEgress,
  * experimental, #131). The keeper refuses most of the same things at run time, with
- * the reason on the Status page (leasekeeper/vmac.py); this catches them when a
+ * the reason on the Status page (leasekeeper/host/vmac.py); this catches them when a
  * keeper is saved. Plain data in and out, so it is tested without the framework
  * (tests/php/test_vmac_egress_rules.php); CarpVipDhcp::performValidation gathers the
  * data.

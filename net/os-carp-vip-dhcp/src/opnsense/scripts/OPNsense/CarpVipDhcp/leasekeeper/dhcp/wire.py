@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, NamedTuple
 
-from .constants import (
+from ..constants import (
     DHCP_CLIENT_PORT,
     DHCP_SERVER_PORT,
     ETHER_BROADCAST,

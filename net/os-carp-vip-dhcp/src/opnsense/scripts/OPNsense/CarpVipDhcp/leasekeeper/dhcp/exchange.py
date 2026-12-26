@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from .constants import (
+from ..constants import (
     BROADCAST_FLAG,
     ETHER_BROADCAST,
     IPV4_BROADCAST,
@@ -22,8 +22,8 @@ from .constants import (
     SendMsgType,
     mtype_name,
 )
+from ..util import RateLimit, mac_to_bytes, new_xid
 from .identity import fmt_send_option
-from .util import RateLimit, mac_to_bytes, new_xid
 from .wire import (
     DhcpReply,
     OutboundDhcpMessage,

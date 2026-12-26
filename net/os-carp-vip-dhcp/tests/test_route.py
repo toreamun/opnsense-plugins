@@ -1,4 +1,4 @@
-"""Unit tests for leasekeeper.route (DefaultRouteReconciler); the backup-egress
+"""Unit tests for leasekeeper.host.route (DefaultRouteReconciler); the backup-egress
 reconciler and withdraw_unless_master are in test_backup_egress.py.
 
 A FakeRoute stands in for /sbin/route (monkeypatched onto subprocess.run) and
@@ -11,7 +11,7 @@ import types
 
 import pytest
 from fakes import CGNAT_GW, GW, GW2, fake_route
-from leasekeeper.route import RouteCommand
+from leasekeeper.host.route import RouteCommand
 
 
 def _rec(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-arguments

@@ -27,7 +27,7 @@ def test_no_bytecode_is_left_in_any_script_directory(tmp_path):
     # pkg removes only the files it installed, and then only empty directories.
     source = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
     packages = [os.path.relpath(d, source) for d, _, files in os.walk(source) if any(f.endswith(".py") for f in files)]
-    assert "leasekeeper" in packages
+    assert {".", "leasekeeper", "leasekeeper/dhcp", "leasekeeper/host"} <= set(packages)
     for package in packages:
         cache = tmp_path / _SCRIPTS / package / "__pycache__"
         cache.mkdir(parents=True)
@@ -37,7 +37,7 @@ def test_no_bytecode_is_left_in_any_script_directory(tmp_path):
     _run("+PRE_DEINSTALL.post", tmp_path)
 
     left = sorted(p.name for p in (tmp_path / _SCRIPTS).rglob("*"))
-    assert left == ["leasekeeper", "status.py"]
+    assert left == ["dhcp", "host", "leasekeeper", "status.py"]
 
 
 def test_every_run_file_is_removed_and_nothing_else(tmp_path):

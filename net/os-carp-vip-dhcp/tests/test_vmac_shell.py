@@ -243,6 +243,12 @@ def test_stop_removes_the_node_of_an_interface_named_with_a_hyphen(tmp_path):
     assert "vmac_wan-a0" not in b.after().nodes and "removed vmac_wan-a0: keeper stop" in res.stdout
 
 
+def test_only_names_of_ours_are_taken_from_a_list_and_each_once(tmp_path):
+    b = _Bench(tmp_path, _fake())
+    res = b.run("_carpvipdhcp_vmac_node_names 'vmac_b em0 vmac_a xvmac_c vmac_d;x vmac_a'")
+    assert res.stdout.split() == ["vmac_a", "vmac_b"]
+
+
 def test_stop_leaves_an_unnamed_node_without_our_signature(tmp_path):
     b = _Bench(tmp_path, _unnamed(_fake(built=False), peer_hook="out"))
     b.run('carpvipdhcp_vmac_stop_rule')

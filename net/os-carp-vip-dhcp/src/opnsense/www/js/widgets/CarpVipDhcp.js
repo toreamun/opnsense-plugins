@@ -24,9 +24,8 @@
 // the left, a status line on the right) so it stays readable in a narrow
 // dashboard column and scales as a list -- like the built-in CARP Status
 // widget, whose MASTER/BACKUP pill it mirrors. Reuses the diagnostics status
-// API the plugin's Status page already polls; no widget-specific backend. The
-// cell classification mirrors the Status page (status.volt) in a simpler form
-// -- keep the two in sync when the health rules change.
+// API the plugin's Status page already polls; no widget-specific backend.
+// status.py judges the lease and the gateway for both, so the two always agree.
 
 export default class CarpVipDhcp extends BaseTableWidget {
     constructor() {
@@ -112,42 +111,27 @@ export default class CarpVipDhcp extends BaseTableWidget {
         return $b.prop('outerHTML');
     }
 
+    // By the lease state of status.py (LeaseState).
     _leaseSpan(k) {
-        if (!k.running) {
-            return this._span(this.translations.stopped, 'text-danger');
-        }
-        // A stalled keeper's last word is not the state now.
-        if (k.stalled) {
-            return this._span(this.translations.stalled, 'text-danger', this.translations.stalledtip);
-        }
-        // A configuration error stops all DHCP, on a backup too: never show it as standby.
-        if (k.config_error) {
-            return this._span(this.translations.configerror, 'text-danger', this.translations.configerrortip);
-        }
-        if (k.mismatch) {
-            return this._span(this.translations.mismatch, 'text-danger');
-        }
-        if (k.bound_ip && k.bound_ip === k.request) {
-            return this._span(this.translations.held, 'text-success');
-        }
-        // Not holding the lease. A CARP backup is passive (no DHCP, no lease of its
-        // own until promoted), so that is its normal state: shown as standby, neutral,
-        // once it has said that it runs. Everything else (master, INIT, a non-CARP sole
-        // keeper, an unknown state) is warned: only a confirmed BACKUP is silenced. Note
-        // this reads the live ifconfig carp_state, not the heartbeat master= token the
-        // status banner and CARP hook gate on, so it warns on transitional/unknown states
-        // those positive gates do not.
-        if (k.carp_state === 'BACKUP' && k.hb_age !== null) {
-            return this._span(this.translations.standby, 'text-muted', this.translations.standbytip);
-        }
-        return this._span(this.translations.notheld, 'text-warning');
+        const t = this.translations;
+        const spans = {
+            stopped: [t.stopped, 'text-danger'],
+            stalled: [t.stalled, 'text-danger', t.stalledtip],
+            config_error: [t.configerror, 'text-danger', t.configerrortip],
+            mismatch: [t.mismatch, 'text-danger'],
+            held: [t.held, 'text-success'],
+            other_address: [t.notheld, 'text-warning'],
+            standby: [t.standby, 'text-muted', t.standbytip],
+            not_held: [t.notheld, 'text-warning'],
+        };
+        return this._span(...(spans[k.lease_state] || spans.not_held));
     }
 
     _nudgeSpan(k) {
         let val;
         if (!k.arp_nudge_interval) {
             val = this.translations.off;
-        } else if (k.nudge_age === null || k.nudge_age === undefined) {
+        } else if (k.nudge_age === null) {
             val = this.translations.never;
         } else {
             val = this._fmtAgeCoarse(k.nudge_age);
@@ -155,22 +139,13 @@ export default class CarpVipDhcp extends BaseTableWidget {
         return this._span(this.translations.nudge + ' ' + val, 'text-muted');
     }
 
-    // Compact reachability glyph next to the nudge age: a check while the gateway
-    // is confirming nudges (a fresh reply), a warning when a bound master's nudges
-    // go unanswered (a reply that stops coming goes stale). Mirrors the Status
-    // page; icon-only to keep the widget row narrow.
-    _arpReplyGlyph(k) {
-        if (!k.arp_nudge_interval || k.nudge_age === null || k.nudge_age === undefined) {
-            return '';
-        }
-        if (k.stalled) {
-            return '';   // a stalled keeper hears no replies
-        }
-        if (k.arp_confirmed === true) {
+    // Whether the gateway answers the nudge, as an icon only, to keep the widget row narrow.
+    _gatewayReplyGlyph(k) {
+        if (k.gateway_reply === 'confirmed') {
             return ' <i class="fa fa-check text-success" title="'
                 + this.translations.arpok + '"></i>';
         }
-        if (k.carp_state === 'MASTER' && k.bound_ip) {
+        if (k.gateway_reply === 'missing') {
             return ' <i class="fa fa-exclamation-triangle text-warning" title="'
                 + this.translations.arpnoreply + '"></i>';
         }
@@ -180,7 +155,7 @@ export default class CarpVipDhcp extends BaseTableWidget {
     _statusValue(k) {
         const sep = ' <span class="text-muted">·</span> ';
         return this._carpBadge(k) + ' ' + this._leaseSpan(k) + sep
-            + this._nudgeSpan(k) + this._arpReplyGlyph(k);
+            + this._nudgeSpan(k) + this._gatewayReplyGlyph(k);
     }
 
     _fmtAgeCoarse(sec) {

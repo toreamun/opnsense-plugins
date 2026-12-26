@@ -310,8 +310,9 @@ def decode_arp(pkt: bytes) -> "ArpFrame | None":
     if len(pkt) < ARP_PKT_LEN or not pkt.startswith(_ARP_ETH_IPV4_PREFIX):
         return None
 
-    # ARP field offsets: op 6:8, sender-IP (spa) 14:18, target-IP (tpa) 24:28.
-    return ArpFrame(int.from_bytes(pkt[6:8], "big"), _ip4_str(pkt[14:18]), _ip4_str(pkt[24:28]))
+    # ARP field offsets: op 6:8, sender-MAC (sha) 8:14, sender-IP (spa) 14:18, target-IP (tpa) 24:28.
+    return ArpFrame(int.from_bytes(pkt[6:8], "big"), _ip4_str(pkt[14:18]), _ip4_str(pkt[24:28]),
+                    sender_mac=pkt[8:14].hex(":"))
 
 
 def decode_ipv4_bootp(pkt: bytes) -> "BootpFrame | None":

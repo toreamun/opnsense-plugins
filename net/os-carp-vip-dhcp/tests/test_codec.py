@@ -153,7 +153,7 @@ def test_decode_dhcp_options_message_stays_bytes(lk):
 
 def test_decode_arp(lk):
     good = lk.encode_arp_request("00:00:5e:00:01:fe", "100.64.4.7", "100.64.4.1")
-    assert lk.decode_arp(good) == lk.ArpFrame(1, "100.64.4.7", "100.64.4.1")
+    assert lk.decode_arp(good) == lk.ArpFrame(1, "100.64.4.7", "100.64.4.1", CHADDR_STR)
     assert lk.decode_arp(good[:20]) is None                         # truncated
     assert lk.decode_arp(b"\x00\x02" + good[2:]) is None            # not Ethernet hardware
     reply = b"\x00\x01\x08\x00\x06\x04\x00\x02" + good[8:]
@@ -297,7 +297,7 @@ def test_bpf_dispatch_routes_by_ethertype(lk):
     cap._dispatch(_tagged(_dhcp_reply_frame(lk), vid=0, pcp=7))
     cap._dispatch(b"\x00" * 5)          # runt garbage is dropped quietly
 
-    assert frames["arp"] == [lk.ArpFrame(2, "100.64.4.1", "100.64.4.7")] * 2
+    assert frames["arp"] == [lk.ArpFrame(2, "100.64.4.1", "100.64.4.7", CHADDR_STR)] * 2
     assert len(frames["bootp"]) == 2 and frames["bootp"][0] == frames["bootp"][1]
     assert frames["bootp"][0].yiaddr == "100.64.4.7" and frames["bootp"][0].op == 2
 
@@ -358,7 +358,7 @@ def test_bpf_send_arp_pads_to_min_frame(lk):
     cap.send_arp_request("00:00:5e:00:01:fe", "100.64.4.7", "100.64.4.1")
     frame = frames["sent"][0]
     assert len(frame) == lk.ETHER_MIN_FRAME_LEN
-    assert lk.decode_arp(frame[14:]) == lk.ArpFrame(1, "100.64.4.7", "100.64.4.1")
+    assert lk.decode_arp(frame[14:]) == lk.ArpFrame(1, "100.64.4.7", "100.64.4.1", CHADDR_STR)
 
 
 def test_bpf_filter_program_shape(lk):

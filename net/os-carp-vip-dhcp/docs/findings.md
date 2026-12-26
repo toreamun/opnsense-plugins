@@ -99,12 +99,16 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [MAC learning must be on in the switch](#mac-learning-must-be-on-in-the-switch) | field, bench | settled |
 | [Unicast CARP cannot work with a shared MAC](#unicast-carp-cannot-work-with-a-shared-mac) | source | not tested |
 | [The netgraph rewrite: what the bench taught us](#the-netgraph-rewrite-what-the-bench-taught-us) | bench | experimental |
+| [An interface that is made again leaves the keeper deaf](#an-interface-that-is-made-again-leaves-the-keeper-deaf) | source | open |
 | [The new master announces the VIP from its own MAC](#the-new-master-announces-the-vip-from-its-own-mac) | bench | settled |
 | **The DHCP client** | | |
 | [Why we do not use dhclient](#why-we-do-not-use-dhclient) | source | settled |
 | [Broadcast renewals rested on a premise nobody had tested](#broadcast-renewals-rested-on-a-premise-nobody-had-tested) | source, bench | open |
 | [The lease was given up at T2](#the-lease-was-given-up-at-t2) | field, source | open |
+| [A short backup spell made the keeper give up a valid lease](#a-short-backup-spell-made-the-keeper-give-up-a-valid-lease) | source | open |
 | [The lease clock must be a clock](#the-lease-clock-must-be-a-clock) | field, source, bench | settled |
+| [Of two answers the last one won](#of-two-answers-the-last-one-won) | source | settled |
+| [A time without a date read as no renewal](#a-time-without-a-date-read-as-no-renewal) | field | settled |
 | [dhclient's pauses between renewals have no fixed limit](#dhclients-pauses-between-renewals-have-no-fixed-limit) | source | open |
 | [A long outage overflows the secs field](#a-long-outage-overflows-the-secs-field) | source, bench | settled |
 | [Ask for every option you need](#ask-for-every-option-you-need) | source | settled |
@@ -132,9 +136,12 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [FRR and the kernel can disagree about the default route](#frr-and-the-kernel-can-disagree-about-the-default-route) | production, bench | open |
 | [The once-a-minute re-assert loses no packets](#the-once-a-minute-re-assert-loses-no-packets) | bench | settled |
 | [Enforce was built for one WAN](#enforce-was-built-for-one-wan) | field, source | open |
+| [A new master without a lease has no default route in Enforce](#a-new-master-without-a-lease-has-no-default-route-in-enforce) | bench, source | open |
 | [A backup can reach the internet through a CARP VIP](#a-backup-can-reach-the-internet-through-a-carp-vip) | production, bench | settled |
 | **OPNsense, configd and packages** | | |
 | [Saving on the master changes nothing on the backup](#saving-on-the-master-changes-nothing-on-the-backup) | field, source | settled |
+| [Syncing the virtual IPs overwrites the address on the other node](#syncing-the-virtual-ips-overwrites-the-address-on-the-other-node) | source | settled |
+| [A WAN that gets its own address can lose the VIP](#a-wan-that-gets-its-own-address-can-lose-the-vip) | bench, source | settled |
 | [Config sync does not migrate settings](#config-sync-does-not-migrate-settings) | source | open |
 | [One invalid value stops every keeper's migration](#one-invalid-value-stops-every-keepers-migration) | source | settled |
 | [What configd does and does not do](#what-configd-does-and-does-not-do) | bench, source | settled |
@@ -166,21 +173,24 @@ and that no address has slipped in. It cannot check that the text is still true.
   | 1 December | 1.19.0 | REBIND unanswered. After a restart INIT-REBOOT unanswered (twice) and the first two DISCOVERs too; bound 27 s after the start |
   | 17 December | 1.19.1 | the first T1 of a fresh lease: RENEW unanswered three times, then REBIND too, while the gateway answered every ARP request |
   | 19 December | 1.19.1 | after 34 hours of silence the keeper gave up the lease, 40 minutes after its T2; DISCOVER was answered in 0.2 s, and the user noticed nothing. The log posted masks the address |
+  | 25 December | an older one, then 1.21.0-rc.1 | REBIND unanswered on the master up to the upgrade (15:42:02). Eight seconds later the upgraded backup, now the master, had the same address, and the upgraded first node at 15:44:05. The log posted does not show which request was answered, or the older version |
 
 - **Shows**: no answer to a broadcast REQUEST for the address in use reaches the keeper on this
   line, even when all else is well. It does answer DISCOVER, normally at once, but not always the
-  first one. So one unanswered DISCOVER proves nothing either.
+  first one. So one unanswered DISCOVER proves nothing either. On 25 December the unanswered and
+  the answered request were seconds apart, so the line and the server worked: it is the kind of
+  request that matters.
 - **Did**:
   - 1.19.1: the ARP nudge also runs during REBIND. It was the user's own capture that showed it
     did not.
   - 1.19.1: REBIND ends on the clock. Before, it lasted almost twice as long as it should, with
     this lease about 15 to 20 hours past the expiry (estimated from the code).
   - 1.19.3: the lease clock, `secs` and the log of a failed renewal.
-  - In work, not released: RENEW goes straight to the server first, as `dhclient` does, with one
-    broadcast in each round. From T2 the keeper alternates REBIND and DISCOVER and keeps the lease
-    until it expires.
-- **Where**: `renewal.py:_rebind`, `dhcpclient.py:renew`; `test_keeper_renewal.py`; rows REN-1,
-  REN-2, RBD-1 and RCV-10.
+  - 1.21.0, so far as a pre-release: RENEW goes straight to the server first, as `dhclient` does,
+    with one broadcast in each round. From T2 the keeper alternates REBIND and DISCOVER and keeps
+    the lease until it expires.
+- **Where**: `renewal.py:_ask_until_expiry`, `dhcpclient.py:renew`; `test_unicast_renew.py`,
+  `test_lease_until_expiry.py`; rows REN-1, REN-2, RBD-1 and RCV-10.
 - **Certainty**: that no reply reached the keeper is in the user's logs. **Why** is not proven;
   there is no capture of a renewal that failed. Our first reading, that the ISP had dropped the
   session, was a guess. It does not fit 17 December, when the gateway answered all the time. For
@@ -189,18 +199,26 @@ and that no address has slipped in. It cannot check that the text is still true.
   lease may already have run out. The logs do not show when it was obtained. On the bench, a
   server that drops broadcast REQUESTs gives the same pattern, and a direct RENEW cures it. That
   does not prove that Orange is such a server.
-- **Open**: whether Orange answers a direct RENEW. It needs a test version on such a line.
+  That Orange answers a **direct** RENEW is confirmed: on 25 December 2026, with 1.21.0-rc.1 on both
+  nodes, two failovers, one each way, renewed at once, and the user's log says that both were answered
+  when sent to the server. The ACK had `giaddr` set, so there is a relay in between.
+- **Open**: the first ordinary renewal at T1, without a failover before it. That a broadcast
+  renewal would have been ignored at the same moment is not shown.
 
 ### Other ISPs do answer a broadcast renewal
 
 - **Seen**: our own pair has a line with a 300 s lease and the server on the local segment.
-  Broadcast renewals have been answered there since July 2026.
+  Broadcast renewals have been answered there since July 2026. On 25 December 2026 it answered
+  direct ones as well: 12 of 12 in half an hour with 1.21.0-rc.1. The first answer came after 5 ms,
+  straight to the lease's MAC and not as a broadcast.
 - **Shows**: which form an ISP answers depends on the ISP. A keeper that only sent direct renewals
   could break lines that work today.
-- **Did**: nothing in what is released, where every REQUEST is a broadcast. The direct RENEW in
-  work keeps one broadcast in every round for this reason.
+- **Did**: the direct RENEW of 1.21.0 keeps one broadcast in every round for this reason. Up to
+  1.20.0 every REQUEST is a broadcast.
 - **Where**: row REN-1.
-- **Certainty**: measured in the keeper's log; no packet capture.
+- **Certainty**: the broadcast renewals are measured in the keeper's log, the first direct
+  one also in a packet capture. The server there is the gateway itself, so the line says nothing about a
+  server behind a relay. The Orange line above has one, and answers.
 
 ### Orange France needs VLAN priority 6 and identity options
 
@@ -433,8 +451,8 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Where**: `keeper.py:_passive_backup_step`;
   `test_keeper_loop.py::test_backup_takes_passive_path_and_never_transmits`; row WIRE-8.
 - **Certainty**: measured by the user in the switch.
-- **Open**: a promoted node does not know if its lease ran out long ago, and tries to renew it for
-  T2 - T1 before it starts over (row REN-6). A node older than 1.14 still sends as backup, so
+- **Open**: a promoted node does not know if its lease ran out long ago, and tries to renew it for at
+  least T2 - T1 before it starts over (row REN-6). A node older than 1.14 still sends as backup, so
   upgrade the backup first.
 
 ### Some Intel cards drop the peer's CARP advertisements
@@ -505,6 +523,28 @@ and that no address has slipped in. It cannot check that the text is still true.
   mode. The rewrite turns checksum and segmentation offload off on that interface while it is
   active (read in the source); OPNsense has them off by default.
 
+### An interface that is made again leaves the keeper deaf
+
+- **Seen**: read in a review, December 2026. When an interface is removed and made again under a
+  running keeper (a network card that is detached and comes back, a VLAN on top of it), FreeBSD
+  detaches the capture and its next read fails with ENXIO (`bpfdetach` and `bpfread` in `bpf.c`).
+  A link that only goes down and up does not do this. OPNsense does not restart the keeper then.
+- **Shows**: the keeper looked at its capture only before it sent DHCP. A master's ARP nudges
+  failed until T1, which can be hours away, and a master demoted while it waited for T1 did not
+  hear the new master's ACK.
+- **Did**: from 1.21.0 every upkeep round, about every 30 s, restarts a capture that has died.
+  A capture that cannot start fails without an exception and leaves no descriptor behind.
+- **Where**: `keeper.py:_maintenance_tick`, `capture_bpf.py:_read_loop`;
+  `test_keeper_capture.py::test_a_capture_that_dies_between_renewals_is_restarted_in_the_upkeep`;
+  row WIRE-7.
+- **Certainty**: the deaf keeper is read in the source of FreeBSD and OPNsense, and no user has
+  reported it. The bench could not show it: when the WAN card is detached and comes back, the node
+  also loses the CARP role, and the promotion after that restarts the capture in older versions too.
+  That was seen in two ways of bringing the card back, on 25 December 2026. The change matters when
+  a capture dies and no promotion follows: on a node that stays master, or stays backup (1.20.0 did
+  neither). A unit test covers it.
+- **Open**: the final release.
+
 ### The new master announces the VIP from its own MAC
 
 - **Seen**: at a failover on the bench the promoted node sent one gratuitous ARP for the VIP with
@@ -543,8 +583,9 @@ and that no address has slipped in. It cannot check that the text is still true.
   [#128](https://github.com/toreamun/opnsense-plugins/issues/128) to find it.
 - **Did**: the RFC matrix has a column for the premise and one for its test. A direct RENEW is
   written and tested on the bench: with a server that ignores broadcasts, with one that ignores
-  direct requests, through a router, and with a server that is away at T1. Not released.
-- **Where**: `dhcpclient.py:renew`; rows REN-1, REN-2 and DSC-2.
+  direct requests, through a router, and with a server that is away at T1. It is in 1.21.0, so far
+  as a pre-release.
+- **Where**: `dhcpclient.py:renew`; `test_unicast_renew.py`; rows REN-1, REN-2 and DSC-2.
 - **Certainty**: the bench part is measured: a server that drops broadcast renewals costs the old
   code the lease, and the new code renews at once.
 - **Open**: a direct reply reaches only the master's switch port, so a backup does not hear a
@@ -557,15 +598,33 @@ and that no address has slipped in. It cannot check that the text is still true.
   T2 of its own; on the Orange line 14 hours. The log said "lease expired".
 - **Shows**: a server that is away for a while costs the lease earlier than it must. RFC 2131
   keeps it until it expires. On the Orange line the early DISCOVER happened to be what helped.
-- **Did**: 1.20.0 says in the log what happened. Decided on 23 December 2026 and in work, not
-  released: keep the lease until it expires, alternate REBIND and DISCOVER from T2, and forget the
-  old lease only when a new one is confirmed. An early DISCOVER *instead* of the lease was
+- **Did**: 1.20.0 says in the log what happened. Decided on 23 December 2026 and in 1.21.0, so far
+  as a pre-release: keep the lease until it expires, alternate REBIND and DISCOVER from T2, and
+  forget the old lease only when a new one is confirmed. An early DISCOVER *instead* of the lease was
   rejected: a master without a lease loses its default route in Enforce if the first DISCOVER does
   not bring a new one.
-- **Where**: `renewal.py:_rebind_deadline`, `renewal.py:_give_up_reason`; rows RBD-1, TMR-5 and
-  TMR-8.
-- **Certainty**: measured.
-- **Open**: the change is not released.
+- **Where**: `renewal.py:_retry_plan`, `renewal.py:_ask_until_expiry`;
+  `test_lease_until_expiry.py`; rows RBD-1, TMR-5 and TMR-8.
+- **Certainty**: measured on the bench. No real line has shown a lease kept past T2 yet.
+- **Open**: the final release.
+
+### A short backup spell made the keeper give up a valid lease
+
+- **Seen**: simulated in a review of the renewal code, December 2026. A backup does not see the
+  master renew, so it forgot how old its lease was, and after a promotion it asked for T2 - T1
+  from then. With the server away, a role change of 40 seconds made it give up an hour's lease 30
+  minutes early. Older than 1.20.0, but hidden while the lease was given up at T2 anyway.
+- **Shows**: not knowing the age is not knowing nothing. The expiry from the node's own last ACK
+  still holds as the earliest one, as the master's renewals normally move it later. (A server can
+  shorten a lease, see [above](#a-server-may-shorten-the-lease-and-repeat-its-answer); the keeper
+  then asks for that much longer.)
+- **Did**: from 1.21.0 the keeper gives such a lease up at that expiry or T2 - T1 after the
+  promotion, whichever is later.
+- **Where**: `dhcpclient.py:forget_lease_age`, `renewal.py:_retry_plan`;
+  `test_lease_timing.py::test_a_backup_spell_does_not_shorten_the_lease`; rows REN-6 and TMR-5.
+- **Certainty**: simulated and unit tested; not seen on a real line.
+- **Open**: the final release. The other way is kept as it was: after a spell near or past the expiry the lease is
+  still tried for T2 - T1, as the master may have renewed it.
 
 ### The lease clock must be a clock
 
@@ -577,13 +636,44 @@ and that no address has slipped in. It cannot check that the text is still true.
   forward.
 - **Did**: 1.19.3 counts from the first REQUEST on the monotonic clock. A keeper woken after T2
   makes one REBIND attempt (up to three REQUESTs); woken after the expiry it sends only DISCOVER.
+  1.21.0 counts the ARP nudge's interval and the wait between two link returns the same way: a
+  wall clock set back two hours stopped the nudges for two hours.
 - **Where**: `dhcpclient.py:deadlines`;
   `test_lease_timing.py::test_t1_is_counted_from_the_request_that_obtained_the_lease`; rows TMR-2,
   TMR-4 and TMR-5.
-- **Certainty**: measured on the bench.
-- **Open**: the limit on how often a follow may run, and the nudge interval, still use the wall
-  clock. The lease of a followed address is counted from when it was taken over, not from its
-  REQUEST.
+- **Certainty**: measured on the bench; the nudges with a fake clock.
+- **Open**: the limit on how often a follow may run still uses the wall clock, as it has to
+  outlive a restart; a time ahead of now is ignored. The lease of a followed address is counted
+  from when it was taken over, not from its REQUEST.
+
+### Of two answers the last one won
+
+- **Seen**: found in a review. The keeper had room for one unread reply. When two servers answer
+  the same broadcast REQUEST, one with an ACK and the other with a NAK, and one read of the
+  capture has both, the keeper saw only the NAK and dropped a lease that had just been extended.
+  In the other order the ACK hid the NAK; now that NAK counts, as in `dhclient`. A late OFFER could hide an ACK the same way, which cost
+  a new REQUEST after 4 s.
+- **Shows**: a broadcast can have several answers, and their order carries meaning. `dhclient`
+  takes them one by one, and a NAK that comes when it is bound again is discarded.
+- **Did**: from 1.21.0 the replies are queued and taken in order; the first that fits counts. A
+  reply that is in before the wait begins is read at once, and not up to a second later. A reply
+  to the exchange before, or one read after the lease ran out, is not taken.
+- **Where**: `dhcpclient.py:_next_reply`;
+  `test_reply_queue.py::test_an_ack_with_a_nak_right_behind_it_keeps_the_lease`; rows RCV-8 and
+  RCV-22.
+- **Certainty**: shown with a test; no user has reported it.
+
+### A time without a date read as no renewal
+
+- **Seen**: @xontik had a lease of three days. The log said "expires ~15:44" at 15:44, and then
+  nothing: a renewal that changes nothing is logged at debug level only. It read as if the keeper
+  did not renew ([#128](https://github.com/toreamun/opnsense-plugins/issues/128)). When an acquire
+  failed, the log did not say if the server was silent or had offered an address.
+- **Shows**: the INFO log is what a user has, so it must say what comes next.
+- **Did**: from 1.21.0 a time on another day has its date, the lines about a new lease also say
+  when it is renewed, and a failed acquire says what was sent and heard.
+- **Where**: `util.py:clock_at`, `keeper.py:_lease_times_text`, `lease.py:summary`.
+- **Certainty**: the user's log.
 
 ### dhclient's pauses between renewals have no fixed limit
 
@@ -594,11 +684,11 @@ and that no address has slipped in. It cannot check that the text is still true.
   15000 on an unanswered 3-day lease with the default timers, and up to 21000 with Orange's.
 - **Shows**: neither is a model for us. `dhclient` leaves too much to chance on short leases, the
   RFC rule is too sparse for them, and our own pace is far too dense on long ones.
-- **Did**: decided on 23 December 2026 and in work, not released: pauses of about 10, 20, 40, 80
-  and 160 s, then at most 5 minutes, never more than half the time left.
-- **Where**: `renewal.py:_rebind`, `constants.py:REBIND_RETRY_INTERVAL`; rows TMR-6 and TMR-7.
+- **Did**: decided on 23 December 2026 and in 1.21.0, so far as a pre-release: pauses of about 10,
+  20, 40, 80 and 160 s, then at most 5 minutes, never more than half the time left.
+- **Where**: `renewal.py:_RetryPauses`, `constants.py:RETRY_PAUSE_MAX`; rows TMR-6 and TMR-7.
 - **Certainty**: calculated and simulated, never captured from a real `dhclient`.
-- **Open**: the pauses are not released.
+- **Open**: the final release.
 
 ### A long outage overflows the secs field
 
@@ -722,16 +812,22 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Where**: `keeper.py:_on_dhcp_reply`, `policy.py:process_peer_ack`; [single-IP guide, section
   3](single-ip-wan-carp.md); row RCV-16.
 - **Certainty**: the 3 seconds are measured.
-- **Open**: this does **not** work for a backup that has never held the lease since its keeper
-  started, which is the normal state of a backup. The keeper compares with its own lease and has
-  none. Measured on two nodes, 23 December 2026: it heard the ACK, did not follow, became master
-  with the old address after 2.5 s, asked for itself and had the new one after 3.4 s. The fix, in
-  work and not released, compares with the configured address: the nodes then disagreed for 0.12
-  s. When the server answers the master alone, the backup cannot hear it, and they disagree for
+- **Open**: up to 1.20.0 this does **not** work for a backup that has never held the lease since
+  its keeper started, which is the normal state of a backup. The keeper compares with its own
+  lease and has none. Measured on two nodes, 23 December 2026: it heard the ACK, did not follow,
+  became master with the old address after 2.5 s, asked for itself and had the new one after 3.4 s.
+  1.21.0, so far a pre-release, compares with the configured address: the nodes then disagreed for
+  0.12 s. When the server answers the master alone, the backup cannot hear it, and they disagree for
   3.3 s with the fix and 3.5 s without. We accept that: the new address was in service on a master
   after 3.7 to 3.8 s in all four runs, because CARP starts over when the address changes. The
   alternatives (a broadcast renewal first, or a channel between the nodes) cost more than they
-  give. One run of each case.
+  give. One run of each case. A backup that has been master refused the ACK when the ISP moved the
+  line to another DHCP server as well: it compared with the server it remembered. Simulated, both
+  nodes were master for 4.5 s when the new server refused the old address, and 23.5 s when it
+  answered only a DISCOVER. From 1.21.0 a backup takes the master's ACK from any server, and both
+  are 0 s; the checks of the address itself still apply. The price is a server that gives the new
+  address in its answer to a RENEW: the master refuses that until its REBIND, and both nodes are
+  master for 8 s instead of 4.5, as already with a backup that never had the lease.
 
 ### Fail over on loss is never triggered
 
@@ -927,6 +1023,22 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Open**: whether to build priorities waits for how the user wants it to work. The code has a
   place for a check that the line is alive, but no such check.
 
+### A new master without a lease has no default route in Enforce
+
+- **Seen**: bench, OPNsense 26.7, 25 December 2026, one run: the DHCP server went silent, and three
+  seconds later the role moved to a node that held no lease of its own. That node had the VIP but no
+  default route for about 90 seconds, until the server answered again.
+- **Shows**: Enforce installs a route only for a lease the node holds itself. If the DHCP server is
+  away when the role moves, a new master that has kept no lease from an earlier time as master has no
+  default route until it answers. When the server answers at once, the route comes with the lease.
+- **Did**: nothing yet. It takes a role change while the server is away, planned or not.
+- **Where**: `route.py:reconcile`; the same rule in 1.20.0.
+- **Certainty**: measured once, on the code of 1.21.0. For 1.20.0 it is read in the source, not
+  measured.
+- **Open**: whether such a node should use a router it knows for a limited time: the one in the
+  master's last answer, or the gateway the WAN is configured with, as long as it answers ARP and the
+  server has not refused the address.
+
 ### A backup can reach the internet through a CARP VIP
 
 - **Seen**: with two half routes (`0.0.0.0/1` and `128.0.0.0/1`) through the LAN's CARP VIP our
@@ -966,6 +1078,39 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Open**: "Synchronize and reconfigure all" does not start a keeper that is *new*: OPNsense
   fetches the list of services before it syncs. The cron job fetches it afterwards. Shown with
   OPNsense's own code in three versions, with configd replaced by a recorder; not with two nodes.
+
+### Syncing the virtual IPs overwrites the address on the other node
+
+- **Seen**: our own documents said both that the CARP VIP is synced and that it is not.
+- **Shows**: OPNsense can do either. With **Virtual IPs** ticked it copies every CARP VIP, with
+  address, mask and password, and adds 100 to the skew (254 at most). It finds the VIP to replace by interface
+  and VHID, so an old address on the sending node replaces a newer one that the other node has a
+  lease on. **No XMLRPC Sync** on the VIP keeps it out, but only when set on both nodes: with it
+  on the sender alone, the VIP is deleted on the other node.
+- **Did**: one answer in the documents: keep the followed VIP out of the sync.
+- **Where**: OPNsense's `rc.filter_synchronize` and its XMLRPC receiver; [single-IP guide,
+  6.3](single-ip-wan-carp.md#sync-vips).
+- **Certainty**: read in OPNsense's source (26.1.3 and the development version), not tried on a pair.
+
+### A WAN that gets its own address can lose the VIP
+
+- **Seen**: bench, 25 and 26 December 2026. The WAN interface was a DHCP client too, and had no
+  address of its own until OPNsense's client got one. Our keeper was stopped. On 26.1 the VIP went
+  away in the same moment as the WAN got its address, was back after 0.8 seconds, and the node was
+  master again after four. On 26.7, with CARP switched off (`net.inet.carp.allow=0`), it went away in
+  the same way and did not come back when CARP was switched on again 47 seconds later.
+- **Shows**: OPNsense's `dhclient-script` sets the address with `ifconfig <if> inet <address>`,
+  without `alias`. That replaces the first address on the interface, which is the VIP when the WAN
+  has none of its own. `rc.newwanip` then sets the virtual IPs up again, but
+  `interface_carp_configure` skips them while CARP is off. Without the VIP the node cannot be master,
+  and the keeper sends no DHCP.
+- **Did**: nothing in the plugin. A bench test had started the DHCP server while CARP was off, and
+  its keeper never got a lease: it now switches CARP on first. Another waits until the WAN has its
+  address.
+- **Where**: OPNsense's `dhclient-script`, `rc.newwanip` and `interfaces.inc`.
+- **Certainty**: each case measured once. That `ifconfig` without `alias` is
+  what removes the VIP is read in the script and fits the time to the second; it was not tried by
+  itself.
 
 ### Config sync does not migrate settings
 
@@ -1137,7 +1282,9 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Shows**: that a direct reply reaches the keeper on the bench does not prove it for a card that
   filters on the MAC. Capture on each node's own port. ISPs with relays, physical cards and
   switches can only be learnt from users, which is why the issues matter so much.
-- **Did**: **ARP listen in promiscuous mode** is kept for such cards. It works only while the ARP
-  nudge is on.
-- **Where**: `keeper.py:effective_promisc`; row RCV-10.
+- **Did**: the option to listen in promiscuous mode is kept for such cards. Up to 1.20.0 it is
+  called **ARP listen in promiscuous mode** and works only while the ARP nudge is on. From 1.21.0
+  (so far a pre-release) it is **Listen in promiscuous mode** and no longer needs the nudge, since
+  the server's answer to a direct RENEW needs it too.
+- **Where**: `capture_bpf.py:_configure`; row RCV-10.
 - **Certainty**: measured.

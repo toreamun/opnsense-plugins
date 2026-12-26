@@ -114,16 +114,16 @@ def test_a_lease_taken_during_the_t1_wait_is_timed_on_its_own_clock(lk, monkeypa
     assert clock["now"] < adopted[0] + 60                    # back before the new lease's T1
 
 
-def test_the_lease_is_given_up_at_t2_counted_from_the_request(lk, monkeypatch):
-    # No renewal is answered. T2 is 525 s after the REQUEST that obtained the lease, not
-    # T2 - T1 after whenever the T1 wait happened to end.
+def test_the_lease_expires_counted_from_the_request(lk, monkeypatch):
+    # No renewal is answered. The expiry is 600 s after the REQUEST that obtained the lease,
+    # not a time after whenever the T1 wait happened to end.
     k, clock = _clock_keeper(lk, monkeypatch)
     k._maintain_step()
     exchange = lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT
     assert len(k.exchanges) > 1                                  # it did REBIND
-    assert all(at < k.t0 + 525 for at in k.exchanges)            # never after T2
-    assert k._dhcp.binding.yiaddr is None                        # and gave the lease up
-    assert clock["now"] <= k.t0 + 525 + exchange + _TICK         # at most one exchange in flight
+    assert all(at < k.t0 + 600 for at in k.exchanges)            # never after the expiry
+    assert k._dhcp.binding.yiaddr is None                        # and dropped the lease
+    assert k.t0 + 600 <= clock["now"] <= k.t0 + 600 + exchange + _TICK   # at most one exchange in flight
 
 
 def test_a_renewed_lease_is_counted_from_the_first_request_of_the_exchange(lk, monkeypatch):
@@ -199,22 +199,18 @@ def test_renew_line_shows_the_expiry_from_the_lease_clock(lk, monkeypatch, caplo
     assert f"expires ~{time.strftime('%H:%M', time.localtime(first + 600))}" in line
 
 
-def test_an_unanswered_early_renew_keeps_todays_retry_window(lk, monkeypatch):
-    # guard: passes today. An early renew that gets no answer is retried for T2 - T1
-    # (225 s) from that renew and the lease is then given up, although its own T2 is
-    # later. Kept as it is on purpose: when the lease is given up is not changed here.
+def test_an_unanswered_early_renew_does_not_shorten_the_lease(lk, monkeypatch):
+    # An early renew that gets no answer says nothing about the lease, whose clock is known:
+    # it is retried and the lease is kept until its own expiry.
     k, clock = _clock_keeper(lk, monkeypatch)
     k._role.request_renew()
     early = clock["now"]
 
     k._maintain_step()
-    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT
     assert k.exchanges[0] == early
     assert len(k.exchanges) > 1
-    assert all(at < early + 225 for at in k.exchanges)
     assert k._dhcp.binding.yiaddr is None
-    assert early + 225 <= clock["now"] <= early + 225 + exchange + _TICK
-    assert clock["now"] < k.t0 + 525                 # before the lease's own T2
+    assert clock["now"] >= k.t0 + 600
 
 
 def _backup_until(k, clock, until):
@@ -245,6 +241,48 @@ def test_a_backup_spell_makes_the_lease_age_unknown(lk, monkeypatch):
     assert k._dhcp.binding.yiaddr is None
 
 
+def test_a_backup_spell_does_not_shorten_the_lease(lk, monkeypatch):
+    # A backup does not see the master renew, but its own ACK still says how long the lease
+    # runs at least. Promoted 400 s into an hour's lease while the server is silent, the
+    # keeper asks until the expiry of that ACK, not for the T2 - T1 from the promotion (1350 s) alone.
+    k, clock = _clock_keeper(lk, monkeypatch, lease=3600)
+    promoted = _backup_until(k, clock, k.t0 + 400)
+    assert k.exchanges[0] == promoted
+    assert k._dhcp.binding.yiaddr is None
+    assert k.t0 + 3600 <= clock["now"] <= k.t0 + 3600 + lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT + _TICK
+
+
+def test_a_second_backup_spell_in_the_same_outage_does_not_shorten_the_lease(lk, monkeypatch):
+    # Demoted again before any answer: the lease's age was unknown already, its expiry is not.
+    k, clock = _clock_keeper(lk, monkeypatch, lease=3600)
+    first = k.t0 + 400
+
+    def demoted_later():
+        if clock["now"] > first:
+            k._probe_carp_master = lambda: not first + 300 <= clock["now"] < first + 700
+    k.on_sleep = demoted_later
+    _backup_until(k, clock, first)
+    assert k._dhcp.binding.yiaddr == "100.64.4.7" and first + 300 <= clock["now"] < first + 700
+
+    while k._dhcp.binding.yiaddr:
+        k._maintain_step()
+    assert clock["now"] >= k.t0 + 3600
+
+
+def test_an_answered_renewal_replaces_the_expiry_kept_from_a_backup_spell(lk, monkeypatch):
+    # The server shortens the lease to 600 s in the ACK after the promotion: the next spell
+    # goes by that lease, not by the hour the first one had.
+    k, clock = _clock_keeper(lk, monkeypatch, lease=3600)
+    k.replies.append(_reply(lk, lk.ACK, "100.64.4.7", lease=600))
+    renewed = _backup_until(k, clock, k.t0 + 400)
+
+    k.requests[1:] = []
+    promoted = _backup_until(k, clock, renewed + 100)
+    assert k._dhcp.binding.yiaddr is None
+    assert promoted + 225 < renewed + 600 <= clock["now"]
+    assert clock["now"] <= renewed + 600 + lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT + _TICK
+
+
 def test_a_promoted_node_with_an_old_binding_renews_at_once(lk, monkeypatch, caplog):
     # guard: passes today. Backup for longer than the whole lease: on promotion the
     # kept binding is renewed at once and retried for the usual window, and the lease
@@ -271,32 +309,16 @@ def test_an_infinite_lease_has_a_usable_clock(lk, monkeypatch):
 
 
 def test_the_failure_lines_count_requests_and_replies(lk, monkeypatch, caplog):
-    # Nothing answers from T1 to T2. Both lines say how much was sent into the silence.
+    # Nothing answers from T1 to the expiry. Both lines say how much was sent into the silence.
     k, _clock = _clock_keeper(lk, monkeypatch)
     with caplog.at_level("WARNING", logger="lease-keeper"):
         k._maintain_step()
     failed = _messages(caplog, "failed at T1", logging.WARNING)
-    given_up = _messages(caplog, "DHCP lease given up", logging.ERROR)
+    given_up = _messages(caplog, "DHCP lease expired", logging.ERROR)
     assert len(failed) == 1 and len(given_up) == 1
     assert re.search(rf"\({lk.RENEW_ATTEMPTS} REQUESTs, no reply\)", failed[0])
-    assert re.search(rf"\({len(k.requests) - 1} REQUESTs, no reply since", given_up[0])
-
-
-def test_a_lease_given_up_at_t2_is_not_logged_as_expired(lk, monkeypatch, caplog):
-    # Lease 600 s, nothing answers: REBIND ends at T2 (525 s) and the lease is given up
-    # with about 75 s of it left. The line said "DHCP lease expired" for a lease that
-    # was still valid; it says what happened and how much was left.
-    k, clock = _clock_keeper(lk, monkeypatch)
-    with caplog.at_level("ERROR", logger="lease-keeper"):
-        k._maintain_step()
-    assert k._dhcp.binding.yiaddr is None
-    left = k.t0 + 600 - clock["now"]
-    assert 0 < left <= 75
-    assert not _messages(caplog, "lease expired", logging.ERROR)
-    [line] = _messages(caplog, "given up", logging.ERROR)
-    assert line.startswith("DHCP lease given up at the end of its REBIND window, "
-                           f"{int(left)}s before it expires (")
-    assert line.endswith(f"since the renewal began) -- re-acquiring (back to {lk.Phase.DORA})")
+    count = re.search(r"\((\d+) REQUESTs and (\d+) DISCOVERs, no reply since", given_up[0])
+    assert count and int(count[1]) + int(count[2]) == len(k.requests) - 1 and int(count[1]) > lk.RENEW_ATTEMPTS
 
 
 def test_a_lease_of_unknown_age_given_up_says_its_expiry_is_unknown(lk, monkeypatch, caplog):
@@ -308,7 +330,7 @@ def test_a_lease_of_unknown_age_given_up_says_its_expiry_is_unknown(lk, monkeypa
     assert k._dhcp.binding.yiaddr is None
     assert not _messages(caplog, "lease expired", logging.ERROR)
     [line] = _messages(caplog, "given up", logging.ERROR)
-    assert line.startswith("DHCP lease given up at the end of its REBIND window, its expiry unknown (")
+    assert line.startswith("DHCP lease given up at the end of its retry window, its expiry unknown (")
 
 
 def test_a_rebind_window_cut_at_the_expiry_ends_as_an_expiry(lk, monkeypatch, caplog):
@@ -326,14 +348,14 @@ def test_a_rebind_window_cut_at_the_expiry_ends_as_an_expiry(lk, monkeypatch, ca
 
 
 def test_rebind_reports_progress_at_info_at_most_every_15_minutes(lk, monkeypatch, caplog):
-    # A 4 hour lease: T1 at 2 h, T2 at 3.5 h, and 90 minutes of unanswered REBINDs in
-    # between. One line every 15 minutes tells an INFO log that the keeper is still
-    # trying, without one line per exchange.
+    # A 4 hour lease: T1 at 2 h, and two hours of unanswered renewals to the expiry. One
+    # line every 15 minutes tells an INFO log that the keeper is still trying, without one
+    # line per exchange.
     k, _clock = _clock_keeper(lk, monkeypatch, lease=14400)
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()
-    progress = [r for r in caplog.records if r.levelno == logging.INFO and "REBIND" in r.getMessage()]
-    assert 4 <= len(progress) <= 6
+    progress = [r for r in caplog.records if r.levelno == logging.INFO and "still unanswered" in r.getMessage()]
+    assert 6 <= len(progress) <= 8
     assert all(b.created - a.created >= 900 for a, b in itertools.pairwise(progress))
     assert all("REQUEST" in r.getMessage() and "no reply" in r.getMessage() for r in progress)
 

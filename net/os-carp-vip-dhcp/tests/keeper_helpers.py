@@ -147,7 +147,9 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
     # A master whose T1 RENEW fails and whose every REBIND goes unanswered (an ISP
     # that ignores them, #128), driven through the real loop on a fake clock that
     # moves for the sleeps AND for each unanswered exchange (RENEW_ATTEMPTS x
-    # RENEW_REPLY_TIMEOUT), as on a real line. Jitter off, so the cadence is exact.
+    # RENEW_REPLY_TIMEOUT), as on a real line. Jitter off, so the cadence is exact. The
+    # lease's age is unknown, so `window` seconds after T1 it is given up, and DISCOVERs
+    # (unanswered too) take turns with the REBINDs.
     k = _nudge_keeper(lk, arp_nudge_interval=30, vhid=254, default_route_mode="off")
     clock = {"now": 1_000_000.0}
     monkeypatch.setattr(time, "time", lambda: clock["now"])
@@ -170,7 +172,12 @@ def _rebind_window_keeper(lk, monkeypatch, window=60):
     monkeypatch.setattr(k, "_wait_and_serve", sleep)
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _secs: True)   # T1 reached
     monkeypatch.setattr(k._dhcp, "renewal_times", lambda: (0, window, "test"))
+
+    def rediscover(_may_change_address, _until):
+        clock["now"] += 18                     # three attempts of 4 s, 2 s and 4 s between them
+        return False
     monkeypatch.setattr(k._dhcp, "renew", renew)
+    monkeypatch.setattr(k._dhcp, "rediscover", rediscover)
     return k, clock, sends, rebinds
 
 

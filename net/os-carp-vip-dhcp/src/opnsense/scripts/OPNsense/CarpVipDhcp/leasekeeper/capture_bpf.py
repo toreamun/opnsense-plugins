@@ -133,34 +133,33 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
             LOG.error("bpf backend unavailable: %s", reason)
             return False
         self.stop()
-        wake_reader, wake_writer = os.pipe()
+        opened: list[int] = []
+        step = "wake pipe"
         try:
+            wake_reader, wake_writer = os.pipe()
+            opened += [wake_reader, wake_writer]
+            step = "open /dev/bpf"
             fd = os.open("/dev/bpf", os.O_RDWR)
-        except OSError as e:
-            os.close(wake_reader)
-            os.close(wake_writer)
-            LOG.error("bpf open /dev/bpf failed (iface %s): %s", self.iface, e)
-            return False
-
-        try:
+            opened.append(fd)
+            step = "configure"
             buflen = self._configure(fd)
-        except OSError as e:
-            os.close(fd)
-            os.close(wake_reader)
-            os.close(wake_writer)
-            LOG.error("bpf configure failed on %s: %s", self.iface, e)
-            return False
-        stop_event = threading.Event()
 
-        # The reader owns fd and wake_reader and closes them when it exits; buflen
-        # rides along as an arg so a later start()'s _configure never rebinds the
-        # read size under a still-running old reader.
-        thread = threading.Thread(
-            target=self._read_loop, args=(fd, wake_reader, stop_event, buflen),
-            name="bpf-capture", daemon=True)
+            # The reader owns fd and wake_reader and closes them when it exits; buflen
+            # rides along as an arg so a later start()'s _configure never rebinds the
+            # read size under a still-running old reader.
+            step = "reader thread"
+            stop_event = threading.Event()
+            thread = threading.Thread(
+                target=self._read_loop, args=(fd, wake_reader, stop_event, buflen),
+                name="bpf-capture", daemon=True)
+            thread.start()
+        except (OSError, RuntimeError) as e:   # RuntimeError: no more threads
+            for descriptor in opened:
+                os.close(descriptor)
+            LOG.error("bpf %s failed on %s: %s", step, self.iface, e)
+            return False
         self._generation = _ReaderGeneration(
             fd=fd, thread=thread, stop_event=stop_event, wake_writer=wake_writer)
-        thread.start()
         return True
 
     def _configure(self, fd: int) -> int:
@@ -313,10 +312,10 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         os.write(gen.fd, frame)
 
     def send_dhcp(self, msg: OutboundDhcpMessage) -> None:
-        """Broadcast one DHCP client message (an OutboundDhcpMessage) as raw encoded frames."""
+        """Send one DHCP client message (an OutboundDhcpMessage) as a raw encoded frame."""
         payload = encode_bootp_request(msg.chaddr, msg.xid, msg.ciaddr, msg.flags, msg.options, secs=msg.secs)
         dgram = encode_ipv4_udp(msg.ip_src, msg.ip_dst, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, payload)
-        self._write(encode_ether(ETHER_BROADCAST, msg.eth_src, ETHERTYPE_IPV4, dgram))
+        self._write(encode_ether(msg.eth_dst, msg.eth_src, ETHERTYPE_IPV4, dgram))
 
     def send_arp_request(self, sender_mac: str, sender_ip: str, target_ip: str) -> None:
         """Broadcast an ARP who-has target_ip tell sender_ip from sender_mac."""

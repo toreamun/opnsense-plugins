@@ -132,6 +132,29 @@ def test_the_bound_line_names_the_address_gateway_and_prefix_of_the_lease(lk, mo
     assert "server=192.0.2.2, gw=192.0.2.1, mask=/24)" in bound
 
 
+def test_the_bound_line_says_when_the_lease_is_renewed_and_when_it_ends(lk, monkeypatch, caplog):
+    # A lease of three days ends at the time of day it began: without a date that reads as now.
+    k = _keeper(lk, vhid=254)
+    noon = time.mktime((2026, 12, 25, 12, 0, 0, 0, 0, -1))
+    monkeypatch.setattr(time, "time", lambda: noon)
+    monkeypatch.setattr(time, "monotonic", lambda: 5000.0)
+
+    def acquire(*_a, **_kw):
+        b = k._dhcp.binding
+        b.yiaddr, b.lease_time, b.acquired_at = "192.0.2.10", 259200, 5000.0
+        return True
+
+    monkeypatch.setattr(k, "_ensure_capture", lambda: None)
+    monkeypatch.setattr(k, "_iface_link_up", lambda: True)
+    monkeypatch.setattr(k._dhcp, "acquire", acquire)
+    monkeypatch.setattr(k, "_maybe_arp_nudge", lambda *a, **kw: None)
+    caplog.set_level(logging.INFO)
+
+    k._acquire_step()
+    (bound,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith("DHCP BOUND")]
+    assert "(lease=259200s, renews ~27 Dec 00:00, expires ~28 Dec 12:00, server=" in bound
+
+
 def test_acquire_step_asks_for_the_wait_that_fits(lk, monkeypatch):
     # No carrier: hold for the link (no backoff growth). A failed DORA: back off.
     k = _keeper(lk, vhid=254)
@@ -194,8 +217,8 @@ def test_maintain_step_head_installs_when_bound(lk, monkeypatch):
 
 
 def test_rebind_loop_drives_default_route_reconcile(lk, monkeypatch):
-    # The REBIND loop (T1..T2, after a failed RENEW) reconciles the default per
-    # iteration too -- the periodic fallback the T1 wait has -- so a failover during
+    # The retry loop (after a failed RENEW) reconciles the default per iteration too --
+    # the periodic fallback the T1 wait has -- so a failover during
     # that degraded window converges even if its SIGUSR2 edge is missed.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
@@ -206,7 +229,9 @@ def test_rebind_loop_drives_default_route_reconcile(lk, monkeypatch):
 
     # skip the T1 wait (its own reconcile too)
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
-    k._wait_and_serve = lambda _s: True     # one REBIND step, no real sleep
+    clock = _fake_clock(monkeypatch)
+    k._wait_and_serve = lambda secs: clock.update(now=clock["now"] + secs) or True   # one pause, no real sleep
+    k._dhcp.binding.acquired_at = clock["now"]
     k._dhcp.renewal_times = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
     k._dhcp.binding.lease_router = "100.64.4.1"
@@ -235,10 +260,9 @@ def test_rebind_window_is_wall_time_not_the_sum_of_sleeps(lk, monkeypatch):
     t1_at = clock["now"]
     k._maintain_step()
     assert rebinds                                          # it did REBIND
-    assert all(at < t1_at + 200 for at in rebinds)          # never after T2
-    assert k._dhcp.binding.yiaddr is None                   # and gave the lease up at T2
-    exchange = lk.RENEW_ATTEMPTS * lk.RENEW_REPLY_TIMEOUT
-    assert clock["now"] <= t1_at + 200 + exchange           # at most one exchange in flight
+    assert all(at < t1_at + 200 for at in rebinds)          # never after the window
+    assert k._dhcp.binding.yiaddr is None                   # and gave the lease up at its end
+    assert clock["now"] <= t1_at + 200 + 18                 # at most one exchange in flight
 
 
 def test_a_lease_taken_during_the_rebind_ends_the_rebind_of_the_old_one(lk, monkeypatch):
@@ -386,7 +410,7 @@ def test_renew_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
 def test_rebind_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     # A NAK during the REBIND window likewise forgets the binding; the next
     # _maintain_step is unbound and its loop head withdraws, rather than spinning
-    # REBIND to T2 with the default still installed.
+    # REBIND to the expiry with the default still installed.
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     rec = _RecordingReconciler()
     k._default_reconciler = rec
@@ -394,7 +418,9 @@ def test_rebind_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     k._publish_heartbeat = lambda: None
     k._maybe_arp_nudge = lambda *_a, **_k: None
     monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", lambda _pass, _s: True)
-    k._wait_and_serve = lambda _s: True
+    clock = _fake_clock(monkeypatch)
+    k._wait_and_serve = lambda secs: clock.update(now=clock["now"] + secs) or True
+    k._dhcp.binding.acquired_at = clock["now"]
     k._acquire_step = lambda: None              # isolate the head on the unbound re-entry
     k._dhcp.renewal_times = lambda: (0, 100, "test")
     k._dhcp.binding.yiaddr = "100.64.4.7"
@@ -517,7 +543,7 @@ def _record_rebinds(k):
 # and count a REQUEST only when it was sent.
 
 
-def test_a_late_wake_past_t2_still_sends_one_rebind_before_the_lease_is_given_up(lk, monkeypatch, caplog):
+def test_a_late_wake_past_t2_rebinds_at_once_and_until_the_lease_expires(lk, monkeypatch, caplog):
     # Lease 600 s: T2 at 525 s, expiry at 600 s. The loop wakes at 540 s.
     k, clock = _clock_keeper(lk, monkeypatch)
     clock["now"] = k.t0 + 540
@@ -525,11 +551,12 @@ def test_a_late_wake_past_t2_still_sends_one_rebind_before_the_lease_is_given_up
 
     with caplog.at_level("INFO", logger="lease-keeper"):
         k._maintain_step()
-    assert k.rebinds == [True]                       # straight to one REBIND, no RENEW first
+    assert k.rebinds and all(k.rebinds)              # straight to REBIND, no RENEW first
+    assert k.exchanges[0] <= k.t0 + 540 + _TICK
     assert k.exchanges[0] < k.t0 + 600
     assert k._dhcp.binding.yiaddr is None
     assert len(_messages(caplog, "past T2", logging.WARNING)) == 1
-    assert _messages(caplog, "DHCP lease given up", logging.ERROR)
+    assert _messages(caplog, "DHCP lease expired", logging.ERROR)
 
 
 def test_a_late_wake_on_a_short_lease_still_rebinds_before_the_expiry(lk, monkeypatch):
@@ -597,10 +624,10 @@ def test_a_wake_after_the_expiry_sends_nothing_for_the_dead_lease(lk, monkeypatc
 
 
 def test_an_early_renew_never_rebinds_past_the_expiry(lk, monkeypatch):
-    # A known lease clock and an armed early renew at 560 s: the old window (T2 - T1 =
-    # 225 s from the renew) would run to 785 s; it ends at the expiry, 600 s.
+    # A known lease clock and an armed early renew at 500 s: the retries end at the expiry,
+    # 600 s, however long after the renew that is.
     k, clock = _clock_keeper(lk, monkeypatch)
-    clock["now"] = k.t0 + 560
+    clock["now"] = k.t0 + 500
     k._role.request_renew()
 
     k._maintain_step()
@@ -730,11 +757,11 @@ def test_an_early_renew_that_fails_says_so_rather_than_t1(lk, monkeypatch, caplo
 
 
 def test_round_summary_counts_replies_by_kind(lk):
-    r = lk.RenewalRound()
+    r = lk.RoundTally()
     r.requests = 3
     for mtype in (lk.ACK, lk.NAK, lk.OFFER, lk.ACK):
         r.count_reply(mtype)
-    assert r.summary() == "3 REQUESTs, 2 ACK, 1 NAK, 1 other"
+    assert r.summary() == "3 REQUESTs, 1 OFFER, 2 ACK, 1 NAK"
 
 
 def test_replies_outside_a_renewal_round_are_not_counted(lk, monkeypatch):

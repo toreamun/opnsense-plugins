@@ -150,7 +150,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [Core does not check every right for us](#core-does-not-check-every-right-for-us) | source | open |
 | [A keeper must be found by what it is, not by its pidfile](#a-keeper-must-be-found-by-what-it-is-not-by-its-pidfile) | bench | settled |
 | [A keeper's last heartbeat can be from another run](#a-keepers-last-heartbeat-can-be-from-another-run) | source | open |
-| [Packages and FreeBSD versions](#packages-and-freebsd-versions) | bench, source | open |
+| [Packages and FreeBSD versions](#packages-and-freebsd-versions) | bench, source | settled |
 | **Test bench** | | |
 | [A green run can prove nothing](#a-green-run-can-prove-nothing) | bench | settled |
 | [What the bench cannot show](#what-the-bench-cannot-show) | bench | settled |
@@ -1257,12 +1257,14 @@ and that no address has slipped in. It cannot check that the text is still true.
   upgrade meets the crash, but going back does, and so does the upgrade after that.
 - **Did**: it does not any more (1.20.0). `install.sh` stops before it changes anything if Python
   is too old for the latest release (a pinned one is not checked). The notes of 1.20.0 tell how to
-  go back on 26.1: remove the package and the plugin's two folders first.
+  go back on 26.1: remove the package and the plugin's two folders first. Since then `install.sh`
+  removes the files of the new and the old package that no package owns, before and after it
+  installs, and says which. If the installation fails or is stopped, those it removed before it
+  are put back. A plain `pkg add -f` still leaves them.
 - **Where**: `Makefile`, `install.sh`, `+PRE_DEINSTALL.post`; `test_install_script.py`,
-  `test_package_scripts.py`.
+  `test_install_leftovers.py`, `test_package_scripts.py`.
 - **Certainty**: measured, with a backtrace of the crash. The upgrades between versions were
   compared by their lists of files; 1.19.3 to 1.20.0 was also run.
-- **Open**: `install.sh` could remove files of the package that no package owns before it installs.
 
 ---
 

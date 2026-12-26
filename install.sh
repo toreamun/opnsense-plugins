@@ -62,7 +62,14 @@ if [ "${RELEASE}" = "latest" ] && \
 fi
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "${WORK}"' EXIT INT TERM
+# kept.tar is there from the removal of old files until the new ones are in place, see below. -k:
+# a file that the installation has put there stays.
+clean_up() {
+    if [ -e "${WORK}/kept.tar" ]; then tar -xkPf "${WORK}/kept.tar" 2>/dev/null || true; fi
+    rm -rf "${WORK}"
+}
+trap clean_up EXIT
+trap 'exit 1' HUP INT TERM
 
 echo ">>> Fetching the ${RELEASE} signed manifest + maintainer key..."
 if ! fetch -qo "${WORK}/SHA256SUMS" "${BASE}/SHA256SUMS"; then
@@ -103,12 +110,47 @@ fi
 # "installed" vs "updated". `|| true` keeps set -e happy when it is absent.
 prev="$(pkg query '%v' "${PLUGIN}" 2>/dev/null || true)"
 
+# `pkg add -f` leaves the files that the new version no longer has, and pkg 2.3.1 (OPNsense
+# 26.1) crashes on such a file when a version that has it is installed. So the plugin's files
+# that no package owns are removed: the new package's before the installation, and after it
+# those that only the old one had. The exit code of `pkg which` is the same when the database is
+# locked, so its words decide. It says them of every file when the database is damaged, so what
+# is removed before the installation is kept, and put back if that fails.
+unowned() {
+    while IFS= read -r path; do
+        if [ -f "${path}" ] && pkg which "${path}" 2>/dev/null | grep -q 'was not found in the database'; then
+            printf '%s\n' "${path}"
+        fi
+    done < "$1"
+}
+
+remove_all() {
+    while IFS= read -r path; do
+        echo "    removing ${path}: no package owns it"
+        rm -f "${path}" || true
+    done < "$1"
+}
+
+pkg query '%Fp' "${PLUGIN}" > "${WORK}/old" 2>/dev/null || true
+pkg query -F "${WORK}/${pkgfile}" '%Fp' > "${WORK}/new" 2>/dev/null || true
+unowned "${WORK}/new" > "${WORK}/before"
+tar -cPf "${WORK}/kept.tar" -T "${WORK}/before"
+remove_all "${WORK}/before"
+
 if [ -n "${prev}" ]; then verb="Updating"; else verb="Installing"; fi
 echo ">>> ${verb} ${PLUGIN}..."
 # -f so the verified release is (re)installed even when an older/other build is
 # already present -- i.e. the one-liner also upgrades.
-pkg add -f "${WORK}/${pkgfile}"
+if ! pkg add -f "${WORK}/${pkgfile}"; then
+    echo "error: pkg could not install ${pkgfile}" >&2
+    exit 1
+fi
+rm -f "${WORK}/kept.tar"
 new="$(pkg query '%v' "${PLUGIN}" 2>/dev/null || true)"
+
+grep -vxF -f "${WORK}/new" "${WORK}/old" > "${WORK}/gone" || true
+unowned "${WORK}/gone" > "${WORK}/after"
+remove_all "${WORK}/after"
 
 if [ -z "${prev}" ]; then
     detail="installed"

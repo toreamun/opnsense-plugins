@@ -19,6 +19,16 @@
 # every render; setting the directory once here is enough. From 26.7.11 the mode in
 # +TARGETS says so too, whatever the directory has.
 install -d -o root -g wheel -m 0750 /usr/local/etc/carpvipdhcp
+
+# The modules that earlier versions had directly in leasekeeper/. pkg add -f does not remove the
+# files that the new version no longer has. Nothing uses them, but they would outlive the plugin,
+# and pkg 2.3.1 (OPNsense 26.1) crashes when an older version is put back over a file that no
+# package owns. Running keepers have loaded their modules and do not read them again.
+for module in backup_egress capture capture_bpf capture_scapy carp codec dhcpclient ifparse ifprobe \
+              lease route routeparse syscmd vmac wire; do
+    rm -f "/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/${module}.py"
+done
+
 if [ -x /usr/local/etc/rc.d/carpvipdhcp ]; then
     if /usr/local/sbin/configctl template reload OPNsense/CarpVipDhcp; then
         /usr/local/etc/rc.d/carpvipdhcp restart || true

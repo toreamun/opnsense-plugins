@@ -39,7 +39,7 @@ jobs:
         run: |
           pylint --rcfile=.pylintrc --enable=useless-suppression \
             net/os-carp-vip-dhcp/src/opnsense/scripts/OPNsense/CarpVipDhcp/*.py \
-            net/os-carp-vip-dhcp/src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/*.py \
+            net/os-carp-vip-dhcp/src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper \
             net/os-carp-vip-dhcp/tests/*.py
       # --project so pyright reads net/os-carp-vip-dhcp/pyrightconfig.json, whose
       # extraPaths puts the scripts dir on the search path (the leasekeeper

@@ -45,7 +45,7 @@ BROADCAST = ("ff:ff:ff:ff:ff:ff", "255.255.255.255", True)
 def _bound(lk, monkeypatch, *, server=SERVER, mask=MASK,  # pylint: disable=too-many-arguments
            router=ROUTER, mac: "str | None" = MAC, replies=()):
     """A bound client whose ARP requests are answered with `mac` (None: silence)."""
-    monkeypatch.setattr("leasekeeper.nexthop.NEXT_HOP_ARP_TIMEOUT", 0.01)
+    monkeypatch.setattr("leasekeeper.dhcp.nexthop.NEXT_HOP_ARP_TIMEOUT", 0.01)
     c, clock = _wire_client(lk, monkeypatch, replies)
     c.adopt(_reply(lk, lk.ACK, ADDR, server=server, mask=mask, router=router))
     write = c.exchange._capture._write
@@ -320,7 +320,7 @@ def test_a_reply_from_the_capture_thread_ends_the_arp_wait_at_once(lk, monkeypat
     c, _clock = _bound(lk, monkeypatch)
     c.renew()                # an earlier renewal's answer must not end the wait of this one
     c.frames.clear()
-    monkeypatch.setattr("leasekeeper.nexthop.NEXT_HOP_ARP_TIMEOUT", 60)   # past the test's own time limit
+    monkeypatch.setattr("leasekeeper.dhcp.nexthop.NEXT_HOP_ARP_TIMEOUT", 60)   # past the test's own time limit
     threads = []
 
     def ask(*_a):

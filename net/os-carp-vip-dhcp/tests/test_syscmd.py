@@ -14,7 +14,7 @@ import types
 from pathlib import Path
 
 import pytest
-from leasekeeper import syscmd  # sys.path via conftest
+from leasekeeper.host import syscmd  # sys.path via conftest
 
 
 def _cp(returncode=0, stdout=""):
@@ -219,7 +219,7 @@ _CMD_ROOT = _SRC / "opnsense/scripts/OPNsense/CarpVipDhcp"
 
 
 def _is_syscmd(module):
-    return module in ("syscmd", "leasekeeper.syscmd")
+    return (module or "").split(".")[-1] == "syscmd"   # wherever in the package it is imported from
 
 
 def command_building_imports(src):
@@ -253,13 +253,14 @@ def test_only_syscmd_builds_command_lines():
 
 def test_the_command_building_rule_sees_what_it_should():
     src = ("from .syscmd import ROUTE, run, ifconfig, COMMAND_TIMEOUT\n"
-           "from leasekeeper.syscmd import spawn\n"
+           "from .host.syscmd import NGCTL\n"
+           "from leasekeeper.host.syscmd import spawn\n"
            "from .notsyscmd import run as other\n"
            "from .route import RouteCommand\n")
-    assert command_building_imports(src) == {"ROUTE", "run", "spawn"}
+    assert command_building_imports(src) == {"ROUTE", "NGCTL", "run", "spawn"}
     assert command_building_imports("from leasekeeper import syscmd\n") == {"syscmd"}
     assert command_building_imports("from . import syscmd\n") == {"syscmd"}
-    assert command_building_imports("import leasekeeper.syscmd\n") == {"syscmd"}
+    assert command_building_imports("import leasekeeper.host.syscmd\n") == {"syscmd"}
     assert command_building_imports("from .syscmd import *\n") == {"*"}
     assert command_building_imports("from .syscmd import subprocess\n") == {"subprocess"}   # a module: raw access
 

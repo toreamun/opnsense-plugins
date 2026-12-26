@@ -44,11 +44,11 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import NamedTuple
 
-from .constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
+from ..constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
+from ..util import MAC_RE, RateLimit, process_exists, read_pid
 from .ifparse import carp_roles
 from .route import UNREADABLE_ROLE_STRIKE_LIMIT, UnreadableRoleStrikes, pick_log
 from .syscmd import ifconfig, kldload_module, kldstat_module, ngctl
-from .util import MAC_RE, RateLimit, process_exists, read_pid
 
 
 LOG = logging.getLogger(LOGGER_NAME)

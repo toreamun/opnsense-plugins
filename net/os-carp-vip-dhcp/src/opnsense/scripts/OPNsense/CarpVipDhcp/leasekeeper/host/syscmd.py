@@ -25,8 +25,8 @@ BpfCapture.
 import logging
 import subprocess
 
+from ..constants import LOGGER_NAME
 from . import ifparse, routeparse
-from .constants import LOGGER_NAME
 
 
 LOG = logging.getLogger(LOGGER_NAME)

@@ -11,7 +11,7 @@ import struct
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
-from .constants import (
+from ..constants import (
     ETHER_ZERO,
     MAX_REQUEST_BYTES,
     RESERVED_SEND_CODES,
@@ -22,7 +22,7 @@ from .constants import (
     MsgType,
     SendMsgType,
 )
-from .util import mac_to_bytes  # pyright: ignore[reportUnknownVariableType]
+from ..util import mac_to_bytes  # pyright: ignore[reportUnknownVariableType]
 from .wire import (
     ArpFrame,
     BootpFrame,
@@ -401,7 +401,7 @@ BPF_HDR_FIXED_LEN = 26       # bh_tstamp(16) + bh_caplen(4) + bh_datalen(4) + bh
 # daemon needs no runtime filter compiler. MUST stay in lockstep with that
 # constant; regenerate on any FreeBSD/OPNsense host, from this package's parent
 # directory, with the filter string read out of the module:
-#   tcpdump -i <ethernet-iface> -dd "$(python3 -c 'from leasekeeper.wire import CAPTURE_FILTER as f; print(f)')"
+#   tcpdump -i <ethernet-iface> -dd "$(python3 -c 'from leasekeeper.dhcp.wire import CAPTURE_FILTER as f; print(f)')"
 # which today is
 #   (udp and (port 67 or port 68)) or (arp and arp[6:2] = 2)
 #     or (vlan 0 and ((udp and (port 67 or port 68)) or (arp and arp[6:2] = 2)))

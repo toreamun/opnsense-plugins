@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from .constants import (
+from ..constants import (
     ACK,
     FALLBACK_LEASE_TIME,
     LOGGER_NAME,
@@ -18,7 +18,7 @@ from .constants import (
     T2_FACTOR,
     TimingSource,
 )
-from .util import in_subnet, plausible_host_ipv4, usable_gateway
+from ..util import in_subnet, plausible_host_ipv4, usable_gateway
 
 
 LOG = logging.getLogger(LOGGER_NAME)

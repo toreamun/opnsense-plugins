@@ -12,10 +12,10 @@ ifconfig probe itself, while RoleWatcher still has it injected).
 import logging
 from collections.abc import Callable
 
-from .constants import DEMOTE_GRACE, LOGGER_NAME
+from ..constants import DEMOTE_GRACE, LOGGER_NAME
+from ..util import UNSET
 from .ifparse import CarpRole, is_carp_master
 from .syscmd import ifconfig
-from .util import UNSET
 
 
 LOG = logging.getLogger(LOGGER_NAME)

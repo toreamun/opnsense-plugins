@@ -12,11 +12,6 @@ from dataclasses import dataclass
 from enum import Enum
 
 from . import __version__
-from .backup_egress import BackupEgressReconciler
-from .capture import Capture
-from .capture_bpf import BpfCapture
-from .carp import RoleWatcher, carp_master_from_text
-from .codec import request_options_report
 from .constants import (
     ACK,
     CAPTURE_RETRY_DELAY,
@@ -34,19 +29,24 @@ from .constants import (
     ExitCode,
     Phase,
 )
-from .dhcpclient import DhcpClient, DhcpHooks
-from .exchange import ClientOptions
+from .dhcp.capture import Capture
+from .dhcp.capture_bpf import BpfCapture
+from .dhcp.codec import request_options_report
+from .dhcp.dhcpclient import DhcpClient, DhcpHooks
+from .dhcp.exchange import ClientOptions
+from .dhcp.identity import fmt_client_id, identity_options
+from .dhcp.wire import parse_reply
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
-from .identity import fmt_client_id, identity_options
-from .ifparse import carrier_up
+from .host.backup_egress import BackupEgressReconciler
+from .host.carp import RoleWatcher, carp_master_from_text
+from .host.ifparse import carrier_up
+from .host.route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
+from .host.syscmd import configctl_follow_update, ifconfig
+from .host.vmac import VmacEgress
 from .policy import ArpNudge, FollowHooks, FollowPolicy, NetConfig
 from .renewal import BoundLeasePass, RenewalHooks
-from .route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
 from .signals import SignalFlags
-from .syscmd import configctl_follow_update, ifconfig
 from .util import UNSET, RateLimit, clock_at, jittered, plausible_host_ipv4
-from .vmac import VmacEgress
-from .wire import parse_reply
 
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -457,7 +457,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     def _reconcile_routes(self, master=UNSET, *, reprobe_for_backup_egress=False):
         """Drive the IPv4 default route toward its CARP-role-owned desired state
         (install 0/0 via the lease gateway only while master AND holding a lease;
-        withdraw it otherwise -- see leasekeeper/route.py). Level-triggered and
+        withdraw it otherwise -- see leasekeeper/host/route.py). Level-triggered and
         idempotent, so it can ride every point that changes the inputs -- the
         per-tick role probe, the bound loop head (which also covers the first pass
         after a successful acquire), the unbound arm after an acquire that did not

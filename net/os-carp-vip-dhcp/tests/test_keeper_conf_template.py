@@ -3,6 +3,7 @@ read back with the reader the keeper uses. Needs the core source (OPNSENSE_CORE)
 # pylint: disable=missing-function-docstring
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from xml.sax.saxutils import escape
@@ -70,6 +71,25 @@ def _render(tmp_path):
                        check=True, timeout=30)
         return list(read_keeper_records(str(tmp_path / "usr/local/etc/carpvipdhcp/keeper.conf")))
     return render
+
+
+@pytest.mark.parametrize("directory_mode", [0o750, 0o755])
+def test_only_root_and_wheel_can_read_the_file(render, tmp_path, directory_mode):
+    # It can hold a login (Send Options). OPNsense 26.7.11 and later take the mode from +TARGETS;
+    # older ones derive it from the directory, which the package creates as 0750.
+    directory = tmp_path / "usr/local/etc/carpvipdhcp"
+    directory.mkdir(parents=True)
+    directory.chmod(directory_mode)
+    render([_keeper()])
+
+    mode = stat.S_IMODE((directory / "keeper.conf").stat().st_mode)
+
+    assert mode == (0o640 if _engine_reads_a_mode() else directory_mode & ~0o111)
+
+
+def _engine_reads_a_mode():
+    with open(os.path.join(_CORE, "src/opnsense/service/modules/template.py"), encoding="utf-8") as source:
+        return "+CHMOD" in source.read()
 
 
 def test_a_keeper_with_only_what_it_must_have(render):

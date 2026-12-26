@@ -352,6 +352,12 @@
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
+ "test_route.py::test_a_lost_lease_also_removes_a_default_through_another_line": [
+  "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n delete -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
+  "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
+ ],
  "test_route.py::test_bogus_gateway_is_not_installed": [
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
  ],
@@ -590,6 +596,9 @@
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n delete -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5",
   "run /sbin/route -n get -inet default | capture_output=True check=False errors='replace' input=None quiet=False text=True timeout=5"
+ ],
+ "test_status.py::test_carp_demotion_can_be_negative": [
+  "run /sbin/sysctl -n net.inet.carp.demotion | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
  ],
  "test_status.py::test_carp_demotion_none_on_garbled_value": [
   "run /sbin/sysctl -n net.inet.carp.demotion | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"

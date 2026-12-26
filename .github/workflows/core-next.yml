@@ -1,0 +1,55 @@
+# What OPNsense is about to release, once a week. Red means that a change there meets the
+# plugin; it blocks no pull request. GitHub mails whoever last changed the schedule.
+name: core-next
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  php-core-next:
+    name: On OPNsense ${{ matrix.core }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {core: 'master', php: '8.5'}        # development
+          - {core: 'stable/26.7', php: '8.5'}   # the next point release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: opnsense/core
+          ref: ${{ matrix.core }}
+          path: opnsense-core
+          sparse-checkout: |
+            src/opnsense/mvc
+            src/opnsense/service
+            src/opnsense/scripts/interfaces
+            src/opnsense/www/js
+            src/etc
+            src/sbin
+      - run: git -C opnsense-core log -1 --format='core %H %ad'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          tools: phpstan:2.4.1
+      - name: PHPStan
+        run: phpstan analyse --no-progress --memory-limit=1G
+      - name: php tests on OPNsense core
+        env:
+          OPNSENSE_CORE: ${{ github.workspace }}/opnsense-core
+        run: for t in net/os-carp-vip-dhcp/tests/php/core/test_*.php; do php "$t" || exit 1; done
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: '.python-version'
+      - run: pip install -r .github/requirements.txt
+      - name: keeper.conf template and the names we meet OPNsense core by
+        env:
+          OPNSENSE_CORE: ${{ github.workspace }}/opnsense-core
+        run: >
+          pytest -q net/os-carp-vip-dhcp/tests/test_keeper_conf_template.py
+          net/os-carp-vip-dhcp/tests/test_core_contract.py

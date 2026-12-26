@@ -150,7 +150,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [Core does not check every right for us](#core-does-not-check-every-right-for-us) | source | open |
 | [A keeper must be found by what it is, not by its pidfile](#a-keeper-must-be-found-by-what-it-is-not-by-its-pidfile) | bench | settled |
 | [A keeper's last heartbeat can be from another run](#a-keepers-last-heartbeat-can-be-from-another-run) | source | open |
-| [Packages and FreeBSD versions](#packages-and-freebsd-versions) | bench | settled |
+| [Packages and FreeBSD versions](#packages-and-freebsd-versions) | bench, source | open |
 | **Test bench** | | |
 | [A green run can prove nothing](#a-green-run-can-prove-nothing) | bench | settled |
 | [What the bench cannot show](#what-the-bench-cannot-show) | bench | settled |
@@ -507,14 +507,19 @@ and that no address has slipped in. It cannot check that the text is still true.
   - `ng_ether` is loaded only where something else uses it. One production box had misled us.
   - All frames are rewritten, those of other CARP groups on the interface included. The plugin
     therefore refuses an interface with more than one group.
+  - December 2026, OPNsense 26.1.11, in one of ten role changes: the rewrite was removed on the
+    old master about a second after the change. Its own DNS queries still went out from the
+    lease's MAC and drew the switch port back to it, so about 0.4 s of a ping to the VIP was lost. The CARP
+    hook, which removes it first as a rule, had not logged the removal; the keeper did it.
 - **Shows**: a failover is a better failure than a deaf master.
 - **Did**: `in` first, all in one `ngctl` session, removal by shutting the node down, and refusals
   with a reason. A service stop removes the rewrite also on a master: a few seconds from the own
   MAC are better than a rewrite left behind on a backup.
 - **Where**: `vmac.py:_build_script`; `test_vmac.py::test_build_script_is_order_b_in_one_session`.
 - **Certainty**: measured with a prototype and with the plugin. The switch-over times of a few
-  milliseconds were measured with the prototype only.
-- **Open**: not tested on physical cards at gigabit speed, with lagg, or with Suricata in IPS
+  milliseconds were measured with the prototype only. Why the removal was late on 26.1 is a
+  reading of the captures.
+- **Open**: why the hook came late or not at all in that role change. Not tested on physical cards at gigabit speed, with lagg, or with Suricata in IPS
   mode. The rewrite turns checksum and segmentation offload off on that interface while it is
   active (read in the source); OPNsense has them off by default.
 
@@ -1090,10 +1095,11 @@ and that no address has slipped in. It cannot check that the text is still true.
 ### A WAN that gets its own address can lose the VIP
 
 - **Seen**: bench, 25 and 26 December 2026. The WAN interface was a DHCP client too, and had no
-  address of its own until OPNsense's client got one. Our keeper was stopped. On 26.1 the VIP went
-  away in the same moment as the WAN got its address, was back after 0.8 seconds, and the node was
-  master again after four. On 26.7, with CARP switched off (`net.inet.carp.allow=0`), it went away in
-  the same way and did not come back when CARP was switched on again 47 seconds later.
+  address of its own until OPNsense's client got one. Our keeper was stopped. The VIP went away
+  in the same moment as the WAN got its address, was back after 0.8 seconds on 26.1 and 0.6 on 26.7,
+  and the node was master again after four. On 26.7, with CARP switched off
+  (`net.inet.carp.allow=0`), it went away in the same way and did not come back when CARP was switched
+  on again 47 seconds later.
 - **Shows**: OPNsense's `dhclient-script` sets the address with `ifconfig <if> inet <address>`,
   without `alias`. That replaces the first address on the interface, which is the VIP when the WAN
   has none of its own. `rc.newwanip` then sets the virtual IPs up again, but
@@ -1235,11 +1241,22 @@ and that no address has slipped in. It cannot check that the text is still true.
   OPNsense 26.1 (FreeBSD 14) `pkg add` refused 1.19.3. `install.sh` forces the installation and
   was not affected. `pkg upgrade` stops the keepers before the new files are there; `install.sh`
   leaves them running until the end.
-- **Shows**: a package of scripts only must not name a FreeBSD version.
+
+  On OPNsense 26.1.11, going back from 1.20.0 to 1.19.3 with `pkg add -f` crashes `pkg` 2.3.1 (in
+  `backup_file_if_needed`, `libpkg/pkg_add.c`). The files are then of one version and the package
+  database of the other, and the keeper is not restarted. It crashes when a file in the package is on the disk and
+  belongs to no package. `pkg add -f` leaves such files: it does not remove the ones that the new
+  version no longer has. 26.7 has `pkg` 2.8.4, where the way back worked.
+- **Shows**: a package of scripts only must not name a FreeBSD version. And the way back is a path
+  of its own, to be tested on both series: from one version to the next up to 1.21.0-rc.1 no
+  upgrade meets the crash, but going back does, and so does the upgrade after that.
 - **Did**: it does not any more (1.20.0). `install.sh` stops before it changes anything if Python
-  is too old for the latest release (a pinned one is not checked).
+  is too old for the latest release (a pinned one is not checked). The notes of 1.20.0 tell how to
+  go back on 26.1: remove the package and the plugin's two folders first.
 - **Where**: `Makefile`, `install.sh`; `test_install_script.py`.
-- **Certainty**: measured.
+- **Certainty**: measured, with a backtrace of the crash. The upgrades between versions were
+  compared by their lists of files; 1.19.3 to 1.20.0 was also run.
+- **Open**: `install.sh` could remove files of the package that no package owns before it installs.
 
 ---
 
@@ -1250,7 +1267,9 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Seen**: a script that copied one file and so tested old code; a DHCP server left over from the
   test before; filter rules that never loaded, so nothing was blocked; a starting state that was
   never reached; a clone without the default route both real nodes had; a second node left on by
-  the test before, which took the master role (that run failed, for no fault in the code).
+  the test before, which took the master role (that run failed, for no fault in the code). A
+  failover test on 26.1 failed once and passed the next time: it had probably turned the firewall
+  off before the node had finished starting.
 - **Shows**: a test must prove its premise first: the right code, the right state, and that the
   fault was really there. Then *read the log*. The fault that later renewal rounds were sent as
   broadcasts only was found that way, after three code reviews had missed it.

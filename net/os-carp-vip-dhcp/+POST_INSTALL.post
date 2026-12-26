@@ -17,7 +17,7 @@
 # keeper.conf can hold DHCP identity values a provider treats as a credential, so
 # its directory is root:wheel 0750. configd gives each rendered file its
 # directory's mode minus the execute bits, so keeper.conf follows as 0640 on
-# every render; setting the directory once here is enough. From 26.7 the mode in
+# every render; setting the directory once here is enough. From 26.7.11 the mode in
 # +TARGETS says so too, whatever the directory has.
 install -d -o root -g wheel -m 0750 /usr/local/etc/carpvipdhcp
 if [ -x /usr/local/etc/rc.d/carpvipdhcp ]; then

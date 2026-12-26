@@ -75,8 +75,8 @@ def _render(tmp_path):
 
 @pytest.mark.parametrize("directory_mode", [0o750, 0o755])
 def test_only_root_and_wheel_can_read_the_file(render, tmp_path, directory_mode):
-    # It can hold a login (Send Options). OPNsense 26.7 takes the mode from +TARGETS; 26.1
-    # derives it from the directory, which the package creates as 0750.
+    # It can hold a login (Send Options). OPNsense 26.7.11 and later take the mode from +TARGETS;
+    # older ones derive it from the directory, which the package creates as 0750.
     directory = tmp_path / "usr/local/etc/carpvipdhcp"
     directory.mkdir(parents=True)
     directory.chmod(directory_mode)

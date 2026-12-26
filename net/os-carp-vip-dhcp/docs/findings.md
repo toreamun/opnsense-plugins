@@ -251,7 +251,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   changed, on purpose: the change itself would cause the wait. The keeper's Hostname field sets
   only option 12. OPNsense's also sends it as option 61, except when the interface uses the
   advanced DHCP settings.
-- **Where**: `CarpVipDhcp.xml:clientIdentifier`, `dhcpclient.py:_client_id_bytes`; [single-IP
+- **Where**: `CarpVipDhcp.xml:clientIdentifier`, `identity.py:_client_id_bytes`; [single-IP
   guide, 9.2](single-ip-wan-carp.md#s9).
 - **Certainty**: measured.
 

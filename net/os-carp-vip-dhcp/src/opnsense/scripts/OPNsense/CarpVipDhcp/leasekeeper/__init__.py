@@ -9,6 +9,7 @@ wires up and runs the Keeper defined here. Modules, leaf-first:
   codec      -- raw wire encode/decode + the embedded BPF filter
   capture_bpf -- the raw /dev/bpf capture backend
   capture    -- the Capture protocol (the single-backend seam)
+  identity   -- the client-id, vendor class and host name
   dhcpclient -- Lease + the RFC 2131 client (DORA/renew/release)
   policy     -- ArpNudge + FollowPolicy
   keeper     -- Keeper orchestration

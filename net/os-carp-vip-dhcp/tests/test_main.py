@@ -12,7 +12,7 @@ import status
 from conftest import CHADDR_STR
 from leasekeeper.codec import outbound_option_problem
 from leasekeeper.constants import ARP_NUDGE_INTERVAL_MIN, MIN_LEASE_TIME_DEFAULT, DhcpOptCode, DhcpOptName, ExitCode
-from leasekeeper.dhcpclient import fmt_client_id, identity_options
+from leasekeeper.identity import fmt_client_id, identity_options
 
 
 def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):

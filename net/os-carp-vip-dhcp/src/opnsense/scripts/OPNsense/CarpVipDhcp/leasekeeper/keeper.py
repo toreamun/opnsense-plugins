@@ -34,8 +34,9 @@ from .constants import (
     ExitCode,
     Phase,
 )
-from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks, fmt_client_id, identity_options
+from .dhcpclient import ClientOptions, DhcpClient, DhcpHooks
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
+from .identity import fmt_client_id, identity_options
 from .ifparse import carrier_up
 from .policy import ArpNudge, FollowHooks, FollowPolicy, NetConfig
 from .renewal import BoundLeasePass, RenewalHooks
@@ -242,9 +243,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             time.sleep(1)
 
     def _on_arp_reply(self, frame):
-        """Capture-backend ARP callback: the gateway answering our nudge
-        (reachability stamp) or the question of a renewal under way (the next hop's
-        MAC). Each component does its own matching."""
+        """An ARP reply from the capture: an answer to our nudge, or to the question for the next
+        hop of a renewal under way. Each component does its own matching."""
         self._dhcp.on_arp_reply(frame)
         self._nudge.on_arp_reply(frame, self._dhcp.binding.yiaddr, self._nudge_target())
 

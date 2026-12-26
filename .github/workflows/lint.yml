@@ -147,9 +147,21 @@ jobs:
             'net/*/src/etc/rc.carp_service_status.d/*' \
             'net/*/src/etc/rc.syshook.d/start/*' \
             'net/*/src/etc/rc.syshook.d/carp/*' \
-            'net/*/src/opnsense/scripts/**/*.sh')
+            'net/*/src/opnsense/scripts/**/*.sh' \
+            'net/*/+*.post')
           echo "$files"
           shellcheck -s sh -e SC1091,SC2034 $files
+
+  javascript:
+    name: JavaScript (eslint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      # The scripts in the pages (.volt) and the dashboard widget; rules in eslint.config.mjs.
+      - run: npx --yes eslint@10.17.0 --max-warnings 0 . $(git ls-files '*.volt')
 
   markdown:
     name: Markdown (markdownlint)

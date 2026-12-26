@@ -2,9 +2,9 @@
 
 # CARP service-status hook for the CARP-VIP DHCP lease keepers.
 #
-# Exit 0  = all gated keepers hold the correct lease -> node eligible.
-# Exit !0 = at least one gated keeper is NOT holding its lease   -> node demoted,
-#           so the CARP VIP(s) move to the peer that DOES hold them.
+# Exit 0  = no gated keeper has a fault -> node eligible. A backup without a lease, and a new
+#           master that still has time to get one, have none.
+# Exit !0 = at least one gated keeper has -> node demoted, so the CARP VIP(s) move to the peer.
 #
 # Only keepers with demote=1 influence CARP. If none are set the check always
 # passes. Keep this test lightweight (it may run often). keeper.conf is one line

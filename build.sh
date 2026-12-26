@@ -66,10 +66,7 @@ make -C "${DEST}" package
 
 # 4. Collect the resulting .pkg.
 mkdir -p "${DIST}"
-found=$(find "${DEST}/work" -name '*.pkg' 2>/dev/null)
-if [ -z "${found}" ]; then
-    found=$(find "${PLUGINS_TREE}" -name '*.pkg' -newer "${DEST}/Makefile" 2>/dev/null)
-fi
+found=$(find "${DEST}/work" -name '*.pkg' 2>/dev/null || true)    # || true: no work/ at all
 if [ -z "${found}" ]; then
     echo "error: no .pkg produced — check the build output above" >&2
     exit 1

@@ -7,7 +7,7 @@
 #
 # We poke every running keeper with SIGUSR2 to re-check its CARP role *now*
 # rather than waiting for its ~30s poll. Each keeper independently checks its
-# own vhid, so only the one that actually became master reacts (immediate ARP
+# own vhid, so only one whose role changed reacts (a new master with an immediate ARP
 # nudge + early lease renew); the others see no change. Signalling all of them
 # is simpler and more robust than mapping the event's vhid to a keeper here,
 # and CARP transitions are rare. The keeper's own poll remains the fallback if

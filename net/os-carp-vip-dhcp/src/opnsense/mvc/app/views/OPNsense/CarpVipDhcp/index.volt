@@ -28,16 +28,16 @@
     // data-advanced="true") also needs advanced mode on, gated on the toggle state exactly
     // as core does, so the script follows the form's basic/advanced choice by itself.
     function cvdToggleConditionalFields() {
-        let advancedOn = $("#DialogKeeper [id^='show_advanced_']").hasClass("fa-toggle-on");
+        const advancedOn = $("#DialogKeeper [id^='show_advanced_']").hasClass("fa-toggle-on");
         function toggleRow(id, show) {
-            let row = $("#keeper\\." + id).closest("tr");
+            const row = $("#keeper\\." + id).closest("tr");
             row.toggle(show && (advancedOn || row.attr("data-advanced") !== "true"));
         }
 
         // Backup egress needs "Own default route by CARP role" on observe/enforce; its
         // sub-fields need the feature enabled, and the prefix list needs the prefixes form.
-        let defaultRouteModeOn = $("#keeper\\.defaultRouteMode").val() !== "off";
-        let backupEgressOn = defaultRouteModeOn && $("#keeper\\.backupEgress").is(":checked");
+        const defaultRouteModeOn = $("#keeper\\.defaultRouteMode").val() !== "off";
+        const backupEgressOn = defaultRouteModeOn && $("#keeper\\.backupEgress").is(":checked");
         toggleRow("backupEgress", defaultRouteModeOn);
         toggleRow("backupEgressForm", backupEgressOn);
         toggleRow("backupEgressGateway", backupEgressOn);
@@ -60,8 +60,8 @@
         // Re-evaluate when the dialog opens (values are mapped in without firing change),
         // when any trigger field changes, and after the advanced-mode toggle (deferred so
         // it runs once the framework has shown/hidden the advanced rows).
-        let cvdTriggers = "#keeper\\.defaultRouteMode, #keeper\\.backupEgress, "
-            + "#keeper\\.backupEgressForm, #keeper\\.arpNudgeInterval";
+        const cvdTriggers = "#keeper\\.defaultRouteMode, #keeper\\.backupEgress, "
+            + "#keeper\\.backupEgressForm";
         $("#DialogKeeper").on("shown.bs.modal", function () { setTimeout(cvdToggleConditionalFields, 0); });
         $(cvdTriggers).on("change", cvdToggleConditionalFields);
         $("#DialogKeeper").on("click", "[id^='show_advanced_']", function () {

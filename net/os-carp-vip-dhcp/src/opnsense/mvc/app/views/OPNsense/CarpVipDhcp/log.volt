@@ -36,8 +36,8 @@
                 },
                 formatters: {
                     keeper: function (column, row) {
-                        let keeperLabel = row.keeper || '';
-                        let badge = row.vhid
+                        const keeperLabel = row.keeper || '';
+                        const badge = row.vhid
                             ? ' <span class="badge badge-pill">vhid ' + row.vhid + '</span>'
                             : '';
                         return keeperLabel + badge;
@@ -46,7 +46,7 @@
                         if (!row.level) {
                             return '';
                         }
-                        let cls = {
+                        const cls = {
                             'ERROR': 'label-danger',
                             'CRITICAL': 'label-danger',
                             'WARNING': 'label-warning',
@@ -60,7 +60,7 @@
 
         // Move the level filter (left) and clear-log button (right) into the grid's
         // action bar so they share the search/refresh/columns row (core log.volt pattern).
-        let actionBar = $("#grid-log-header .actionBar");
+        const actionBar = $("#grid-log-header .actionBar");
         $("#level-wrapper").detach().prependTo(actionBar);
         $("#command-wrapper").detach().appendTo(actionBar);
 

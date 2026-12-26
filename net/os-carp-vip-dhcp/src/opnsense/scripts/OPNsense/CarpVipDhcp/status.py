@@ -11,6 +11,7 @@ The heartbeat file is written by the keeper; its format is owned and documented
 by leasekeeper/heartbeat.py. _HEARTBEAT_TOKEN_PARSERS below lists the key=value tokens read
 here; a MISMATCH line is handled apart.
 """
+import enum
 import json
 import os
 import time
@@ -29,7 +30,7 @@ from keeperconf import (
 from leasekeeper.codec import outbound_option_problem
 from leasekeeper.constants import DhcpOptCode, DhcpOptName
 from leasekeeper.identity import fmt_client_id, fmt_send_option, identity_options
-from leasekeeper.ifparse import carp_roles_by_iface
+from leasekeeper.ifparse import CarpRole, carp_roles_by_iface
 from leasekeeper.syscmd import ifconfig, sysctl
 from leasekeeper.util import process_exists, read_pid
 
@@ -45,6 +46,25 @@ ARP_CONFIRM_FLOOR = 90
 # A keeper rewrites its heartbeat about every 30 s, so an older one means a stalled keeper.
 # The health banner and the CARP hook use the same limit.
 HEARTBEAT_STALE_SECS = 600
+
+
+class LeaseState(enum.StrEnum):
+    """What the Status page and the dashboard widget say of a keeper's lease. Both have a text
+    for each; only lease_state() decides which."""
+    STOPPED = "stopped"
+    STALLED = "stalled"
+    CONFIG_ERROR = "config_error"
+    MISMATCH = "mismatch"
+    HELD = "held"
+    OTHER_ADDRESS = "other_address"
+    STANDBY = "standby"
+    NOT_HELD = "not_held"
+
+
+class GatewayReply(enum.StrEnum):
+    """Whether the gateway answers the ARP nudge."""
+    CONFIRMED = "confirmed"
+    MISSING = "missing"
 
 
 def live_pid(path):
@@ -172,6 +192,45 @@ def heartbeat_fields(kid, running, run_dir):
     return {**fields, "stalled": stalled}
 
 
+def lease_state(entry):
+    """The LeaseState of a keeper's status entry: the first that applies. A stopped or stalled
+    keeper's heartbeat is what it said last, not the state now, so those come first."""
+    if not entry["running"]:
+        return LeaseState.STOPPED
+    if entry["stalled"]:
+        return LeaseState.STALLED
+
+    # A configuration error stops all DHCP, on a backup too: never standby.
+    if entry["config_error"]:
+        return LeaseState.CONFIG_ERROR
+    if entry["mismatch"]:
+        return LeaseState.MISMATCH
+    if entry["bound_ip"]:
+        return LeaseState.HELD if entry["bound_ip"] == entry["request"] else LeaseState.OTHER_ADDRESS
+
+    # A CARP backup sends no DHCP and holds no lease until it is promoted, so that is its normal
+    # state, once it has said that it runs. Not holding is a fault anywhere else (master, INIT, a
+    # keeper without CARP, an unknown role).
+    waits_as_backup = entry["carp_state"] == CarpRole.BACKUP and entry["hb_age"] is not None
+    return LeaseState.STANDBY if waits_as_backup else LeaseState.NOT_HELD
+
+
+def gateway_reply(entry):
+    """The GatewayReply of a keeper's status entry, or None when there is nothing to say: no
+    nudge was sent, or the keeper is stopped or stalled and hears no replies. Only a master
+    that holds a lease nudges, so only there is silence a warning."""
+    if not entry["running"] or entry["stalled"]:
+        return None
+    if not entry["arp_nudge_interval"] or entry["nudge_age"] is None:
+        return None
+
+    if entry["arp_confirmed"]:
+        return GatewayReply.CONFIRMED
+    if entry["carp_state"] == CarpRole.MASTER and entry["bound_ip"]:
+        return GatewayReply.MISSING
+    return None
+
+
 def live_carp_roles():
     """Map (interface, vhid) -> live CARP role token (MASTER/BACKUP/INIT) from ifconfig,
     for the status JSON. Shares the CARP-line parser with the keeper (ifparse); the
@@ -268,7 +327,7 @@ def vlan_pcp_value(setting):
 
 def read_keeper_statuses(carp_roles, descriptions_by_device, keeper_conf=KEEPER_CONF, run_dir=RUN_DIR):
     """One status entry per keeper.conf line: config, process, CARP role and
-    heartbeat fields, plus the derived arp_confirmed freshness flag. keeper_conf /
+    heartbeat fields, plus what the pages show of them (lease_state, gateway_reply). keeper_conf /
     run_dir default to the production paths and are parameters so a caller (a
     test) can point them at a fixture directory without mutating module state."""
     keepers = []
@@ -306,6 +365,8 @@ def read_keeper_statuses(carp_roles, descriptions_by_device, keeper_conf=KEEPER_
         age = entry.get("arp_reply_age")
         entry["arp_confirmed"] = (
             age is not None and age <= max(ARP_CONFIRM_FLOOR, arp_nudge_interval * ARP_CONFIRM_NUDGE_INTERVALS))
+        entry["lease_state"] = lease_state(entry)
+        entry["gateway_reply"] = gateway_reply(entry)
         keepers.append(entry)
     return keepers
 

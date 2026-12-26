@@ -63,9 +63,10 @@ def _run_page_function(name, record, *, constants=(), each=False):
 
 def test_a_mismatch_shows_the_address_the_keeper_got():
     record = status.parse_heartbeat_text(mismatch_line(time.time(), "192.0.2.77", "192.0.2.10"))
-    record.update(running=True, request="192.0.2.10", config_error=False)
+    record.update(running=True, request="192.0.2.10", stalled=False)
 
-    cell = _run_page_function("leaseCell", record)
+    cell = _run_page_function("leaseCell", {**record, "lease_state": status.lease_state(record)},
+                              constants=["leaseLabels"])
 
     assert "mismatch" in cell and "192.0.2.77" in cell
 
@@ -123,6 +124,47 @@ def test_missing_status_data_is_an_error_and_not_an_empty_configuration():
     assert _run_page_function("noKeepersRow", {"keepers": [{}]}) == ""
 
 
+# ---- the whole page ----
+
+def _shown_by_the_page(data):
+    """{element: content} after the page has loaded and got data as its status."""
+    page = _page()
+    script = page[page.index("<script>") + len("<script>"):page.index("</script>")]
+    return json.loads(_run_node("""
+const shown = {};
+const document = {};
+const $ = (what) => ({
+    ready(f) { f(); },
+    on() {},
+    text(t) { shown[what] = String(t); },
+    html(h) { shown[what] = h; },
+});
+const updateServiceControlUI = () => {};
+const setInterval = () => {};
+const ajaxGet = (_url, _data, done) => done(""" + json.dumps(data) + """);
+""" + script + "\nprocess.stdout.write(JSON.stringify(shown));"))
+
+
+def test_the_page_has_a_row_of_ten_cells_for_every_keeper(tmp_path):
+    conf = tmp_path / "keeper.conf"
+    conf.write_text("".join(f"request=192.0.2.{n}|iface=vtnet0|chaddr=00:00:5e:00:01:0{n}|vhid={n}\n" for n in (1, 2)))
+    keepers = status.read_keeper_statuses({}, {}, str(conf), str(tmp_path))
+
+    shown = _shown_by_the_page({"carp_demotion": 0, "vlan_mtag_pcp": 1, "keepers": keepers})
+
+    assert shown["#carp_demotion"] == "0"
+    rows = shown["#keeper_rows"].split("</tr>")[:-1]
+    assert [row.count("<td>") for row in rows] == [10, 10]
+    assert "192.0.2.1" in rows[0] and "192.0.2.2" in rows[1]
+    assert "undefined" not in shown["#keeper_rows"]
+
+
+def test_the_page_shows_failed_diagnostics_instead_of_rows():
+    shown = _shown_by_the_page({"error": "no data"})
+    assert "Could not read the keeper status" in shown["#keeper_rows"]
+    assert shown["#carp_demotion"] == "-"
+
+
 # ---- the dashboard widget says the same as the page ----
 
 # Just enough jQuery for the widget's cell builders: an element with text, class and attributes.
@@ -147,25 +189,51 @@ def _widget_cell(function, record):
                      f"\nprocess.stdout.write(w.{function}({json.dumps(record)}));")
 
 
-@pytest.mark.parametrize("state, page_text, widget_text", [
-    ({"running": False, "config_error": True}, "not held", "stopped"),   # the page has a Service column
-    ({"config_error": True, "mismatch": True}, "configuration error", "configuration error"),
-    ({"config_error": True, "carp_state": "BACKUP"}, "configuration error", "configuration error"),
-    ({"mismatch": True, "mismatch_got": "192.0.2.77"}, "mismatch", "mismatch"),
-    ({"bound_ip": "192.0.2.10"}, "held", "held"),
-    ({"bound_ip": "192.0.2.10", "stalled": True}, "stalled", "stalled"),
-    ({"carp_state": "BACKUP", "stalled": True}, "stalled", "stalled"),
-    ({"carp_state": "BACKUP", "stalled": True, "hb_age": None}, "stalled", "stalled"),
-    ({"carp_state": "BACKUP"}, "standby", "standby"),
-    ({"carp_state": "BACKUP", "hb_age": None}, "not held", "not held"),   # it has said nothing yet
-    ({"carp_state": "MASTER"}, "not held", "not held"),
-])
-def test_the_widget_and_the_page_judge_a_keeper_alike(state, page_text, widget_text):
-    record = {"running": True, "request": "192.0.2.10", "stalled": False, "hb_age": 5, **state}
-    page_cell, widget_cell = _run_page_function("leaseCell", record), _widget_cell("_leaseSpan", record)
-    for cell, text in ((page_cell, page_text), (widget_cell, widget_text)):
-        shown = re.sub(r"<[^>]*>", "", cell)
-        assert shown.split(":")[0] == text
+def _judged(record):
+    """The record with what status.py makes of it, as in the JSON."""
+    return {**record, "lease_state": status.lease_state(record), "gateway_reply": status.gateway_reply(record)}
+
+
+# (text, class) of each state on the page and in the widget. The page has a Service column that says
+# "stopped", and shows the address of a lease that is not the VIP's.
+_LEASE_LOOKS = {
+    "stopped": (("not held", "label-default"), ("stopped", "text-danger")),
+    "stalled": (("stalled", "label-danger"), ("stalled", "text-danger")),
+    "config_error": (("configuration error", "label-danger"), ("configuration error", "text-danger")),
+    "mismatch": (("mismatch: 192.0.2.77", "label-warning"), ("mismatch", "text-danger")),
+    "held": (("held", "label-success"), ("held", "text-success")),
+    "other_address": (("192.0.2.88", "label-warning"), ("not held", "text-warning")),
+    "standby": (("standby", "label-default"), ("standby", "text-muted")),
+    "not_held": (("not held", "label-warning"), ("not held", "text-warning")),
+}
+
+
+def _look(cell):
+    """(text, first class that gives a colour)"""
+    return re.sub(r"<[^>]*>", "", cell), re.findall(r"\b(?:label|text)-\w+", cell)[0]
+
+
+def _lease_looks(state):
+    record = {"lease_state": state, "mismatch_got": "192.0.2.77", "bound_ip": "192.0.2.88"}
+    return (_look(_run_page_function("leaseCell", record, constants=["leaseLabels"])),
+            _look(_widget_cell("_leaseSpan", record)))
+
+
+def test_every_lease_state_has_its_text_and_colour_on_the_page_and_in_the_widget():
+    assert set(_LEASE_LOOKS) == set(status.LeaseState)
+    assert {state: _lease_looks(state) for state in _LEASE_LOOKS} == _LEASE_LOOKS
+
+
+def test_a_state_from_a_newer_status_py_looks_like_not_held():
+    # A page kept open over an upgrade.
+    assert _lease_looks("a newer state") == _LEASE_LOOKS["not_held"]
+
+
+def test_the_page_and_the_widget_leave_the_judgement_to_status_py():
+    # The same rule in two languages comes apart: the pages look up the state, and only status.py makes it.
+    widget = _read(os.path.join(_WIDGETS, "CarpVipDhcp.js"))
+    for source in (_function(_page(), "leaseCell"), widget):
+        assert not re.search(r"\bk\.(?:stalled|config_error|mismatch|running|hb_age|arp_confirmed)\b", source)
 
 
 @pytest.mark.parametrize("stalled, answered, mark", [
@@ -175,10 +243,11 @@ def test_the_widget_and_the_page_judge_a_keeper_alike(state, page_text, widget_t
     (True, False, None),
 ])
 def test_a_stalled_keeper_says_nothing_of_the_gateway(stalled, answered, mark):
-    record = {"running": True, "request": "192.0.2.10", "bound_ip": "192.0.2.10", "carp_state": "MASTER",
-              "arp_nudge_interval": 900, "nudge_age": 700, "arp_reply_age": 700,
-              "arp_confirmed": answered, "stalled": stalled}
-    for cell in (_run_page_function("nudgeCell", record), _widget_cell("_arpReplyGlyph", record)):
+    record = _judged({"running": True, "request": "192.0.2.10", "bound_ip": "192.0.2.10", "carp_state": "MASTER",
+                      "config_error": False, "mismatch": False, "hb_age": 5,
+                      "arp_nudge_interval": 900, "nudge_age": 700, "arp_reply_age": 700,
+                      "arp_confirmed": answered, "stalled": stalled})
+    for cell in (_run_page_function("nudgeCell", record), _widget_cell("_gatewayReplyGlyph", record)):
         assert re.findall(r"fa-(?:check|exclamation)", cell) == ([mark] if mark else [])
 
 
@@ -189,7 +258,7 @@ def test_the_page_and_the_widget_read_only_fields_status_py_writes(tmp_path, pat
     conf.write_text("request=192.0.2.10|iface=vtnet0|chaddr=00:00:5e:00:01:01|vhid=1\n")
     written = status.read_keeper_statuses({}, {}, str(conf), str(tmp_path))[0]
     read = set(re.findall(r"\bk\.(\w+)", _read(path)))
-    assert len(read) > 8
+    assert len(read) > 5
     assert not read - set(written)
 
 

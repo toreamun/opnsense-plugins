@@ -1,7 +1,7 @@
 #!/bin/sh
 # Ask a running keeper (by request address) to send an ARP nudge right now.
-# Sends SIGUSR1 to the daemon; the keeper services it within a second. Emits a
-# one-line JSON status for the Diagnostics API.
+# Sends SIGUSR1 to the daemon, which nudges when it next waits: at once, or after the DHCP
+# exchange it is in. Emits a one-line JSON status for the Diagnostics API.
 #
 # The argument is mapped to the keeper's filesystem-safe id by the one shell
 # mapping (keeperconf.sh, as rc.d does), so whatever we receive can only ever form

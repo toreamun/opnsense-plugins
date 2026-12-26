@@ -2,7 +2,7 @@
 #
 # One-line installer / updater for a toreamun/opnsense-plugins plugin on OPNsense.
 #
-# Resolves the LATEST signed release (no version to hard-code), verifies its
+# Takes the release GitHub marks as latest (no version to hard-code), verifies its
 # maintainer signature, and installs the plugin. Run as root on the OPNsense box:
 #
 #   fetch -o - https://raw.githubusercontent.com/toreamun/opnsense-plugins/main/install.sh | sh
@@ -14,7 +14,7 @@
 # onto the new code.
 #
 # Pick a specific plugin (default: os-carp-vip-dhcp) and/or release (default:
-# latest). The release is a tag like v1.3.5; "latest" means the newest signed one:
+# latest). The release is a tag like v1.3.5; "latest" is the one GitHub marks so:
 #   fetch -o - .../install.sh | sh -s -- <plugin-name> [release-tag]
 #   fetch -o - .../install.sh | sh -s -- os-carp-vip-dhcp v1.3.5   # pin a release
 #

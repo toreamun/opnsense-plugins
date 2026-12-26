@@ -3,7 +3,7 @@
 # never a build. Sourced by the CARP syshook and the rc.d service. POSIX sh; the
 # netgraph text it reads is the format vmac.py parses (captured on FreeBSD 15).
 #
-# The keeper builds and tears down the graph on every role tick. These guards cover
+# The keeper brings the graph in line with its role on every role tick. These guards cover
 # what the keeper cannot, and decide from netgraph alone, never from keeper.conf:
 #   - the CARP syshook: on any state but MASTER, remove what of ours is on the event's
 #     interface, so a keeper that is dead, stopped or gone cannot leave it on a backup;
@@ -169,6 +169,13 @@ carpvipdhcp_vmac_carp_event()
     return 0
 }
 
+# _carpvipdhcp_vmac_node_names <names>: the names of ours in a space-separated list, one per
+# line and each once.
+_carpvipdhcp_vmac_node_names()
+{
+    printf '%s\n' "$1" | tr ' ' '\n' | grep '^vmac_[A-Za-z0-9_-]*$' | sort -u
+}
+
 # carpvipdhcp_vmac_stop_rule: the rc.d stop guard (all keepers). Remove everything of
 # ours: every vmac_* patch node, and what of ours is on the hooks of every ether node
 # that has a hook in use (the list says how many; one with none holds nothing of ours,
@@ -207,10 +214,10 @@ carpvipdhcp_vmac_stop_rule()
         fi
         sleep 1
     done
-    for _vm_n in $(printf '%s\n' "${_vm_candidates}" | tr ' ' '\n' | grep '^vmac_[A-Za-z0-9_-]*$' | sort -u); do
+    for _vm_n in $(_carpvipdhcp_vmac_node_names "${_vm_candidates}"); do
         _carpvipdhcp_vmac_remove_and_record "${_vm_n}" "keeper stop"
     done
-    for _vm_n in $(printf '%s\n' "${_vm_fallback_nodes}" | tr ' ' '\n' | grep '^vmac_[A-Za-z0-9_-]*$' | sort -u); do
+    for _vm_n in $(_carpvipdhcp_vmac_node_names "${_vm_fallback_nodes}"); do
         _carpvipdhcp_vmac_scan "${_vm_n}"
         _carpvipdhcp_vmac_is_clean && continue
         if [ -n "${_vm_ids}" ]; then

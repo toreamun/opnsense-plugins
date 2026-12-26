@@ -44,7 +44,7 @@
         if (k.hb_age === null || k.hb_age === undefined) {
             return '<span class="text-muted">-</span>';
         }
-        let cls = k.stalled ? ' class="text-danger"' : '';
+        const cls = k.stalled ? ' class="text-danger"' : '';
         return '<span' + cls + '>' + fmtAge(k.hb_age) + '</span>';
     }
 
@@ -53,8 +53,8 @@
             return '';
         }
         // Match Interfaces > Overview: green pill when MASTER, default grey otherwise.
-        let style = (k.carp_state === 'MASTER') ? ' style="background-color: green;"' : '';
-        let title = k.carp_state ? ' title="' + k.carp_state + '"' : '';
+        const style = (k.carp_state === 'MASTER') ? ' style="background-color: green;"' : '';
+        const title = k.carp_state ? ' title="' + k.carp_state + '"' : '';
         return ' <span class="badge badge-pill"' + style + title + '>vhid ' + k.vhid + '</span>';
     }
 
@@ -68,7 +68,7 @@
         if (!state) {
             return '<span class="text-muted">-</span>';
         }
-        let iconClass = {
+        const iconClass = {
             'MASTER': 'fa fa-play fa-fw text-success',
             'BACKUP': 'fa fa-play fa-fw text-muted',
             'INIT': 'fa fa-play fa-fw text-warning'
@@ -82,51 +82,48 @@
                 + "{{ lang._('Accepts a changed DHCP address and rewrites the CARP VIP to match') }}"
                 + '">' + "{{ lang._('follow') }}" + '</span>';
         }
-        let failoverSuffix = (k.lease_policy === 'failover')
+        const failoverSuffix = (k.lease_policy === 'failover')
             ? ' + ' + "{{ lang._('fail over') }}" : '';
         return '<span class="label label-default" title="'
             + "{{ lang._('Enforces the fixed reservation; a different address raises a mismatch') }}"
             + '">' + "{{ lang._('enforce') }}" + failoverSuffix + '</span>';
     }
 
+    // How each lease state of status.py (LeaseState) looks. The Service column says that a
+    // keeper is stopped, so its lease is only "not held", without a colour.
+    const leaseLabels = {
+        'stopped': {look: 'label-default', text: "{{ lang._('not held') }}"},
+        'stalled': {
+            look: 'label-danger',
+            text: "{{ lang._('stalled') }}",
+            tip: "{{ lang._('The keeper has written no heartbeat for a long time; its last state is not shown.') }}"
+        },
+        'config_error': {
+            look: 'label-danger',
+            text: "{{ lang._('configuration error') }}",
+            tip: "{{ lang._('The keeper sends no DHCP until its settings are fixed; its log says why.') }}"
+        },
+        'mismatch': {look: 'label-warning', text: "{{ lang._('mismatch') }}"},
+        'held': {look: 'label-success', text: "{{ lang._('held') }}"},
+        'other_address': {look: 'label-warning', text: ''},
+        'standby': {
+            look: 'label-default',
+            text: "{{ lang._('standby') }}",
+            tip: "{{ lang._('A CARP backup sends no DHCP; it takes over the lease when promoted') }}"
+        },
+        'not_held': {look: 'label-warning', text: "{{ lang._('not held') }}"}
+    };
+
     function leaseCell(k) {
-        // A stopped keeper's heartbeat file is left over from its last run, so its
-        // bound/mismatch values are stale: show it neutral (the Running column
-        // already flags it), like the dashboard widget does.
-        if (k.running !== true) {
-            return '<span class="label label-default">' + "{{ lang._('not held') }}" + '</span>';
+        const label = leaseLabels[k.lease_state] || leaseLabels['not_held'];
+        const title = label.tip ? ' title="' + label.tip + '"' : '';
+        let text = label.text;
+        if (k.lease_state === 'mismatch') {
+            text += ': ' + orDash(k.mismatch_got);
+        } else if (k.lease_state === 'other_address') {
+            text = k.bound_ip;
         }
-        // A stalled keeper's last word is not the state now.
-        if (k.stalled) {
-            return '<span class="label label-danger" title="'
-                + "{{ lang._('The keeper has written no heartbeat for a long time; its last state is not shown.') }}"
-                + '">' + "{{ lang._('stalled') }}" + '</span>';
-        }
-        // A configuration error stops all DHCP; the keeper's log says why.
-        if (k.config_error === true) {
-            return '<span class="label label-danger" title="'
-                + "{{ lang._('The keeper sends no DHCP until its settings are fixed; its log says why.') }}"
-                + '">' + "{{ lang._('configuration error') }}" + '</span>';
-        }
-        if (k.mismatch === true) {
-            return '<span class="label label-warning">'
-                + "{{ lang._('mismatch') }}" + ': ' + orDash(k.mismatch_got) + '</span>';
-        }
-        if (k.bound_ip && k.bound_ip === k.request) {
-            return '<span class="label label-success">' + "{{ lang._('held') }}" + '</span>';
-        }
-        if (k.bound_ip) {
-            return '<span class="label label-warning">' + orDash(k.bound_ip) + '</span>';
-        }
-        // A CARP backup sends no DHCP and holds no lease of its own until it is
-        // promoted, so that is its normal state, once it has said that it runs. Not holding
-        // is a fault anywhere else (master, INIT, a keeper without CARP).
-        if (k.carp_state === 'BACKUP' && k.hb_age !== null) {
-            return '<span class="label label-default" title="'
-                + "{{ lang._('A CARP backup sends no DHCP; it takes over the lease when promoted') }}"
-                + '">' + "{{ lang._('standby') }}" + '</span>';
-        }
-        return '<span class="label label-warning">' + "{{ lang._('not held') }}" + '</span>';
+        return '<span class="label ' + label.look + '"' + title + '>' + text + '</span>';
     }
 
     function leaseTimeCell(k) {
@@ -135,10 +132,10 @@
         }
         let cell = k.lease_seconds + ' s';
         if (k.t1) {
-            let timingSourceText = (k.timing_source === 'server')
+            const timingSourceText = (k.timing_source === 'server')
                 ? "{{ lang._('from server (opt 58/59)') }}"
                 : "{{ lang._('derived 0.5/0.875') }}";
-            let tip = "{{ lang._('Renew T1') }}: " + k.t1 + ' s, '
+            const tip = "{{ lang._('Renew T1') }}: " + k.t1 + ' s, '
                 + "{{ lang._('rebind T2') }}: " + k.t2 + ' s — ' + timingSourceText;
             cell += ' <i class="fa fa-info-circle text-muted" title="' + tip + '"></i>';
         }
@@ -149,33 +146,29 @@
         if (!k.arp_nudge_interval) {
             return '<span class="text-muted">' + "{{ lang._('off') }}" + '</span>';
         }
-        let tip = "{{ lang._('every') }}" + ' ' + k.arp_nudge_interval + ' s'
+        const tip = "{{ lang._('every') }}" + ' ' + k.arp_nudge_interval + ' s'
             + (k.nudge_gateway ? ' → ' + k.nudge_gateway : ' (' + "{{ lang._('gateway unknown') }}" + ')');
         let cell;
-        if (k.nudge_age == null) {
+        if (k.nudge_age === null) {
             // Enabled but never sent: expected on a CARP backup, suspicious on a
             // bound master (no gateway known, or the daemon predates the setting).
-            let labelClass = (k.carp_state === 'MASTER' && k.bound_ip) ? 'label-warning' : 'label-default';
+            const labelClass = (k.carp_state === 'MASTER' && k.bound_ip) ? 'label-warning' : 'label-default';
             cell = '<span class="label ' + labelClass + '" title="' + tip + '">'
                 + "{{ lang._('never') }}" + '</span>';
         } else {
             cell = '<span title="' + tip + '">' + fmtAge(k.nudge_age) + '</span>';
         }
-        // Reachability (only once nudged): a check when the gateway replied (age in
-        // the tooltip); on a bound master whose replies have gone stale, a warning
-        // that the gateway may be dropping the nudge. A stalled keeper hears no replies.
-        if (k.nudge_age != null && !k.stalled) {
-            if (k.arp_confirmed === true) {
-                cell += ' <span class="text-success" title="'
-                    + "{{ lang._('Gateway confirmed reachable — last ARP reply') }}"
-                    + ' ' + fmtAge(k.arp_reply_age)
-                    + '"><i class="fa fa-check fa-fw"></i></span>';
-            } else if (k.carp_state === 'MASTER' && k.bound_ip) {
-                cell += ' <span class="text-warning" title="'
-                    + "{{ lang._('No recent ARP reply from the gateway — it may be dropping the nudge') }}"
-                    + '"><i class="fa fa-exclamation-triangle fa-fw"></i>'
-                    + "{{ lang._('no reply') }}" + '</span>';
-            }
+        // The gateway may be dropping the nudge when it does not answer (status.py, gateway_reply).
+        if (k.gateway_reply === 'confirmed') {
+            cell += ' <span class="text-success" title="'
+                + "{{ lang._('Gateway confirmed reachable — last ARP reply') }}"
+                + ' ' + fmtAge(k.arp_reply_age)
+                + '"><i class="fa fa-check fa-fw"></i></span>';
+        } else if (k.gateway_reply === 'missing') {
+            cell += ' <span class="text-warning" title="'
+                + "{{ lang._('No recent ARP reply from the gateway — it may be dropping the nudge') }}"
+                + '"><i class="fa fa-exclamation-triangle fa-fw"></i>'
+                + "{{ lang._('no reply') }}" + '</span>';
         }
         if (k.running === true && k.carp_state === 'MASTER') {
             cell += ' <button class="btn btn-xs btn-default nudge_now" data-request="' + k.request
@@ -190,7 +183,7 @@
         if (!k.vlan_pcp) {
             return '';
         }
-        let tip = "{{ lang._('802.1p priority on everything the keeper sends. On an interface that is not a VLAN, frames carry a priority tag with VLAN ID 0.') }}";
+        const tip = "{{ lang._('802.1p priority on everything the keeper sends. On an interface that is not a VLAN, frames carry a priority tag with VLAN ID 0.') }}";
         let line = '<br><small class="text-muted" title="' + tip + '">'
             + "{{ lang._('VLAN priority') }}" + ': ' + k.vlan_pcp + '</small>';
         let warning = null;
@@ -235,8 +228,8 @@
         if (k.vmac_egress !== true) {
             return '';
         }
-        let line = '<br><small class="text-muted">' + "{{ lang._('sends from the lease MAC') }}" + ': ';
-        let state = k.vmac_state;
+        const line = '<br><small class="text-muted">' + "{{ lang._('sends from the lease MAC') }}" + ': ';
+        const state = k.vmac_state;
         if (k.running !== true) {
             return line + "{{ lang._('keeper not running') }}" + '</small>';
         }
@@ -260,7 +253,7 @@
         if (state === 'unknown') {
             return line + "{{ lang._('CARP role unknown') }}" + '</small>';
         }
-        let why = vmacReasons[k.vmac_reason] || orDash(k.vmac_reason);
+        const why = vmacReasons[k.vmac_reason] || orDash(k.vmac_reason);
         return line + '</small><small class="text-warning" title="' + why + '">'
             + '<i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>'
             + state + ': ' + why + '</small>';
@@ -310,7 +303,7 @@
     // '' when the keeper was asked to nudge, otherwise why it could not be. The nudge itself
     // shows in the nudge age.
     function nudgeFailureText(data) {
-        let status = data ? data.status : 'failed';
+        const status = data ? data.status : 'failed';
         if (status === 'ok') {
             return '';
         }
@@ -327,7 +320,7 @@
             );
 
             let rows = noKeepersRow(data);
-            let keepers = rows === '' ? data.keepers : [];
+            const keepers = Array.isArray(data.keepers) ? data.keepers : [];
             keepers.forEach(function (k) {
                 rows += '<tr>'
                     + '<td>' + orDash(k.request) + vhidBadge(k) + '</td>'
@@ -350,10 +343,10 @@
     }
 
     $(document).on('click', '.nudge_now', function () {
-        let btn = $(this);
+        const btn = $(this);
         btn.prop('disabled', true);
         ajaxCall('/api/carpvipdhcp/diagnostics/nudge/' + btn.data('request'), {}, function (data) {
-            let failure = nudgeFailureText(data);
+            const failure = nudgeFailureText(data);
             if (failure !== '') {
                 BootstrapDialog.show({
                     type: BootstrapDialog.TYPE_WARNING,
@@ -361,8 +354,8 @@
                     message: failure
                 });
             }
-            // The nudge age refreshes on the next heartbeat write (<= 30 s);
-            // poll a little sooner for quicker feedback.
+            // A keeper that waits, as it mostly does, nudges within a second or so and then writes
+            // the new nudge age. After a DHCP exchange a later refresh shows it.
             setTimeout(refreshStatus, 2000);
             btn.prop('disabled', false);
         });

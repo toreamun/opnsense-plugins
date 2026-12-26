@@ -1225,11 +1225,15 @@ and that no address has slipped in. It cannot check that the text is still true.
 
 - **Seen**: the heartbeat file outlives a stop. After a restart where the new keeper could not
   start its capture, the Status page and the widget would show the lease of the run before as
-  held, for up to ten minutes. A backup that never got going was shown as standby for good.
+  held, for up to ten minutes. A backup that never got going was shown as standby for good. And
+  the gateway of a keeper that was stopped could be shown as reachable.
 - **Shows**: a reader of the file must know when the keeper started, and what no heartbeat means.
 - **Did**: from 1.21.0, not released yet, the banner and `status.py` both compare the heartbeat with
-  the start. The page and the widget show what `status.py` says instead of judging by age.
-- **Where**: `status.py:heartbeat_fields`, `CarpVipDhcpStatus.php:heartbeatProblem`;
+  the start. `status.py` alone judges the lease and the gateway, and the page and the widget show
+  its answer. Each used to judge by itself, and they differed: a backup with another address than
+  the VIP's was a warning on the page and standby in the widget.
+- **Where**: `status.py:heartbeat_fields`, `lease_state` and `gateway_reply`,
+  `CarpVipDhcpStatus.php:heartbeatProblem`;
   `test_status.py`, `test_status_page.py`, `test_status_banner.php`.
 - **Certainty**: read in the source and shown in tests, not seen on a node.
 - **Open**: the release of the fix. When a keeper crashes and `daemon(8)` starts it again, the start
@@ -1240,7 +1244,8 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Seen**: 1.18.4 to 1.19.3 carried the FreeBSD version of the machine that built them. On
   OPNsense 26.1 (FreeBSD 14) `pkg add` refused 1.19.3. `install.sh` forces the installation and
   was not affected. `pkg upgrade` stops the keepers before the new files are there; `install.sh`
-  leaves them running until the end.
+  leaves them running until the end. Up to 1.21.0-rc.3 an uninstall left the folder `leasekeeper`
+  behind with Python's bytecode in it.
 
   On OPNsense 26.1.11, going back from 1.20.0 to 1.19.3 with `pkg add -f` crashes `pkg` 2.3.1 (in
   `backup_file_if_needed`, `libpkg/pkg_add.c`). The files are then of one version and the package
@@ -1253,7 +1258,8 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Did**: it does not any more (1.20.0). `install.sh` stops before it changes anything if Python
   is too old for the latest release (a pinned one is not checked). The notes of 1.20.0 tell how to
   go back on 26.1: remove the package and the plugin's two folders first.
-- **Where**: `Makefile`, `install.sh`; `test_install_script.py`.
+- **Where**: `Makefile`, `install.sh`, `+PRE_DEINSTALL.post`; `test_install_script.py`,
+  `test_package_scripts.py`.
 - **Certainty**: measured, with a backtrace of the crash. The upgrades between versions were
   compared by their lists of files; 1.19.3 to 1.20.0 was also run.
 - **Open**: `install.sh` could remove files of the package that no package owns before it installs.

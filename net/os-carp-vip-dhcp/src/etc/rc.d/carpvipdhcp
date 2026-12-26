@@ -124,19 +124,23 @@ _keeper_child_pids()
     pgrep -U 0 -f "python3.*OPNsense/CarpVipDhcp/lease[-_]keeper.py" 2>/dev/null
 }
 
-# List the daemon(8) supervisors by the title that start gives them, or by the command
-# line of one that has not launched its keeper yet. One that waits to respawn its keeper
-# has no child to find it by, and a pidfile can be lost or be old.
+# How a supervisor of ours begins in the process list, up to the keeper's id: the title that
+# start gives it, or the command line of one that has not launched its keeper yet. In step
+# with the daemon(8) call in carpvipdhcp_start.
+supervisor_pattern="^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-"
+
+# List the daemon(8) supervisors. One that waits to respawn its keeper has no child to find
+# it by, and a pidfile can be lost or be old.
 _supervisor_pids()
 {
-    pgrep -U 0 -f "^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-" 2>/dev/null
+    pgrep -U 0 -f "${supervisor_pattern}" 2>/dev/null
 }
 
 # List the supervisor and the keeper with the id $1, also when a pidfile is lost: the
 # supervisor by its title or its -t, the keeper by its --pidfile.
 _keeper_pids()
 {
-    pgrep -U 0 -f "^(daemon: |[^ ]*/daemon -f -r -R 5 -P [^ ]+ -t )${name}-$1([[]| |$)|^[^ ]*python3[^ ]* [^ ]*/lease[-_]keeper[.]py .*/${name}-$1[.]child[.]pid( |$)" 2>/dev/null
+    pgrep -U 0 -f "${supervisor_pattern}$1([[]| |$)|^[^ ]*python3[^ ]* [^ ]*/lease[-_]keeper[.]py .*/${name}-$1[.]child[.]pid( |$)" 2>/dev/null
 }
 
 # True unless no process of the keeper with the id $1 runs: pgrep exits 1 for no match, and

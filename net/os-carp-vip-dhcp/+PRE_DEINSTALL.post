@@ -5,7 +5,8 @@
 if [ -x /usr/local/etc/rc.d/carpvipdhcp ]; then
     /usr/local/etc/rc.d/carpvipdhcp stop || true
 fi
-# Remove the Python bytecode cache BEFORE pkg deletes the scripts, so pkg can
-# then remove the now-empty script directory cleanly. The daemon is stopped
-# above, so nothing recreates it.
-rm -rf /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/__pycache__
+# Remove the Python bytecode caches BEFORE pkg deletes the scripts, so pkg can
+# then remove the now-empty script directories cleanly. The keepers are stopped
+# above, so they do not write them again.
+rm -rf /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/__pycache__ \
+       /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/__pycache__

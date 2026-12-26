@@ -180,6 +180,22 @@ def test_clear_log_truncates_the_current_file_and_removes_rotations(tmp_path):
     assert (tmp_path / "carpvipdhcp-1_2_3_4.log").read_text() == ""
 
 
+@pytest.mark.skipif(shutil.which("sh") is None and os.environ.get("CI") != "true",
+                    reason="no POSIX sh (dev box); clear_log.sh is checked under CI")
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write every file")
+def test_a_log_that_cannot_be_cleared_does_not_stop_the_others(tmp_path):
+    locked, other = tmp_path / "carpvipdhcp-1_2_3_4.log", tmp_path / "carpvipdhcp-5_6_7_8.log"
+    for log in (locked, other):
+        log.write_text("current\n")
+    locked.chmod(0o444)
+    (tmp_path / "carpvipdhcp-5_6_7_8.log.1").write_text("rotated\n")
+
+    subprocess.run(["sh", _CLEAR_LOG_SH], env={**os.environ, "CARPVIPDHCP_LOG_DIR": str(tmp_path)}, check=True)
+
+    assert other.read_text() == ""
+    assert sorted(p.name for p in tmp_path.iterdir()) == [locked.name, other.name]
+
+
 def _read(path):
     with open(path, encoding="utf-8") as f:
         return f.read()

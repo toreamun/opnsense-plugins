@@ -1,9 +1,8 @@
-# os-carp-vip-dhcp: remove generated files that pkg does not track, so an
-# uninstall leaves no trace. Runs AFTER the packaged files are deleted. The
-# rendered config, heartbeats and follow-state are all recreated on a reinstall.
-# Per-keeper logs are kept for post-mortem (remove them by hand). The script
-# directory + its __pycache__ are handled in +PRE_DEINSTALL so pkg removes the
-# empty directory itself.
+# os-carp-vip-dhcp: remove generated files that pkg does not track. Runs AFTER the
+# packaged files are deleted. The rendered config, heartbeats and follow-state are all
+# recreated on a reinstall. Per-keeper logs are kept for post-mortem (remove them by hand).
+# The script directories + their __pycache__ are handled in +PRE_DEINSTALL so pkg removes
+# the empty directories itself.
 #
 # The source-MAC rewrite: +PRE_DEINSTALL's rc.d stop already removes every
 # node of ours; this is the backstop, after the plugin's scripts (and its CARP hook)
@@ -59,6 +58,7 @@ if /sbin/kldstat -q -m ng_patch 2>/dev/null; then
     done
 fi
 rm -rf /usr/local/etc/carpvipdhcp
-rm -f /var/run/carpvipdhcp-*.hb /var/run/carpvipdhcp-follow-* \
+# .hb.tmp: left by a keeper that was killed while it wrote its heartbeat.
+rm -f /var/run/carpvipdhcp-*.hb /var/run/carpvipdhcp-*.hb.tmp /var/run/carpvipdhcp-follow-* \
       /var/run/carpvipdhcp-follow_update.lock /var/run/carpvipdhcp-vmac.* \
       /var/run/carpvipdhcp-notice.state

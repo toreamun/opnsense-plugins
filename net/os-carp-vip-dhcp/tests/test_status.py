@@ -220,6 +220,57 @@ def test_read_keepers_arp_confirmed_fresh_and_stale(tmp_path):
     assert by_ip["100.64.4.9"]["arp_confirmed"] is False
 
 
+_HOLDS = {"running": True, "stalled": False, "config_error": False, "mismatch": False, "hb_age": 5,
+          "request": "192.0.2.10", "bound_ip": "192.0.2.10", "carp_state": "MASTER"}
+
+
+@pytest.mark.parametrize("changes, state", [
+    ({}, "held"),
+    ({"carp_state": "BACKUP"}, "held"),
+    ({"running": False, "stalled": True, "config_error": True, "mismatch": True}, "stopped"),
+    ({"stalled": True, "config_error": True, "mismatch": True}, "stalled"),     # its last word is not the state now
+    ({"config_error": True, "mismatch": True, "carp_state": "BACKUP"}, "config_error"),
+    ({"mismatch": True}, "mismatch"),
+    ({"bound_ip": "192.0.2.77"}, "other_address"),
+    ({"bound_ip": None, "carp_state": "BACKUP"}, "standby"),
+    ({"bound_ip": None, "carp_state": "BACKUP", "hb_age": None}, "not_held"),   # it has said nothing yet
+    ({"bound_ip": None}, "not_held"),
+    ({"bound_ip": None, "carp_state": "INIT"}, "not_held"),
+    ({"bound_ip": None, "carp_state": None}, "not_held"),
+])
+def test_the_lease_state_is_the_first_that_applies(changes, state):
+    assert status.lease_state({**_HOLDS, **changes}) == state
+
+
+@pytest.mark.parametrize("changes, reply", [
+    ({}, "missing"),
+    ({"arp_confirmed": True}, "confirmed"),
+    ({"arp_confirmed": True, "carp_state": "BACKUP"}, "confirmed"),
+    ({"carp_state": "BACKUP"}, None),                             # it sends no nudge now
+    ({"bound_ip": None}, None),
+    ({"nudge_age": None}, None),
+    ({"arp_nudge_interval": 0, "arp_confirmed": True}, None),
+    ({"stalled": True, "arp_confirmed": True}, None),             # a stalled keeper hears no replies
+    ({"running": False, "arp_confirmed": True}, None),            # nor does a stopped one
+])
+def test_what_is_known_of_the_gateways_reply(changes, reply):
+    record = {**_HOLDS, "arp_nudge_interval": 120, "nudge_age": 10, "arp_confirmed": False, **changes}
+    assert status.gateway_reply(record) == reply
+
+
+@pytest.mark.parametrize("pid, judged", [(4242, ("held", "confirmed")), (None, ("stopped", None))])
+def test_a_keepers_entry_carries_both_judgements(tmp_path, monkeypatch, pid, judged):
+    monkeypatch.setattr(status, "live_pid", lambda path: pid)
+    now = int(time.time())
+    conf = tmp_path / "keeper.conf"
+    conf.write_text("request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|vhid=254|arpnudge=240\n")
+    _write_hb(tmp_path / "carpvipdhcp-100_64_4_7.hb", 5, now)
+
+    entry = status.read_keeper_statuses({}, {}, keeper_conf=str(conf), run_dir=str(tmp_path))[0]
+
+    assert (entry["lease_state"], entry["gateway_reply"]) == judged
+
+
 def test_the_same_vhid_on_two_interfaces_keeps_each_interfaces_role(tmp_path, monkeypatch):
     # OPNsense asks for a unique vhid per interface only. With one lookup by vhid, both
     # keepers showed the role of whichever interface ifconfig listed last.

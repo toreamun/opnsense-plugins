@@ -1,8 +1,7 @@
 # os-carp-vip-dhcp: clean (re)start after install/upgrade.
 # pkg upgrade has run the old version's stop (+PRE_DEINSTALL) by now; pkg add -f has not,
 # and its keepers still run the old code. The restart here covers both, and sweeps any
-# stray daemons. On a fresh install there is no keeper config yet, so this is a
-# no-op ("no config").
+# stray daemons. On a fresh install no keeper is configured yet, so it starts none.
 #
 # Re-render keeper.conf BEFORE the restart, and ONLY restart if the render
 # succeeds. pkg only drops the new files; it does not re-run the template, so on

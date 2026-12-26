@@ -1095,10 +1095,11 @@ and that no address has slipped in. It cannot check that the text is still true.
 ### A WAN that gets its own address can lose the VIP
 
 - **Seen**: bench, 25 and 26 December 2026. The WAN interface was a DHCP client too, and had no
-  address of its own until OPNsense's client got one. Our keeper was stopped. On 26.1 the VIP went
-  away in the same moment as the WAN got its address, was back after 0.8 seconds, and the node was
-  master again after four. On 26.7, with CARP switched off (`net.inet.carp.allow=0`), it went away in
-  the same way and did not come back when CARP was switched on again 47 seconds later.
+  address of its own until OPNsense's client got one. Our keeper was stopped. The VIP went away
+  in the same moment as the WAN got its address, was back after 0.8 seconds on 26.1 and 0.6 on 26.7,
+  and the node was master again after four. On 26.7, with CARP switched off
+  (`net.inet.carp.allow=0`), it went away in the same way and did not come back when CARP was switched
+  on again 47 seconds later.
 - **Shows**: OPNsense's `dhclient-script` sets the address with `ifconfig <if> inet <address>`,
   without `alias`. That replaces the first address on the interface, which is the VIP when the WAN
   has none of its own. `rc.newwanip` then sets the virtual IPs up again, but

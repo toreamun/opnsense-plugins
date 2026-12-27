@@ -248,8 +248,7 @@ class DefaultRouteReconciler:
     lock because nothing else in the keeper mutates routes."""
 
     def __init__(self, mode: "str | DefaultRouteMode" = DefaultRouteMode.OFF, *,
-                 unreadable_role_strike_limit=UNREADABLE_ROLE_STRIKE_LIMIT,
-                 liveness_probe=None):
+                 unreadable_role_strike_limit=UNREADABLE_ROLE_STRIKE_LIMIT):
         # The keeper passes an already-coerced DefaultRouteMode; a plain string (a
         # test, a direct caller) is coerced here too, treating any unrecognised value
         # as inert OFF (never guess an active mode). Set-once: exposed read-only via `mode`.
@@ -260,15 +259,6 @@ class DefaultRouteReconciler:
 
         # Fail-closed-on-unreadable-role decision (strikes + warn-once); see _on_unreadable_role.
         self._unreadable_role = UnreadableRoleStrikes(unreadable_role_strike_limit)
-
-        # liveness_probe: optional callable() -> bool|None gating the INSTALL side
-        # (the split-brain guard). None (no callable) or a None result means "no
-        # opinion" and never blocks; only an explicit False blocks. It must be
-        # debounced by the caller -- a single transient miss must not read False,
-        # or a healthy master would flap its default. (The gate itself is an open
-        # follow-up, docs/single-ip-wan-carp.md "Still open"; the keeper passes none.)
-        self._liveness_probe = liveness_probe
-        self._liveness_fail_log = RateLimit(RECONCILE_LOG_INTERVAL)
 
         # Last (want, gateway) we logged, so a steady desired state is confirmed
         # once at INFO then repeats at DEBUG (see pick_log / UNSET).
@@ -339,14 +329,6 @@ class DefaultRouteReconciler:
 
         want_default = (master is True) and holds_lease
 
-        blocked = want_default and self._liveness_blocks()
-        if blocked:
-            # Master with a lease but liveness is explicitly not confirmed
-            # (possible split-brain / dead WAN with a stale lease): do not keep a
-            # default we may be unable to honour. Fall through to the withdraw arm,
-            # tagged so the log says why (not a plain CARP role loss).
-            want_default = False
-
         fib_gateway = self._read_fib_default_gateway()
 
         # Confirm the desired state once per change at INFO, then quietly at DEBUG:
@@ -364,7 +346,7 @@ class DefaultRouteReconciler:
             else:
                 self._install(changed, gateway, replacing=fib_gateway)
         else:
-            reason = self._no_default_reason(blocked, master, holds_lease, bound)
+            reason = self._no_default_reason(holds_lease, bound)
 
             # A route-get failure (for any reason) also reads as None here, so we
             # skip the withdraw. Treating an unreadable table as "absent" is a
@@ -394,19 +376,15 @@ class DefaultRouteReconciler:
             self._resync_gate.request()
 
     @staticmethod
-    def _no_default_reason(liveness_blocked, master, has_usable_lease, bound):
+    def _no_default_reason(has_usable_lease, bound):
         """Why the desired state is 'no default' -- the informative half of the
-        backup/no-lease/liveness heartbeat and of a withdraw."""
-        if liveness_blocked:
-            return "liveness not confirmed (possible split-brain / dead WAN)"
+        backup/no-lease heartbeat and of a withdraw."""
         if not has_usable_lease:
             # `bound` separates a genuinely absent lease from a held lease whose ACK
             # carried no usable option-3 gateway: both yield no default, but the log
             # must not tell an operator holding a lease that there is none.
             return "lease has no usable gateway" if bound else "no lease held"
-        if master is not True:
-            return "CARP backup"
-        return "not owned"
+        return "CARP backup"
 
     def _confirm_default_owned(self, changed, gateway):
         """Steady-state master heartbeat: the FIB default already matches the lease
@@ -419,7 +397,7 @@ class DefaultRouteReconciler:
 
     def _confirm_no_default(self, changed, reason):
         """Steady-state no-default heartbeat: there is correctly no default to
-        hold (backup / no lease / liveness-gated)."""
+        hold (backup / no lease)."""
         if self._mode == DefaultRouteMode.OBSERVE:
             pick_log(changed, self._steady_log)("[observe] no default held (%s) -- as wanted", reason)
         else:
@@ -444,19 +422,6 @@ class DefaultRouteReconciler:
             LOG.warning("CARP role unreadable for %d checks -- failing closed on "
                         "the default", self._unreadable_role.strikes)
         self._withdraw(first_time, have, "CARP role unreadable")
-
-    def _liveness_blocks(self):
-        """True only when the liveness probe is present and returns an explicit
-        False. A missing probe or a None result never blocks."""
-        if self._liveness_probe is None:
-            return False
-        try:
-            return self._liveness_probe() is False
-        except Exception:  # pylint: disable=broad-exception-caught
-            # A broken liveness probe must not block routing, nor break unseen.
-            self._liveness_fail_log.emit(LOG.warning, "liveness probe failed -- not blocking the default route",
-                                         exc_info=True)
-            return False
 
     # ---- FIB operations (idempotent, error-tolerant, main-loop only) ----
 

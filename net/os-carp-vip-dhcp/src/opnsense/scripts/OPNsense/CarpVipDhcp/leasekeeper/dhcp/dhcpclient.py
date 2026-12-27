@@ -276,13 +276,6 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.acquired_by = Phase.DORA
         return True
 
-    def dora(self, request_ip=None):
-        """Acquire a lease via the DHCP DORA handshake: the SELECTING phase
-        (DISCOVER until an OFFER arrives) then the REQUESTING phase (REQUEST
-        the offer until the ACK lands). Returns True once BOUND, False on
-        failure/NAK."""
-        return self._discover_and_request(request_ip)
-
     def rediscover(self, may_change_address, until):
         """Ask for a new lease with DISCOVER while the old one is still held: some lines
         answer that and no renewal. The binding changes only when an ACK is adopted, so an
@@ -292,12 +285,12 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         over, as its ACK would be refused. until: see HeldLease."""
         held = HeldLease(until, may_change_address)
         with self.exchange.secs_kept():
-            return self._discover_and_request(self.binding.yiaddr, held)
+            return self.dora(self.binding.yiaddr, held)
 
-    def _discover_and_request(self, request_ip, held=None):
-        """One exchange of its own (xid, secs): DISCOVER, then the REQUEST for the OFFER.
-        `held` (a HeldLease) when a lease is still held, else None. The OFFER is no lease
-        and never touches the binding: a set yiaddr reads as bound."""
+    def dora(self, request_ip=None, held=None):
+        """Acquire a lease in one exchange of its own (xid, secs): DISCOVER, then the REQUEST
+        for the OFFER. True once bound. `held` (a HeldLease) when a lease is still held, else
+        None. The OFFER is no lease and never touches the binding: a set yiaddr reads as bound."""
         self.exchange.begin()
         offer = self._discover(request_ip, held)
         if offer is None:

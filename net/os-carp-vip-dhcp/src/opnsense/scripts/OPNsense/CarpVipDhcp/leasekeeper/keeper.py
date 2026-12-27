@@ -29,7 +29,6 @@ from .constants import (
     ExitCode,
     Phase,
 )
-from .dhcp.capture import Capture
 from .dhcp.capture_bpf import BpfCapture
 from .dhcp.codec import request_options_report
 from .dhcp.dhcpclient import DhcpClient, DhcpHooks
@@ -129,7 +128,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # It serves the frames sent to the CARP vMAC alone, on a NIC that drops those: the
         # ARP replies (to the nudge and to a renewal's question) and the ACK to a RENEW
         # sent to the server itself. So it holds with the nudge off too.
-        self._capture: Capture = BpfCapture(
+        self._capture = BpfCapture(
             iface, bool(arp_listen_promisc), self._on_dhcp_reply, self._on_arp_reply, vlan_pcp)
 
         # ARP nudge component: owns the pacing and reachability state; the
@@ -194,10 +193,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # the IPv4 default route as a function of (CARP role, lease-held, lease
         # gateway) -- off/observe/enforce, where off and observe never touch the
         # FIB. Driven from the main loop only, on the CARP-role cadence
-        # (_reconcile_routes). liveness_probe is left unset for now: the
-        # split-brain install-gate is a deliberate follow-up that needs a
-        # debounced carrier signal (a single transient ifconfig miss must not
-        # flap the default); see docs/single-ip-wan-carp.md.
+        # (_reconcile_routes).
         # Coerce the mode once and hand the same value to both reconcilers so an
         # unrecognised mode string warns once, not twice.
         mode = DefaultRouteMode.coerce(default_route_mode)
@@ -566,10 +562,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         is passed through so the nudge does not spawn a second ifconfig; other
         callers omit it and the nudge probes on its own."""
         yiaddr, gateway = self._dhcp.binding.yiaddr, self._nudge_target()
-        if master is UNSET:
-            self._nudge.maybe_nudge(yiaddr, gateway, force=force)
-        else:
-            self._nudge.maybe_nudge(yiaddr, gateway, force=force, master=master)
+        self._nudge.maybe_nudge(yiaddr, gateway, force=force, master=master)
 
     # ---- operator/signal API (signal handlers set a flag only -- see the
     # SignalFlags invariant for why that rule is load-bearing; the

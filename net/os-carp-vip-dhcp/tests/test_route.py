@@ -309,48 +309,6 @@ def test_unreadable_warning_deferred_until_a_default_is_present(lk, monkeypatch,
     assert fake.gw is None              # withdrawn
 
 
-# ---- liveness gate (split-brain guard) ----
-
-def test_liveness_false_blocks_install(lk, monkeypatch):
-    rec, fake = _rec(lk, monkeypatch, "enforce", liveness_probe=lambda: False)
-    rec.reconcile(True, True, GW)
-    assert fake.gw is None
-    assert RouteCommand.ADD not in fake.verbs
-
-
-def test_liveness_false_withdraws_existing(lk, monkeypatch):
-    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW, liveness_probe=lambda: False)
-    rec.reconcile(True, True, GW)
-    assert fake.gw is None            # dead-WAN master stops advertising
-
-
-def test_liveness_none_does_not_block(lk, monkeypatch):
-    rec, fake = _rec(lk, monkeypatch, "enforce", liveness_probe=lambda: None)
-    rec.reconcile(True, True, GW)
-    assert fake.gw == GW
-
-
-def test_liveness_exception_does_not_block(lk, monkeypatch):
-    def boom():
-        raise RuntimeError("probe broke")
-    rec, fake = _rec(lk, monkeypatch, "enforce", liveness_probe=boom)
-    rec.reconcile(True, True, GW)
-    assert fake.gw == GW              # a broken probe must not block routing
-
-
-def test_a_broken_liveness_probe_is_logged_with_its_traceback(lk, monkeypatch, caplog):
-    def boom():
-        raise RuntimeError("probe broke")
-    rec, _ = _rec(lk, monkeypatch, "enforce", liveness_probe=boom)
-
-    with caplog.at_level("WARNING", logger="lease-keeper"):
-        rec.reconcile(True, True, GW)
-        rec.reconcile(True, True, GW)          # a second failure inside the window is throttled
-
-    (line,) = [r for r in caplog.records if "liveness probe failed" in r.getMessage()]
-    assert line.exc_info
-
-
 # ---- get-parsing edge cases ----
 
 def test_empty_table_reads_as_no_default(lk, monkeypatch):
@@ -523,16 +481,6 @@ def test_reconcile_heartbeat_throttle_cycle(lk, monkeypatch, caplog):
         rec.reconcile(False, False, None)    # the decision changes -> INFO, re-arm
         rec.reconcile(False, False, None)    # immediate repeat -> suppressed again
     assert _levels_for(caplog, "no default held") == ["INFO"]
-
-
-def test_liveness_withdraw_names_the_reason(lk, monkeypatch, caplog):
-    # a withdraw forced by the liveness gate says so, so the operator does not
-    # misread it as a plain CARP role loss.
-    rec, _ = _rec(lk, monkeypatch, "enforce", initial=GW, liveness_probe=lambda: False)
-    with caplog.at_level("INFO", logger="lease-keeper"):
-        rec.reconcile(True, True, GW)
-    assert any("withdrew default" in r.getMessage() and "liveness not confirmed" in r.getMessage()
-               for r in caplog.records)
 
 
 def test_no_default_reason_no_lease_held(lk, monkeypatch, caplog):

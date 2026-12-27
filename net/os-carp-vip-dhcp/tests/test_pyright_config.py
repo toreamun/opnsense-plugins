@@ -21,7 +21,7 @@ _LEASEKEEPER = "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper"
 
 # The modules on the wire and the cross-language heartbeat format.
 STRICT = [f"{_LEASEKEEPER}/{name}" for name in (
-    "dhcp/capture.py", "dhcp/capture_bpf.py", "dhcp/codec.py", "heartbeat.py", "dhcp/wire.py")]
+    "dhcp/capture_bpf.py", "dhcp/codec.py", "heartbeat.py", "dhcp/wire.py")]
 
 
 def _config():

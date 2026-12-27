@@ -4,23 +4,12 @@
 /*
  * manage_alias.php
  *
- * Reconcile the firewall Host aliases that mirror each keeper's CARP VIP address.
- * For every ENABLED keeper with a non-empty aliasName, ensure a firewall Host
- * alias of that name exists and its content equals the keeper's current carpVip.
+ * For every ENABLED keeper with an aliasName, ensure that a firewall Host alias of that
+ * name exists and holds the keeper's current carpVip, so NAT and rules that point at the
+ * alias follow the address.
  *
- * Point outbound NAT (and any rule that must follow a dynamic address) at the
- * alias: on a follow the plugin updates the alias content and the pf table is
- * refreshed live, so the rules follow without a ruleset reload.
- *
- * Any change (create or content update) is applied with a full `filter reload`,
- * which re-renders the alias definitions from the saved config and is
- * state-preserving. A bare `refresh_aliases` only reloads the last-rendered
- * tables and would leave the pf table stale. The plugin never deletes aliases -
- * they may be referenced elsewhere - so clearing aliasName just leaves a stale
- * alias the operator can remove by hand. A same-named **Host** alias created by
- * hand is ADOPTED (stamped with the plugin marker and kept in sync), so an
- * operator can pre-create the alias and stage NAT/rules that reference it before
- * the keeper first runs; a non-Host alias of that name is left untouched.
+ * The plugin never deletes aliases - they may be referenced elsewhere - so clearing
+ * aliasName just leaves a stale alias the operator can remove by hand.
  *
  * Run standalone (configd action `carpvipdhcp sync_aliases`) so it reads the
  * current on-disk config.
@@ -64,13 +53,10 @@ foreach ($wanted as $name => $ip) {
     if (isset($existing[$name])) {
         $item = $existing[$name];
         if (!SyncedAlias::isOurs((string)$item->description)) {
-            // A same-named alias exists that the plugin did not create. Adopt it
-            // -- stamp the marker and take over its content -- so an operator can
-            // pre-create the alias and stage NAT/rules that reference it before
-            // the keeper first runs (naming it in a keeper takes the right to edit
-            // aliases: SettingsController). Only a Host alias, though: taking over a
-            // Network/URL/port/etc. alias would change its meaning, so those are
-            // left untouched with a warning.
+            // Not made by the plugin: adopt it, so an operator can pre-create the alias and
+            // the NAT/rules that reference it before the keeper first runs (naming it in a
+            // keeper takes the right to edit aliases: SettingsController). Only a Host
+            // alias: taking over another type would change its meaning.
             if ((string)$item->type !== 'host') {
                 ScriptLog::report(LOG_WARNING, sprintf(
                     "alias sync: alias '%s' exists as a '%s' alias (not Host) -- leaving it untouched",
@@ -118,11 +104,9 @@ if ($messages->count() > 0) {
 $mdl->serializeToConfig();
 Config::getInstance()->save();
 
-// Apply via a full filter reload. A bare `refresh_aliases` only reloads the
-// LAST-RENDERED alias tables, so a content change written here would not reach
-// pf (the table would keep the old address). `filter reload` re-renders the
-// alias definitions from the saved config and is state-preserving, so
-// established connections are not dropped.
+// A full filter reload renders the alias definitions from the saved config, and is
+// state-preserving. A bare `refresh_aliases` only reloads the LAST-RENDERED tables, so pf
+// would keep the old address.
 // OK says that the reload ran; when pf refuses the rules, core keeps the old ones and
 // raises a notice of its own.
 $answer = trim((string)(new Backend())->configdRun('filter reload'));

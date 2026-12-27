@@ -26,23 +26,19 @@ namespace OPNsense\CarpVipDhcp;
 
 /**
  * The save-time requirements of "Send from the lease MAC while master" (vmacEgress,
- * experimental, #131). The keeper refuses most of the same things at run time, with
- * the reason on the Status page (leasekeeper/host/vmac.py); this catches them when a
- * keeper is saved. Plain data in and out, so it is tested without the framework
- * (tests/php/test_vmac_egress_rules.php); CarpVipDhcp::performValidation gathers the
- * data.
+ * experimental, #131). The keeper refuses most of the same things at run time
+ * (leasekeeper/host/vmac.py). Plain data in and out, so it is tested without the framework
+ * (tests/php/test_vmac_egress_rules.php); CarpVipDhcp::performValidation gathers the data.
  *
- * Only what is being saved is judged: a keeper with the option on when it changed,
- * and another keeper on the same device when its VIP changed or it was switched on
- * (the message then sits on its own VIP field, where its dialog shows it). Switching a keeper off is not a
- * change to judge (it must always be possible); switching it on is. A keeper's own
- * refusal sits on the option's field when the save changed the option, else on the
- * field the save did change: the option's row is advanced-only, and a message on a
- * hidden row would not be seen. The other keepers count enabled
- * or not, like the model's other cross-keeper invariants. A requirement broken later
- * outside this model (a WAN switched to DHCP, a CARP VIP added on Interfaces: Virtual
- * IPs) does not block saving an unrelated keeper; the keeper's run-time checks cover
- * a DHCP WAN and another keeper on the interface.
+ * Only what is being saved is judged: a keeper with the option on when it changed, and
+ * another keeper on the same device when its VIP changed or it was switched on (the message
+ * then sits on its own VIP field, where its dialog shows it). Switching a keeper off must
+ * always be possible. A keeper's own refusal sits on the option's field only when the save
+ * changed the option, else on the field it did change: the option's row is advanced-only,
+ * and a message on a hidden row would not be seen. The other keepers count enabled or not,
+ * like the model's other cross-keeper invariants. A requirement broken later outside this
+ * model (a WAN switched to DHCP, a CARP VIP added on Interfaces: Virtual IPs) does not block
+ * saving an unrelated keeper; the keeper's run-time checks cover these.
  */
 class VmacEgressRules
 {

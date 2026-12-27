@@ -28,8 +28,8 @@ use OPNsense\Base\ApiControllerBase;
 use OPNsense\Core\Backend;
 
 /**
- * Diagnostics API: expose the keeper's runtime state (pid, current lease,
- * heartbeat freshness and recent log lines) parsed by a root configd script.
+ * Diagnostics API: the keepers' runtime state and log, parsed by root configd scripts, and
+ * the actions of the Status and Log pages.
  */
 class DiagnosticsController extends ApiControllerBase
 {
@@ -60,9 +60,7 @@ class DiagnosticsController extends ApiControllerBase
         if (!is_array($records)) {
             $records = [];
         }
-        // Filter by severity threshold ("this level and above"), so choosing
-        // INFO hides DEBUG but still shows WARNING/ERROR. Empty = show everything
-        // (including DEBUG). The log page defaults its selector to INFO.
+        // A severity threshold ("this level and above"); empty shows everything.
         $level = $this->request->getPost('level', 'striptags', '');
         $levelFilter = null;
         if (!empty($level)) {
@@ -72,10 +70,8 @@ class DiagnosticsController extends ApiControllerBase
                 return ($ranks[$record['level'] ?? ''] ?? 0) >= $min;
             };
         }
-        // No default sort key: searchRecordsetBase only ever sorts ascending on
-        // its default, which would show the log oldest-first until the user
-        // clicks a header. Passing null keeps logparse.py's newest-first order on
-        // the first load; a header click still sorts either way.
+        // No default sort key (null): searchRecordsetBase sorts only ascending on it, oldest
+        // first. This keeps logparse.py's newest-first order until a header is clicked.
         return $this->searchRecordsetBase(
             $records,
             ['timestamp', 'keeper', 'vhid', 'level', 'message'],
@@ -100,8 +96,6 @@ class DiagnosticsController extends ApiControllerBase
 
     /**
      * Ask a keeper to send an immediate ARP nudge (POST-only, state-changing).
-     * Useful when troubleshooting a suspected stale gateway ARP entry: the
-     * daemon fires within a second and the result shows up in the log page.
      * @param string $requestIp the keeper's request address (IPv4)
      * @return array<string, mixed>
      */
@@ -110,9 +104,7 @@ class DiagnosticsController extends ApiControllerBase
         if (!$this->request->isPost()) {
             return ['status' => 'failed'];
         }
-        // A keeper is named by its IPv4 request address (same validation as the model
-        // and follow_update.php); the shell script re-sanitizes to [A-Za-z0-9_]
-        // as a second line of defence.
+        // nudge_now.sh maps the address to [A-Za-z0-9_] as a second line of defence.
         if (filter_var((string)$requestIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
             return ['status' => 'invalid'];
         }

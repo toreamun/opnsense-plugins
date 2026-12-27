@@ -10,33 +10,18 @@
                     <Required>Y</Required>
                 </enabled>
 
-                <!--
-                    Reference an existing CARP VirtualIP (value = the VIP address).
-                    Interface (physical device), VHID->chaddr (00:00:5e:00:01:VHID)
-                    and request-IP are derived from it when the config is rendered.
-                -->
+                <!-- The VIP's address; the template derives the interface, VHID, chaddr and request IP from it. -->
                 <carpVip type="VirtualIPField">
                     <Type>carp</Type>
                     <Required>Y</Required>
                     <ValidationMessage>Select a CARP virtual IP.</ValidationMessage>
                 </carpVip>
 
-                <!-- DHCP client MAC. Blank (default) = the derived CARP virtual MAC, which HA
-                     needs; override only when the ISP reservation is bound to a specific
-                     different MAC that cannot be changed. See the field help. -->
                 <chaddrOverride type="MacAddressField">
                     <Required>N</Required>
                 </chaddrOverride>
 
-                <!--
-                    What the keeper does with the address the server gives (like the
-                    interface's IPv4 Configuration Type). follow (default): a different
-                    address rewrites the CARP VIP to match, so the VIP stays online on a
-                    dynamic line. enforce: a fixed reservation; a different address
-                    raises a mismatch. failover: enforce, and demote this node (hand the
-                    VIP to the peer) when it stops holding the lease. The template turns
-                    it into the keeper.conf follow / demote keys.
-                -->
+                <!-- The template turns this into the follow and demote keys of keeper.conf. -->
                 <leasePolicy type="OptionField">
                     <Required>Y</Required>
                     <Default>follow</Default>
@@ -47,24 +32,12 @@
                     </OptionValues>
                 </leasePolicy>
 
-                <!--
-                    Optional: name of a firewall Host alias the plugin creates and
-                    keeps set to this VIP's current address. Point outbound NAT (and
-                    any rules that must follow a dynamic address) at it. Empty = off.
-                -->
                 <aliasName type="TextField">
                     <Mask>/^([a-zA-Z][a-zA-Z0-9_]{0,30})?$/u</Mask>
                     <ValidationMessage>Alias name must start with a letter and contain only letters, digits and underscore (max 31).</ValidationMessage>
                     <Required>N</Required>
                 </aliasName>
 
-                <!--
-                    Interval for broadcasting an ARP request from (VIP, chaddr) for
-                    the upstream gateway, keeping its ARP entry for the VIP fresh.
-                    Needed when the gateway ignores gratuitous ARP and never re-ARPs
-                    an expired entry; see the README's "ARP nudge" section. Only
-                    sent while CARP master. 0 = off.
-                -->
                 <arpNudgeInterval type="IntegerField">
                     <Default>120</Default>
                     <MinimumValue>0</MinimumValue>
@@ -73,29 +46,12 @@
                     <Required>N</Required>
                 </arpNudgeInterval>
 
-                <!--
-                    Fallback: put the capture socket in promiscuous mode so the
-                    gateway's unicast ARP replies and the server's unicast ACK
-                    to a RENEW are seen on NICs that drop frames for non-primary unicast MACs. Off by default (the
-                    CARP master already accepts the VIP MAC, so the reply normally
-                    arrives without it). Only enable if the status page shows the
-                    nudge is never confirmed; it makes the daemon see all segment
-                    traffic.
-                -->
                 <arpListenPromisc type="BooleanField">
                     <Default>0</Default>
                 </arpListenPromisc>
 
-                <!--
-                    The DHCP client identifier (option 61). default: hardware type 1 +
-                    the client MAC (the CARP virtual MAC, or chaddrOverride), what
-                    FreeBSD dhclient sends on a stock WAN, so moving from a normal WAN
-                    on the virtual MAC keeps the identity the ISP already knows. none:
-                    no option 61. options: the dhcp-client-identifier line in Send
-                    Options. A keeper from an older version gets its value from
-                    the old fields when the model loads it (CarpVipDhcp.php, init), so
-                    this default only applies to new keepers.
-                -->
+                <!-- The default only applies to new keepers: one from an older version gets its value from
+                     the old fields when the model loads it (CarpVipDhcp.php, init). -->
                 <clientIdentifier type="OptionField">
                     <Required>Y</Required>
                     <Default>default</Default>
@@ -106,14 +62,8 @@
                     </OptionValues>
                 </clientIdentifier>
 
-                <!--
-                    A lease shorter than this (seconds, the server's own lease time) is
-                    temporary and ignored: it never moves the VIP or becomes the VIP's
-                    lease. A cable modem hands out such a stop-gap lease (192.168.100.x,
-                    tens of seconds) while it starts. 0 turns it off. A missing value
-                    (a config from before model 1.4.1) renders empty and the daemon's
-                    default applies.
-                -->
+                <!-- A missing value (a config from before model 1.4.1) renders empty and the daemon's
+                     default applies. -->
                 <minLeaseTime type="IntegerField">
                     <Default>60</Default>
                     <MinimumValue>0</MinimumValue>
@@ -122,21 +72,14 @@
                     <Required>N</Required>
                 </minLeaseTime>
 
-                <!-- Optional DHCP option 12 (hostname). Empty = not sent. The mask forbids
-                     a pipe so the rendered keeper.conf line stays parseable. -->
+                <!-- The mask forbids a pipe so the rendered keeper.conf line stays parseable. -->
                 <hostname type="TextField">
                     <Mask>/^[A-Za-z0-9.-]{0,63}$/u</Mask>
                     <ValidationMessage>Hostname: letters, digits, dot and dash only (max 63).</ValidationMessage>
                     <Required>N</Required>
                 </hostname>
 
-                <!--
-                    802.1p priority (PCP) on every frame the keeper sends (DHCP and ARP
-                    nudge), set on its bpf descriptor. Same field and values as the
-                    interface's DHCP client "Use VLAN priority" (core NetworkInterface
-                    dhcpvlanprio). Blank = Disabled; 0 also leaves the priority to the
-                    VLAN device.
-                -->
+                <!-- Same field and values as core's NetworkInterface dhcpvlanprio. -->
                 <vlanPriority type="OptionField">
                     <Required>N</Required>
                     <BlankDesc>Disabled</BlankDesc>
@@ -152,13 +95,8 @@
                     </OptionValues>
                 </vlanPriority>
 
-                <!--
-                    Extra DHCP options to send and to request, in the syntax of the
-                    interface page (one per line: "name value" / "name"). Validated and
-                    turned into bytes by DhcpOptions (CarpVipDhcp.php); the derived
-                    *Encoded fields are what the template writes to keeper.conf
-                    ("code:hex,..." / "code,..."), set on every save.
-                -->
+                <!-- DhcpOptions (CarpVipDhcp.php) validates the texts and, on every save, sets the derived
+                     *Encoded fields the template writes to keeper.conf ("code:hex,..." / "code,..."). -->
                 <sendOptions type="TextField">
                     <Required>N</Required>
                 </sendOptions>
@@ -174,16 +112,6 @@
                     <Required>N</Required>
                 </requestOptionsEncoded>
 
-                <!--
-                    Own the IPv4 WAN default route as a function of CARP role and
-                    lease: the CARP-master node that holds this keeper's lease
-                    keeps 0.0.0.0/0 via the lease gateway; every other state has
-                    none, so a node advertises a default only while it can route
-                    one (via os-frr redistribute kernel; works without FRR too).
-                    off (default): inert. observe: log what it would do, no FIB
-                    write. enforce: actually install/withdraw. Only ONE keeper
-                    (the WAN VIP) may enforce. See the README.
-                -->
                 <defaultRouteMode type="OptionField">
                     <Required>N</Required>
                     <Default>off</Default>
@@ -194,15 +122,6 @@
                     </OptionValues>
                 </defaultRouteMode>
 
-                <!--
-                    Backup egress: while this node is the CARP backup (and so holds
-                    no WAN default), route its OWN internet traffic to the master.
-                    Needs defaultRouteMode observe/enforce. Route form defaults to the
-                    /1-split (leak-safe, never collides with enforce). Gateway is a
-                    stable next hop (a CARP VIP or a fallback-WAN gateway); leave blank
-                    to derive the peer from a point-to-point /30/31 interface. See the
-                    backup-egress docs.
-                -->
                 <backupEgress type="BooleanField">
                     <Default>0</Default>
                 </backupEgress>
@@ -214,13 +133,8 @@
                         <prefixes>Specific prefixes</prefixes>
                     </OptionValues>
                 </backupEgressForm>
-                <!--
-                    Gateway and prefixes are NetworkField and the interface is an
-                    InterfaceField (proper OPNsense inputs: an address field, a tokenized
-                    IPv4 CIDR list, and an interface dropdown). None can contain the pipe or
-                    a line break, so the rendered keeper.conf line stays a single parseable
-                    record; the template resolves the interface to its device name.
-                -->
+                <!-- None of these field types can hold a pipe or a line break, so the rendered keeper.conf
+                     line stays parseable. The template resolves the interface to its device name. -->
                 <backupEgressGateway type="NetworkField">
                     <AddressFamily>ipv4</AddressFamily>
                     <NetMaskAllowed>N</NetMaskAllowed>
@@ -240,16 +154,9 @@
                     <Required>N</Required>
                 </backupEgressPrefixes>
 
-                <!--
-                    Experimental, default off (#131). While this node is the CARP master
-                    of the keeper's VIP, every frame the WAN interface sends leaves from
-                    the keeper's lease MAC (the CARP virtual MAC), rewritten in the kernel
-                    by netgraph (leasekeeper/host/vmac.py); a backup sends from its own MAC.
-                    For ISPs that only forward traffic from the MAC the lease is bound
-                    to. The save checks the requirements (performValidation in
-                    CarpVipDhcp.php); the keeper checks them again at run time. A config
-                    from before model 1.5.0 fills in the default.
-                -->
+                <!-- Experimental (#131). The save checks the requirements (performValidation in
+                     CarpVipDhcp.php), and the keeper checks them again at run time
+                     (leasekeeper/host/vmac.py). -->
                 <vmacEgress type="BooleanField">
                     <Default>0</Default>
                 </vmacEgress>

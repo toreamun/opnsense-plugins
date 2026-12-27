@@ -32,12 +32,10 @@ use OPNsense\System\AbstractStatus;
 use OPNsense\System\SystemStatusCode;
 
 /**
- * Raise a dashboard banner when a CARP-VIP DHCP lease keeper stops holding its
- * lease. Pull-based: core polls collectStatus(); the banner clears by itself
- * once every keeper is healthy again. The keeper daemon needs no changes -- we
- * read the heartbeat files it already writes (the same signals the CARP
- * service-status hook uses), plus a grace period so a reboot or a keeper
- * restart does not flash a false alarm.
+ * Raise a dashboard banner when a CARP-VIP DHCP lease keeper stops holding its lease, from
+ * the heartbeat files that the CARP service-status hook reads too. Core polls
+ * collectStatus(), so the banner clears by itself once every keeper is healthy again. A
+ * grace period keeps a reboot or a keeper restart from flashing a false alarm.
  */
 class CarpVipDhcpStatus extends AbstractStatus
 {
@@ -189,10 +187,8 @@ class CarpVipDhcpStatus extends AbstractStatus
             if ($line === '' || $line[0] === '#') {
                 continue;
             }
-            // keeper.conf is one keeper per line, pipe-separated key=value fields
-            // in no fixed order (see the template and keeperconf.py). A line with no
-            // request (or an empty one) is skipped, matching read_keeper_records and
-            // the rc.d reader.
+            // A line with no request (or an empty one) is skipped, as read_keeper_records
+            // (keeperconf.py) and the rc.d reader do.
             $record = [];
             foreach (explode('|', $line) as $field) {
                 $parts = explode('=', $field, 2);
@@ -363,8 +359,7 @@ class CarpVipDhcpStatus extends AbstractStatus
             // A new master still has the reply from its last time as master, until the gateway answers.
             return $reason === null ? null : self::maybePassing($reason);
         }
-        // Not holding the requested lease is a fault only on the master (see
-        // heartbeatIsMaster): a passive CARP backup holds no lease of its own.
+        // A fault only on the master (see heartbeatIsMaster).
         // demote_now is the keeper's own verdict: master, and without a lease for longer than
         // an acquire takes. Until then a master with no address is still acquiring. One with
         // another address has followed the ISP, and the VIP must soon have that address too.
@@ -377,12 +372,10 @@ class CarpVipDhcpStatus extends AbstractStatus
     }
 
     /**
-     * Whether the keeper's heartbeat reports it is the CARP master (master=1).
-     * Lease-holding faults (a not-held lease, a gateway that stopped answering ARP)
-     * are judged only on the master: a passive backup transmits no DHCP, nudges
-     * nothing and holds no lease of its own, so those states are its normal, healthy
-     * condition. An absent marker (an older keeper, or before the first CARP probe)
-     * reads as "not confirmed master" and is likewise not faulted.
+     * Whether the heartbeat says that the keeper is the CARP master. Lease and ARP faults are
+     * judged only there: a passive backup sends no DHCP and no nudges and holds no lease of its
+     * own, so those states are normal for it. An absent marker (an older keeper, or before the
+     * first CARP probe) counts as not master.
      */
     private function heartbeatIsMaster(string $heartbeat): bool
     {
@@ -390,25 +383,18 @@ class CarpVipDhcpStatus extends AbstractStatus
     }
 
     /**
-     * The keeper holds its lease -- but if it is also driving ARP nudges and the
-     * gateway, having answered before (arpok>0), has since gone silent for
-     * several nudges (KeeperHealth::arpReplyStaleSecs), the return path is likely blackholed. That is the flagship
-     * failure mode the nudge exists to prevent, and it is otherwise invisible on
-     * the dashboard (CARP still masters, the lease is still held). We ignore
-     * arpok==0 (never seen): freshly acquired, or a NIC that drops the unicast
-     * reply (the promiscuous-listen fallback) -- flagging it would cry wolf.
+     * The keeper holds its lease, but the gateway, having answered before (arpok>0), has been
+     * silent for several nudges (KeeperHealth::arpReplyStaleSecs): the return path is likely
+     * blackholed, which nothing else on the dashboard shows. arpok==0 (never seen) is ignored:
+     * freshly acquired, or a NIC that drops the unicast reply, so it would cry wolf.
      *
-     * Only judged on the CARP master (heartbeat master=1). Only the master nudges,
-     * so on a backup arpok freezes at its last master-era reply; a stale value
-     * there is not a fault (the backup is healthy and failover-ready), and judging
-     * it raised a false banner on every node that had once been master. An absent
-     * master token (an older keeper, or before the first CARP probe) is likewise
-     * treated as "not confirmed master" and not judged.
+     * Only the master nudges, so on a backup arpok freezes at its last reply as master; that
+     * is not a fault.
      */
     private function arpReachabilityReason(string $heartbeat, int $nudgeInterval): ?string
     {
         if (!$this->heartbeatIsMaster($heartbeat)) {
-            return null;   // not the CARP master -> arpok is not a return-path signal here
+            return null;
         }
         if (strpos($heartbeat, ' nudge=') === false) {
             return null;   // ARP nudge not enabled for this keeper -> no signal to judge

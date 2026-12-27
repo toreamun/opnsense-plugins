@@ -93,7 +93,7 @@ def _observe_keeper(lk, tmp_path):
     # _request_follow stubs), plus a known in-flight xid so a peer ACK (different
     # xid) takes the observed path.
     keeper = _follow_keeper(lk, tmp_path)
-    keeper._dhcp.xid = 0x11111111
+    keeper._dhcp.exchange.xid = 0x11111111
     return keeper
 
 
@@ -106,7 +106,7 @@ def test_observed_peer_ack_records_change_and_wakes(lk, tmp_path):
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
     assert keeper._follow_policy._observed_peer_ack is not None
     assert keeper._follow_policy._observed_peer_ack.yiaddr == "100.64.4.60"
-    assert not keeper._dhcp._replies        # no reply for the first-party exchange
+    assert not keeper._dhcp.exchange._replies        # no reply for the first-party exchange
     assert _woken(keeper)       # ...and the maintain-loop sleep is woken at once
 
 
@@ -129,18 +129,18 @@ def test_observed_ignored_when_not_follow(lk):
     keeper = _keeper(lk, follow_enabled=False)
     keeper._dhcp.binding.server_id = "100.64.4.1"
     keeper._dhcp.binding.yiaddr = "100.64.4.7"
-    keeper._dhcp.xid = 0x11111111
+    keeper._dhcp.exchange.xid = 0x11111111
     keeper._on_dhcp_reply(_peer_ack(lk, "100.64.4.60"))
     assert keeper._follow_policy._observed_peer_ack is None
 
 
 def test_own_xid_reply_uses_first_party_path(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
-    keeper._on_dhcp_reply(_dhcp_frame(lk, keeper._dhcp.xid,
+    keeper._on_dhcp_reply(_dhcp_frame(lk, keeper._dhcp.exchange.xid,
                                       [("message-type", lk.ACK), ("server_id", "100.64.4.1"), "end"],
                                       yiaddr="100.64.4.60"))
     assert keeper._follow_policy._observed_peer_ack is None  # not the observed path
-    assert [rx.yiaddr for rx in keeper._dhcp._replies] == ["100.64.4.60"]
+    assert [rx.yiaddr for rx in keeper._dhcp.exchange._replies] == ["100.64.4.60"]
 
 
 def test_observed_latest_wins(lk, tmp_path):
@@ -575,7 +575,7 @@ def test_a_temporary_peer_ack_is_no_observation(lk, tmp_path, minimum, observed)
     # The peer's exchange on our shared chaddr: the modem's lease is not recorded for a
     # follow (0 = rule off: it is, as before).
     keeper = _follow_keeper(lk, tmp_path, min_lease_time=minimum)
-    keeper._dhcp.xid = 0x11111111
+    keeper._dhcp.exchange.xid = 0x11111111
     keeper._on_dhcp_reply(_dhcp_frame(lk, 0x22222222, [
         ("message-type", lk.ACK), ("server_id", "192.168.100.1"), ("lease_time", 30), "end"],
         yiaddr="192.168.100.10"))
@@ -586,7 +586,7 @@ def test_a_temporary_peer_ack_is_no_observation(lk, tmp_path, minimum, observed)
 def test_changed_address_from_the_server_that_last_renewed_is_followed(lk, tmp_path):
     keeper = _follow_keeper(lk, tmp_path)
     dhcp = keeper._dhcp
-    dhcp._send_expecting_reply = lambda *a, **k: None
+    dhcp.exchange.send = lambda *a, **k: None
     dhcp._ensure_capture = lambda: None   # no real capture: its failed start waits in real time
     assert _renewed_by(lk, dhcp, "100.64.4.2")            # the ISP moved the lease to .2
     _renewed_by(lk, dhcp, "100.64.4.2", yiaddr="100.64.4.8")

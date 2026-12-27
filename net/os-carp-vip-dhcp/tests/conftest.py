@@ -278,7 +278,9 @@ def no_jitter(monkeypatch):
 # testing anything. The tests' own scratch attributes have no leading underscore.
 _GUARDED = (("leasekeeper.keeper", "Keeper"), ("leasekeeper.dhcpclient", "DhcpClient"),
             ("leasekeeper.policy", "FollowPolicy"), ("leasekeeper.policy", "ArpNudge"),
-            ("leasekeeper.carp", "RoleWatcher"), ("leasekeeper.renewal", "BoundLeasePass"))
+            ("leasekeeper.carp", "RoleWatcher"),
+            ("leasekeeper.nexthop", "NextHopQuery"),
+            ("leasekeeper.exchange", "Exchange"), ("leasekeeper.renewal", "BoundLeasePass"))
 _ARMED = "_tripwire_armed"
 
 
@@ -331,7 +333,8 @@ def lk():
     # In flatten order (a later module's re-export of an earlier one's name is fine).
     _flatten(ns, [importlib.import_module(f"leasekeeper.{name}") for name in (
         "constants", "util", "wire", "codec", "capture", "capture_bpf", "carp",
-        "lease", "dhcpclient", "heartbeat", "policy", "renewal", "route", "backup_egress", "vmac",
+        "lease", "identity", "nexthop", "exchange", "dhcpclient",
+        "heartbeat", "policy", "renewal", "route", "backup_egress", "vmac",
         "keeper")])
     ns.subprocess = subprocess
     ns.time = time

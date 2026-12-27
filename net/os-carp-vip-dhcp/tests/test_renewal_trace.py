@@ -61,7 +61,7 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
         dhcp.renew = self._phased_renew
         self._rediscover = dhcp.rediscover
         dhcp.rediscover = self._phased_rediscover
-        dhcp._wait_for_dhcp_reply = self._wait
+        dhcp.exchange.wait_for_reply = self._wait
         self.k._capture.send_dhcp = self._send
 
         for name, module in list(sys.modules.items()):   # wherever the pass's code lives

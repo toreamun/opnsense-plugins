@@ -327,7 +327,7 @@ def test_a_same_address_peer_ack_never_changes_the_network(lk, tmp_path):
     # address with another mask is neither recorded nor acted on (a backup corrects
     # its network from its own lease when it is promoted).
     keeper = _net_keeper(lk, tmp_path)
-    keeper._dhcp.xid = 0x11111111
+    keeper._dhcp.exchange.xid = 0x11111111
     keeper._on_dhcp_reply(_peer_ack_net(lk, "100.64.4.7", "255.255.248.0", "100.64.4.1"))
     assert keeper._follow_policy._observed_peer_ack is None and not _woken(keeper)
 

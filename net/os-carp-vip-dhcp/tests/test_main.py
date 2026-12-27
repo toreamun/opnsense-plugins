@@ -12,7 +12,7 @@ import status
 from conftest import CHADDR_STR
 from leasekeeper.codec import outbound_option_problem
 from leasekeeper.constants import ARP_NUDGE_INTERVAL_MIN, MIN_LEASE_TIME_DEFAULT, DhcpOptCode, DhcpOptName, ExitCode
-from leasekeeper.dhcpclient import fmt_client_id, identity_options
+from leasekeeper.identity import fmt_client_id, identity_options
 
 
 def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):
@@ -432,7 +432,7 @@ _AGREEMENT_RECORDS = [
 def _daemon_identity(kwargs):
     """(configuration error or None, option 61 bytes or None) for a keeper the daemon
     built: its own configuration error, else the option check it runs at start
-    (keeper.request_options_report), and the 61 it then sends (as DhcpClient.client_id:
+    (keeper.request_options_report), and the 61 it then sends (as Exchange.client_id:
     the identity field's, else the one in Send Options)."""
     id_opts = identity_options(kwargs["vendor_class"], kwargs["client_id"], kwargs["hostname"],
                                "00:00:5e:00:01:fe")

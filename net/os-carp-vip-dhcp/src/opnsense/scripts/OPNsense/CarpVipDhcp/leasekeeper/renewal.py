@@ -114,11 +114,11 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         binding = self._dhcp.binding
 
         # Maintain: wait until T1, then RENEW; bail early on stop. T1 and T2 are moments
-        # on the lease clock (DhcpClient.deadlines, counted from the REQUEST the lease
+        # on the lease clock (Lease.deadlines, counted from the REQUEST the lease
         # came from); with an unknown age (a backup spell, a binding set directly) they
         # count from now, as before.
-        t1, t2, src = self._dhcp.renewal_times()
-        t1_in, t2_in, _expiry_in = self._dhcp.seconds_to_deadlines()
+        t1, t2, src = self._dhcp.binding.renewal_times()
+        t1_in, t2_in, _expiry_in = self._dhcp.binding.seconds_to_deadlines()
 
         # DEBUG: the plan repeats every cycle for a stable lease (so does a steady "RENEW ok";
         # a change in gateway, prefix, server or server T1/T2, or a REBIND, logs at INFO).
@@ -147,8 +147,8 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         The lease clock is read here, after the T1 wait: a lease adopted during the
         wait (a follow) has a clock of its own. A lease found past its expiry (a
         stalled loop) is dropped without a send: nothing more goes out for it."""
-        t1, t2, _src = self._dhcp.renewal_times()
-        deadlines = self._dhcp.deadlines()
+        t1, t2, _src = self._dhcp.binding.renewal_times()
+        deadlines = self._dhcp.binding.deadlines()
         now = time.monotonic()
         if deadlines is not None and now >= deadlines[2]:
             LOG.error("DHCP lease expired before its renewal began (the loop woke %ds after the "

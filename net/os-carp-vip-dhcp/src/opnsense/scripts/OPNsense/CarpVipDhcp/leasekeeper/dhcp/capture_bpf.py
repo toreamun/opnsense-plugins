@@ -47,7 +47,7 @@ from .codec import (
     encode_ether,
     encode_ipv4_udp,
 )
-from .wire import ArpFrame, BootpFrame, OutboundDhcpMessage, deliver_guarded
+from .wire import ArpFrame, BootpFrame, OutboundDhcpMessage
 
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -270,8 +270,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
 
     def _dispatch(self, frame: bytes) -> None:
         """Decode one captured Ethernet frame and route it by ethertype to the
-        keeper callback (via deliver_guarded, so a handler failure is labelled as
-        such); an 802.1Q priority tag is stripped first (see decode_ether).
+        keeper callback; an 802.1Q priority tag is stripped first (see decode_ether).
         The decoders return None for malformed input, so an exception out of them is
         a bug: the frame is dropped and the error logged with its traceback, throttled."""
         decoded = None
@@ -291,7 +290,14 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
                 LOG.warning, "bpf frame decode error -- dropping this frame: %s", e, exc_info=True)
             return
 
-        deliver_guarded(handler, decoded)
+        if decoded is None:
+            return
+        try:
+            handler(decoded)  # pyright: ignore[reportOptionalCall, reportArgumentType]
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Not a parse error but a bug in the handler: logged with its traceback, and swallowed
+            # so one bad frame cannot kill the capture thread.
+            LOG.warning("frame handler error -- dropping this frame", exc_info=True)
 
     def _write(self, frame: bytes) -> None:
         """Inject one raw Ethernet frame on the interface. Main-thread only (the

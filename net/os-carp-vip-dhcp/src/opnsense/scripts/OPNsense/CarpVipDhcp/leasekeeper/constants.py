@@ -54,6 +54,10 @@ CLIENT_ID_MAC = "mac"
 HTYPE_ETHERNET = 1    # RFC 1700 hardware type, the first byte of a type-1 client-id
 
 
+# The 802.1p priorities (PCP); 0 sets none of its own.
+VLAN_PCP_VALUES = range(8)
+
+
 class DhcpOptCode(IntEnum):
     """DHCP option codes (RFC 2132) for exactly the options the keeper sends or
     reads, plus the two options-field markers (PAD/END). An option is

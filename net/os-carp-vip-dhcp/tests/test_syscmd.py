@@ -287,3 +287,11 @@ def test_the_process_starter_rule_sees_what_it_should():
                 "os.posix_spawn(p, a, e)"]
     others = ["os.getpid()", "subprocess_like = 1", "from os import path", "import os, re"]
     assert [line for line in starters + others if _PROCESS_STARTERS.search(line)] == starters
+
+
+def test_a_route_command_that_fails_is_noted_in_the_debug_log(monkeypatch, caplog):
+    failed = subprocess.CompletedProcess([], 1, stdout="", stderr="route: not in table\n")
+    monkeypatch.setattr(syscmd, "run", lambda cmd: failed)
+    with caplog.at_level("DEBUG", logger="lease-keeper"):
+        assert syscmd.route_command("delete", "default") is failed
+    assert caplog.messages == ["route delete default exit 1: route: not in table"]

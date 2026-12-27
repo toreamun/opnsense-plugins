@@ -6,24 +6,20 @@ dhcpclient. A DHCP option is a (code, value) pair; DhcpOptCode names
 the codes the keeper itself uses.
 """
 import ipaddress
-import logging
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, NamedTuple
 
 from ..constants import (
     DHCP_CLIENT_PORT,
     DHCP_SERVER_PORT,
     ETHER_BROADCAST,
-    LOGGER_NAME,
     OWN_REQUEST_CODES,
     DhcpOptCode,
     MsgType,
     mtype_name,  # pyright: ignore[reportUnknownVariableType]
 )
 
-
-LOG = logging.getLogger(LOGGER_NAME)
 
 # The C0 control characters and DEL: a newline would forge a log line, an escape
 # sequence would drive the terminal that reads the log.
@@ -191,19 +187,3 @@ def build_outbound_options(mtype: MsgType, addresses: Iterable[tuple[int, str | 
     then the addresses this message names."""
     return [(DhcpOptCode.MESSAGE_TYPE, bytes([mtype])), (DhcpOptCode.PARAM_REQ_LIST, bytes(param_req_list)),
             *id_opts, *send_opts, *address_options(addresses)]
-
-
-def deliver_guarded(handler: Callable[[Any], object] | None, frame: ArpFrame | BootpFrame | None) -> None:
-    """Run a keeper frame callback under its own guard: a failure in there is a handler bug, not a
-    parse error, and must neither kill the capture thread nor be mislabelled as malformed input.
-    Lives in this low wire layer, which the capture backend imports, so the backend's imports stay
-    acyclic."""
-    if frame is None:
-        return
-    try:
-        handler(frame)  # pyright: ignore[reportOptionalCall]
-    except Exception:  # pylint: disable=broad-exception-caught
-        # Parse errors never reach here, so this is a handler bug: visible at the default log
-        # view, with a traceback to fix it, and swallowed so one bad frame cannot kill the capture
-        # thread.
-        LOG.warning("frame handler error -- dropping this frame", exc_info=True)

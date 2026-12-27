@@ -74,7 +74,13 @@ import sys
 from logging.handlers import RotatingFileHandler
 
 import keeperconf
-from leasekeeper.constants import LOGGER_NAME, MIN_LEASE_TIME_DEFAULT, MIN_LEASE_TIME_MAX, ExitCode
+from leasekeeper.constants import (
+    LOGGER_NAME,
+    MIN_LEASE_TIME_DEFAULT,
+    MIN_LEASE_TIME_MAX,
+    VLAN_PCP_VALUES,
+    ExitCode,
+)
 from leasekeeper.dhcp.capture_bpf import BpfCapture
 from leasekeeper.host.backup_egress import BackupEgressConfig, BackupEgressForm, BackupEgressReconciler
 from leasekeeper.host.carp import probe_carp_master
@@ -121,9 +127,6 @@ _CONF_FLAG_DESTS = {
     "backupegress": "backup_egress",
     "vmacegress": "vmac_egress",
 }
-
-# The 802.1p priorities (PCP); 0 sets none of its own.
-VLAN_PCP_VALUES = range(8)
 
 # The integer record fields: destination -> (what it is, its valid values or None for
 # any integer, what an invalid value leaves).

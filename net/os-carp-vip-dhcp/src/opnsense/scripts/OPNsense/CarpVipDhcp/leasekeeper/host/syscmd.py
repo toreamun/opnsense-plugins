@@ -97,11 +97,17 @@ def ngctl(*args, stdin=None):
 
 def route_command(command, dest, gateway=None):
     """`route -n <command> -inet <dest> [<gateway>]` (add, change or delete): the CompletedProcess,
-    or None if it could not run. A non-zero exit is the caller's to judge."""
+    or None if it could not run. A non-zero exit (an idempotent no-op or a real failure alike) is
+    only debug-logged: the callers confirm the resulting FIB state instead of guessing from
+    route(8)'s wording. Only _resync_default, whose read-back cannot tell success, checks the
+    exit status."""
     cmd = [ROUTE, _ROUTE_NUMERIC, command, _ROUTE_INET, dest]
     if gateway is not None:
         cmd.append(gateway)
-    return run(cmd)
+    res = run(cmd)
+    if res is not None and res.returncode != 0:
+        LOG.debug("route %s %s exit %d: %s", command, dest, res.returncode, (res.stderr or "").strip())
+    return res
 
 
 def route_get(dest):

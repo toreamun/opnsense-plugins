@@ -13,8 +13,8 @@ from enum import StrEnum
 
 from ..constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
 from ..util import UNSET, RateLimit
-from .route import DefaultRouteMode, RouteCommand, pick_log, run_route
-from .syscmd import iface_ipv4, inet_routes, route_get
+from .route import DefaultRouteMode, RouteCommand, pick_log
+from .syscmd import iface_ipv4, inet_routes, route_command, route_get
 
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -97,11 +97,8 @@ class BackupEgressReconciler:
     Ownership, not shape, decides what it touches: the /1-split is also the classic
     full-tunnel-VPN pair, so a foreign next hop is never overwritten or removed."""
 
-    def __init__(self, mode: "str | DefaultRouteMode" = DefaultRouteMode.OFF, *,
-                 config: "BackupEgressConfig | None" = None):
-        # mode is coerced (as in DefaultRouteReconciler) so an unrecognised value is
-        # inert OFF; the backup set only acts under observe/enforce.
-        self._mode = DefaultRouteMode.coerce(mode)
+    def __init__(self, mode=DefaultRouteMode.OFF, *, config: "BackupEgressConfig | None" = None):
+        self._mode = mode   # the backup set only acts under observe/enforce
         self._cfg = config or BackupEgressConfig()
         self._last_desired = UNSET
         self._steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
@@ -372,7 +369,7 @@ class BackupEgressReconciler:
         if pending:
             for prefix in pending:
                 verb = RouteCommand.ADD if have.get(self._as_network(prefix)) is None else RouteCommand.CHANGE
-                run_route(verb, prefix, gateway)
+                route_command(verb, prefix, gateway)
             state = self._read_fib_routes()
             if state is None:
                 return   # writes issued but cannot confirm (already warned); re-check next tick
@@ -421,7 +418,7 @@ class BackupEgressReconciler:
             return
 
         for prefix in present:
-            run_route(RouteCommand.DELETE, prefix)
+            route_command(RouteCommand.DELETE, prefix)
         now = self._read_fib_routes()
         if now is None:
             return   # deletes issued but cannot confirm (already warned); re-check next tick

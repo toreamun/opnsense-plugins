@@ -9,10 +9,9 @@ docs/single-ip-wan-carp.md.
 
 DefaultRouteReconciler here owns the 0/0 decision; the optional backup-egress
 route set has its own reconciler, BackupEgressReconciler in backup_egress.py
-(docs/backup-egress.md). The two share only helpers defined here (the /sbin/route
-exec helpers, pick_log and the mode enum); the one cross-cutting sequence -- clean
-the backup set BEFORE withdrawing 0/0 at a process boundary -- lives in the
-module-level withdraw_unless_master().
+(docs/backup-egress.md). The two share only pick_log and the enums defined here; the
+one cross-cutting sequence -- clean the backup set BEFORE withdrawing 0/0 at a process
+boundary -- lives in the module-level withdraw_unless_master().
 
 Concurrency: reconcile() must be called only from the keeper's main loop thread (from
 Keeper._reconcile_routes and from withdraw_unless_master). Signal handlers and the capture thread
@@ -75,21 +74,6 @@ _DEFAULT_DEST = "default"
 # default it should have dropped. A genuine role loss reads as False within a
 # tick; only a stuck probe reaches this ceiling.
 UNREADABLE_ROLE_STRIKE_LIMIT = 3
-
-
-# ---- /sbin/route helpers (stateless; wrap syscmd.route_command; shared by both reconcilers) ----
-
-def run_route(command, dest, gateway=None):
-    """Issue a `/sbin/route` command (best effort); return the CompletedProcess, or None if it could
-    not be launched. A non-zero exit (an idempotent no-op or a real failure alike) is only
-    debug-logged: the install/withdraw callers confirm the resulting FIB state instead of guessing
-    from route(8)'s wording. The return is for _resync_default, whose FIB read-back cannot tell
-    success, so it checks the exit status."""
-    res = route_command(command, dest, gateway)
-    if res is not None and res.returncode != 0:
-        LOG.debug("route %s %s exit %d: %s", command, dest, res.returncode,
-                  (res.stderr or "").strip())
-    return res
 
 
 def pick_log(changed, steady_log):
@@ -208,17 +192,11 @@ class DefaultRouteReconciler:
     All methods run on the keeper's main loop thread only; the class holds no
     lock because nothing else in the keeper mutates routes."""
 
-    def __init__(self, mode: "str | DefaultRouteMode" = DefaultRouteMode.OFF, *,
-                 unreadable_role_strike_limit=UNREADABLE_ROLE_STRIKE_LIMIT):
-        # A plain string (a test, a direct caller) is coerced here too; an unrecognised value is
-        # inert OFF (never guess an active mode).
-        self._mode = DefaultRouteMode.coerce(mode)
-
-        if unreadable_role_strike_limit < 1:
-            raise ValueError("unreadable_role_strike_limit must be >= 1")
+    def __init__(self, mode=DefaultRouteMode.OFF):
+        self._mode = mode
 
         # Fail-closed-on-unreadable-role decision (strikes + warn-once); see _on_unreadable_role.
-        self._unreadable_role = UnreadableRoleStrikes(unreadable_role_strike_limit)
+        self._unreadable_role = UnreadableRoleStrikes(UNREADABLE_ROLE_STRIKE_LIMIT)
 
         # Last (want, gateway) logged. UNSET at first, so the first reconcile reads as a change and
         # the entry state is logged once at INFO; unchanged repeats drop to DEBUG (see pick_log).
@@ -234,7 +212,7 @@ class DefaultRouteReconciler:
 
     @property
     def mode(self):
-        """The active mode, set once at construction (coerced/validated)."""
+        """The active mode, set once at construction."""
         return self._mode
 
     @property
@@ -395,7 +373,7 @@ class DefaultRouteReconciler:
         # back is wording-independent, unlike parsing route(8)'s exit/stderr, and a
         # rejected change simply reads back as the old gateway (surfaced below).
         verb = RouteCommand.ADD if replacing is None else RouteCommand.CHANGE
-        run_route(verb, _DEFAULT_DEST, gateway)
+        route_command(verb, _DEFAULT_DEST, gateway)
 
         have = self._read_fib_default_gateway()
         if have == gateway:
@@ -410,7 +388,7 @@ class DefaultRouteReconciler:
             pick_log(changed, self._steady_log)("[observe] would withdraw default (currently via %s) -- %s",
                                                 current_gateway, reason)
             return
-        run_route(RouteCommand.DELETE, _DEFAULT_DEST)
+        route_command(RouteCommand.DELETE, _DEFAULT_DEST)
 
         # Confirm the FIB, not the exit code: a silently failed delete would leave
         # a backup advertising a black-hole default -- the one outcome this feature
@@ -443,7 +421,7 @@ class DefaultRouteReconciler:
         # stuck routing socket, or the route vanished so change hits "not in table")
         # means the RTM_CHANGE that re-syncs zebra was never issued -- surface it, or
         # the resync silently no-ops and the black hole persists.
-        res = run_route(RouteCommand.CHANGE, _DEFAULT_DEST, gateway)
+        res = route_command(RouteCommand.CHANGE, _DEFAULT_DEST, gateway)
         if res is not None and res.returncode == 0:
             LOG.debug("re-asserted default via %s (route-plane resync)", gateway)
             return True

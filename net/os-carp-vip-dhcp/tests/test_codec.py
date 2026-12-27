@@ -324,6 +324,17 @@ def test_bpf_dispatch_drops_rejected_tags_quietly(lk, caplog):
     assert not [r for r in caplog.records if "decode error" in r.getMessage()]
 
 
+def test_a_frame_handler_that_fails_does_not_end_the_capture_thread(lk, caplog):
+    def broken(_frame):
+        raise RuntimeError("handler bug")
+    cap = lk.BpfCapture("eth0", False, broken, broken)
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        cap._dispatch(_dhcp_reply_frame(lk))
+        cap._dispatch(_arp_reply_frame(lk))
+    assert [r.getMessage() for r in caplog.records] == ["frame handler error -- dropping this frame"] * 2
+    assert all("handler bug" in str(r.exc_info[1]) for r in caplog.records)
+
+
 def test_bpf_send_dhcp_round_trips(lk):
     # What send_dhcp writes must decode back through our own defensive parser:
     # broadcast Ethernet/IP framing, the right ports, and the option list intact.

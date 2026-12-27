@@ -409,8 +409,7 @@ def test_default_route_mode_off_is_inert(lk):
     assert k._default_reconciler.enabled is False
 
     k._default_reconciler = _RecordingReconciler(enabled=False)
-    k._probe_carp_master = lambda: True
-    k._reconcile_routes()
+    k._reconcile_routes(master=True)
     assert not k._default_reconciler.calls
 
 

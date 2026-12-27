@@ -127,7 +127,7 @@ def test_observed_peer_ack_records_change_and_wakes(lk, tmp_path):
     lambda lk: _peer_ack(lk, "100.64.4.7"),                                       # same address -> no change
     lambda lk: _peer_ack(lk, "100.64.4.60", chaddr=b"\xaa\xbb\xcc\xdd\xee\xff"),  # not our chaddr
     lambda lk: _dhcp_frame(lk, 0x22222222,
-                           [("message-type", lk.OFFER), ("server_id", "100.64.4.1"), "end"],
+                           [(lk.DhcpOptCode.MESSAGE_TYPE, lk.OFFER), (lk.DhcpOptCode.SERVER_ID, "100.64.4.1")],
                            yiaddr="100.64.4.60"),                                 # not an ACK
 ], ids=["same-address", "wrong-chaddr", "non-ack"])
 def test_observed_peer_ack_ignored(lk, tmp_path, frame_factory):
@@ -150,7 +150,7 @@ def test_observed_ignored_when_not_follow(lk):
 def test_own_xid_reply_uses_first_party_path(lk, tmp_path):
     keeper = _observe_keeper(lk, tmp_path)
     keeper._on_dhcp_reply(_dhcp_frame(lk, keeper._dhcp.exchange.xid,
-                                      [("message-type", lk.ACK), ("server_id", "100.64.4.1"), "end"],
+                                      [(lk.DhcpOptCode.MESSAGE_TYPE, lk.ACK), (lk.DhcpOptCode.SERVER_ID, "100.64.4.1")],
                                       yiaddr="100.64.4.60"))
     assert keeper._follow_policy._observed_peer_ack is None  # not the observed path
     assert [rx.yiaddr for rx in keeper._dhcp.exchange._replies] == ["100.64.4.60"]
@@ -530,7 +530,8 @@ def test_a_temporary_peer_ack_is_no_observation(lk, tmp_path, minimum, observed)
     keeper = _follow_keeper(lk, tmp_path, min_lease_time=minimum)
     keeper._dhcp.exchange.xid = 0x11111111
     keeper._on_dhcp_reply(_dhcp_frame(lk, 0x22222222, [
-        ("message-type", lk.ACK), ("server_id", "192.168.100.1"), ("lease_time", 30), "end"],
+        (lk.DhcpOptCode.MESSAGE_TYPE, lk.ACK), (lk.DhcpOptCode.SERVER_ID, "192.168.100.1"),
+        (lk.DhcpOptCode.LEASE_TIME, 30)],
         yiaddr="192.168.100.10"))
     assert (keeper._follow_policy._observed_peer_ack is not None) is observed
     assert _woken(keeper) is observed

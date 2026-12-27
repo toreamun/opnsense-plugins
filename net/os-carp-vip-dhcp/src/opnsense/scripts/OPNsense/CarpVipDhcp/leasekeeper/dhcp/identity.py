@@ -1,6 +1,6 @@
 """How the client presents itself to the DHCP server: the client-id, the vendor class and the host
 name, as options and as the text the log and the status page show of them."""
-from ..constants import CLIENT_ID_MAC, HTYPE_ETHERNET, DhcpOptName
+from ..constants import CLIENT_ID_MAC, HTYPE_ETHERNET, DhcpOptCode
 from ..util import mac_to_bytes
 
 
@@ -45,9 +45,15 @@ def identity_options(vendor_class, client_id, hostname, chaddr):
     client, even on the same chaddr."""
     id_opts = []
     if vendor_class:
-        id_opts.append((DhcpOptName.VENDOR_CLASS_ID, vendor_class))
+        id_opts.append((DhcpOptCode.VENDOR_CLASS_ID, vendor_class.encode()))
     if client_id:
-        id_opts.append((DhcpOptName.CLIENT_ID, _client_id_bytes(client_id, chaddr)))
+        id_opts.append((DhcpOptCode.CLIENT_ID, _client_id_bytes(client_id, chaddr)))
     if hostname:
-        id_opts.append((DhcpOptName.HOSTNAME, hostname))
+        id_opts.append((DhcpOptCode.HOSTNAME, hostname.encode()))
     return id_opts
+
+
+def client_id_sent(id_opts, send_opts):
+    """The option 61 bytes of a client with these options, from the client-id field or else
+    from Send Options, or None when it sends none."""
+    return next((value for code, value in [*id_opts, *send_opts] if code == DhcpOptCode.CLIENT_ID), None)

@@ -37,7 +37,7 @@ def test_a_discover_does_not_take_an_offer_left_from_before(lk, monkeypatch):
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
     c.exchange._replies.append(_reply(lk, lk.OFFER, "100.64.4.7"))
     assert c.dora("100.64.4.7") is False
-    assert set(c.kinds) == {lk.SendMsgType.DISCOVER}
+    assert set(c.kinds) == {lk.MsgType.DISCOVER}
 
 
 def test_a_stop_ends_the_wait_for_a_reply_within_a_second(lk, monkeypatch):
@@ -87,7 +87,7 @@ def test_a_failed_acquire_says_what_it_heard(lk, monkeypatch, answers, heard):
     c, _clock = _wire_client(lk, monkeypatch, real_wait=True)
 
     def answer():
-        if answers and c.kinds[-1] == lk.SendMsgType.DISCOVER:
+        if answers and c.kinds[-1] == lk.MsgType.DISCOVER:
             c.feed(_reply(lk, lk.OFFER, "100.64.4.7"))
     c.exchange._reply_ready.on_wait = answer
 
@@ -130,7 +130,7 @@ def test_a_reply_to_the_exchange_before_is_not_taken(lk, monkeypatch):
 
 def test_a_reply_names_the_exchange_it_answers(lk):
     keeper = _keeper(lk)
-    keeper._on_dhcp_reply(_dhcp_frame(lk, keeper._dhcp.exchange.xid, [("message-type", lk.NAK), "end"]))
+    keeper._on_dhcp_reply(_dhcp_frame(lk, keeper._dhcp.exchange.xid, [(lk.DhcpOptCode.MESSAGE_TYPE, lk.NAK)]))
     assert keeper._dhcp.exchange._replies[-1].xid == keeper._dhcp.exchange.xid
 
 

@@ -27,9 +27,8 @@ from keeperconf import (
     read_keeper_records,
     run_file,
 )
-from leasekeeper.constants import DhcpOptCode, DhcpOptName
 from leasekeeper.dhcp.codec import outbound_option_problem
-from leasekeeper.dhcp.identity import fmt_client_id, fmt_send_option, identity_options
+from leasekeeper.dhcp.identity import client_id_sent, fmt_client_id, fmt_send_option, identity_options
 from leasekeeper.host.ifparse import CarpRole, carp_roles_by_iface
 from leasekeeper.host.syscmd import ifconfig, sysctl
 from leasekeeper.util import process_exists, read_pid
@@ -270,10 +269,7 @@ def _client_id_and_send_options(rec):
     id_opts = identity_options(vendor_class, client_id, rec.get("hostname", ""), rec.get("chaddr", ""))
     if outbound_option_problem(id_opts, send_opts) is not None:
         raise ValueError("unusable DHCP options")
-
-    sources = [v for n, v in id_opts if n == DhcpOptName.CLIENT_ID]
-    sources += [v for code, v in send_opts if code == DhcpOptCode.CLIENT_ID]
-    return next(iter(sources), None), send_opts
+    return client_id_sent(id_opts, send_opts), send_opts
 
 
 def lease_policy(rec):

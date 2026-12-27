@@ -250,15 +250,15 @@ def test_a_wall_clock_set_back_does_not_hold_a_link_return(lk, monkeypatch):
 
 def test_on_dhcp_reply_captures_option56_message(lk):
     keeper = _keeper(lk)
-    frame = _dhcp_frame(lk, keeper._dhcp.exchange.xid, [("message-type", lk.NAK), ("server_id", "100.64.4.1"),
-                                                        ("message", "pool exhausted"), "end"])
+    frame = _dhcp_frame(lk, keeper._dhcp.exchange.xid, [
+        (lk.DhcpOptCode.MESSAGE_TYPE, lk.NAK), (lk.DhcpOptCode.SERVER_ID, "100.64.4.1"),
+        (lk.DhcpOptCode.MESSAGE, b"pool exhausted")])
     keeper._on_dhcp_reply(frame)
-    assert keeper._dhcp.exchange._replies[-1].message == "pool exhausted"
+    assert keeper._dhcp.exchange._replies[-1].message == b"pool exhausted"
 
 
 @pytest.mark.parametrize("message, expect", [
-    ("lease not available", "lease not available"),   # option-56 text surfaced
-    (b"bad chaddr", "bad chaddr"),   # a bytes reason is decoded
+    (b"lease not available", "lease not available"),   # option-56 text surfaced
     (None, "DHCPNAK in"),   # no reason -> the NAK is still logged (with phase/address context)
 ])
 def test_dhcpnak_logs_reason(lk, caplog, message, expect):
@@ -274,7 +274,7 @@ def test_dhcpnak_in_reboot_names_the_client_identity_cause(lk, caplog, phase, hi
     # A NAK to INIT-REBOOT is what a server keyed on option 61 sends after a client-id
     # change; the hint belongs there only, not on every NAK.
     keeper = _keeper(lk)
-    keeper._dhcp.exchange._replies.append(_reply(lk, lk.NAK, lease=None, message="requested address not available"))
+    keeper._dhcp.exchange._replies.append(_reply(lk, lk.NAK, lease=None, message=b"requested address not available"))
     with caplog.at_level("WARNING", logger="lease-keeper"):
         keeper._dhcp.exchange.wait_for_reply(lk.ACK, 0.2, phase)
     assert any("client-id was changed" in r.getMessage() for r in caplog.records) is hinted
@@ -305,9 +305,9 @@ def test_id_opts_empty_by_default(lk):
 
 def test_id_opts_built_from_args(lk):
     keeper = _keeper(lk, vendor_class="MSFT 5.0", client_id="keeper-1", hostname="vip")
-    assert ("vendor_class_id", "MSFT 5.0") in keeper._dhcp.exchange._id_opts
-    assert ("client_id", b"keeper-1") in keeper._dhcp.exchange._id_opts
-    assert ("hostname", "vip") in keeper._dhcp.exchange._id_opts
+    assert (lk.DhcpOptCode.VENDOR_CLASS_ID, b"MSFT 5.0") in keeper._dhcp.exchange._id_opts
+    assert (lk.DhcpOptCode.CLIENT_ID, b"keeper-1") in keeper._dhcp.exchange._id_opts
+    assert (lk.DhcpOptCode.HOSTNAME, b"vip") in keeper._dhcp.exchange._id_opts
 
 
 @pytest.mark.parametrize("settings, client_id", [
@@ -333,7 +333,7 @@ def test_the_client_id_follows_a_client_mac_override(lk):
 def test_client_id_mac_on_the_wire(lk):
     # Option 61, length 7, type 1, then the 6 MAC bytes: the bytes a server compares.
     keeper = _keeper(lk, client_id="mac")
-    raw = lk._encode_dhcp_options([(lk.DhcpOptName.CLIENT_ID, keeper._dhcp.exchange.client_id)])
+    raw = lk._encode_dhcp_options([(lk.DhcpOptCode.CLIENT_ID, keeper._dhcp.exchange.client_id)])
     assert raw == bytes([61, 7, 1]) + CHADDR + bytes([255])
 
 
@@ -343,7 +343,7 @@ def _release_options(keeper):
     keeper._dhcp.exchange._capture = types.SimpleNamespace(send_dhcp=sent.append)
     keeper._dhcp.release("100.64.4.7", "100.64.4.1")
     assert len(sent) == 1
-    return [o for o in sent[0].options if isinstance(o, tuple)]
+    return sent[0].options
 
 
 def test_release_carries_the_client_id(lk):
@@ -351,17 +351,17 @@ def test_release_carries_the_client_id(lk):
     # keyed on option 61 cannot match the RELEASE to it.
     keeper = _keeper(lk, client_id="mac", vendor_class="acme", hostname="fw1")
     opts = _release_options(keeper)
-    assert (lk.DhcpOptName.CLIENT_ID, b"\x01" + CHADDR) in opts
+    assert (lk.DhcpOptCode.CLIENT_ID, b"\x01" + CHADDR) in opts
 
     # Table 5: vendor class and hostname MUST NOT be in a RELEASE.
-    names = [n for n, _ in opts]
-    assert lk.DhcpOptName.VENDOR_CLASS_ID not in names
-    assert lk.DhcpOptName.HOSTNAME not in names
+    codes = [code for code, _ in opts]
+    assert lk.DhcpOptCode.VENDOR_CLASS_ID not in codes
+    assert lk.DhcpOptCode.HOSTNAME not in codes
 
 
 def test_release_without_client_id_sends_none(lk):
-    names = [n for n, _ in _release_options(_keeper(lk))]
-    assert lk.DhcpOptName.CLIENT_ID not in names
+    codes = [code for code, _ in _release_options(_keeper(lk))]
+    assert lk.DhcpOptCode.CLIENT_ID not in codes
 
 
 def test_ifconfig_probe_failure_warns_once_then_logs_recovery(lk, monkeypatch, caplog):

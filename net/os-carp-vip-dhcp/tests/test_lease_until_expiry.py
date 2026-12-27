@@ -30,8 +30,8 @@ def _line(lk, monkeypatch, answer=lambda _kind, _now: None, *, follow=True, **kw
         return clock["now"] - k.t0
 
     def send(msg):
-        mtype = dict(o for o in msg.options if isinstance(o, tuple))["message-type"]
-        kind = {lk.SendMsgType.DISCOVER: "DISCOVER", lk.SendMsgType.RELEASE: "RELEASE"}.get(
+        mtype = dict(msg.options)[lk.DhcpOptCode.MESSAGE_TYPE][0]
+        kind = {lk.MsgType.DISCOVER: "DISCOVER", lk.MsgType.RELEASE: "RELEASE"}.get(
             mtype, "REBIND" if msg.ciaddr != "0.0.0.0" else "REQUEST")
         k.sent.append((now(), kind, msg))
     k._capture.send_dhcp = send
@@ -129,7 +129,8 @@ def test_the_discover_asks_for_the_held_address(lk, monkeypatch):
     k, _clock = _line(lk, monkeypatch)
     k._maintain_step()
     discovers = [msg for _at, kind, msg in k.sent if kind == "DISCOVER"]
-    assert discovers and all(("requested_addr", ADDR) in msg.options and msg.ciaddr == "0.0.0.0" for msg in discovers)
+    asked = (lk.DhcpOptCode.REQUESTED_ADDR, lk.ip4_bytes(ADDR))
+    assert discovers and all(asked in msg.options and msg.ciaddr == "0.0.0.0" for msg in discovers)
 
 
 def test_a_discover_round_sends_more_than_one(lk, monkeypatch):
@@ -186,7 +187,7 @@ def test_the_failure_line_counts_the_discovers_that_were_not_sent(lk, monkeypatc
     send = k._dhcp.exchange.send
 
     def failing(mtype, *args, **kwargs):
-        if mtype == lk.SendMsgType.DISCOVER:
+        if mtype == lk.MsgType.DISCOVER:
             raise OSError("no buffer space")
         return send(mtype, *args, **kwargs)
 

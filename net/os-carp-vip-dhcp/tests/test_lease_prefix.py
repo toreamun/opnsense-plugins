@@ -193,9 +193,9 @@ def test_host_vip_gateway_still_moves_without_touching_the_prefix(lk, tmp_path):
 
 def _peer_ack_net(lk, yiaddr, mask, router, server="100.64.4.1"):
     """A peer ACK (different xid) on our chaddr that carries a mask and a router."""
-    return _dhcp_frame(lk, 0x22222222, [("message-type", lk.ACK), ("server_id", server),
-                                        ("lease_time", 1800), ("subnet_mask", mask),
-                                        ("router", router), "end"], yiaddr=yiaddr)
+    return _dhcp_frame(lk, 0x22222222, [(lk.DhcpOptCode.MESSAGE_TYPE, lk.ACK), (lk.DhcpOptCode.SERVER_ID, server),
+                                        (lk.DhcpOptCode.LEASE_TIME, 1800), (lk.DhcpOptCode.SUBNET_MASK, mask),
+                                        (lk.DhcpOptCode.ROUTER, router)], yiaddr=yiaddr)
 
 
 def _dispatch_keeper(lk, tmp_path, fail=False):

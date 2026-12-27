@@ -17,16 +17,16 @@ from ..constants import (
     REPLY_LOG_INTERVAL,
     REPLY_QUEUE_MAX,
     DhcpOptCode,
-    DhcpOptName,
+    MsgType,
     Phase,
-    SendMsgType,
     mtype_name,
 )
 from ..util import RateLimit, mac_to_bytes, new_xid
-from .identity import fmt_send_option
+from .identity import client_id_sent, fmt_send_option
 from .wire import (
     DhcpReply,
     OutboundDhcpMessage,
+    address_options,
     build_outbound_options,
     build_param_req_list,
     sanitize_message,
@@ -103,12 +103,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes
 
     @property
     def client_id(self):
-        """The option 61 bytes this client sends, from the client-id field or else
-        from Send Options, or None when it sends none. RELEASE carries this one, so
+        """The option 61 bytes this client sends, or None. RELEASE carries this one, so
         it always matches the requests that obtained the lease."""
-        sources = [v for n, v in self._id_opts if n == DhcpOptName.CLIENT_ID]
-        sources += [v for code, v in self._send_opts if code == DhcpOptCode.CLIENT_ID]
-        return next(iter(sources), None)
+        return client_id_sent(self._id_opts, self._send_opts)
 
     def begin(self):
         """Start an exchange of its own: a new xid, and secs from 0."""
@@ -141,19 +138,20 @@ class Exchange:  # pylint: disable=too-many-instance-attributes
         finally:
             self._pinned_secs = None
 
-    def send(self, mtype, extra_opts, ciaddr="0.0.0.0", route=None):
-        """Send one message that asks for a reply. ciaddr is set for RENEW and REBIND, where the
+    def send(self, mtype, addresses, ciaddr="0.0.0.0", route=None):
+        """Send one message that asks for a reply. addresses are the (code, address) options it names
+        besides the client's own. ciaddr is set for RENEW and REBIND, where the
         client already owns the address. route (a UnicastRoute) sends to that server; None
         broadcasts."""
         self.answered = False
         self.awaiting_reply = True  # until the reply wait ends (see DhcpClient.feed)
         try:
-            self._transmit(mtype, extra_opts, ciaddr, route)
+            self._transmit(mtype, addresses, ciaddr, route)
         except BaseException:
             self.awaiting_reply = False  # nothing went out, so no reply is being waited for
             raise
 
-    def _transmit(self, mtype, extra_opts, ciaddr, route):
+    def _transmit(self, mtype, addresses, ciaddr, route):
         """Encode and send one client message (see send). A broadcast one asks for a broadcast
         reply; one to the server does not, as in dhclient: RFC 2131 4.1 has the server answer
         to ciaddr."""
@@ -161,8 +159,8 @@ class Exchange:  # pylint: disable=too-many-instance-attributes
             eth_src=self._eth_src, eth_dst=route.mac if route else ETHER_BROADCAST,
             ip_src=ciaddr, ip_dst=route.server_ip if route else IPV4_BROADCAST,
             chaddr=self.chaddr_bytes, xid=self.xid, ciaddr=ciaddr, flags=0 if route else BROADCAST_FLAG,
-            options=build_outbound_options(mtype, extra_opts, self._id_opts, self._send_opts, self._param_req_list),
-            secs=self._stamp_secs(mtype)))
+            secs=self._stamp_secs(mtype),
+            options=build_outbound_options(mtype, addresses, self._id_opts, self._send_opts, self._param_req_list)))
 
     def _stamp_secs(self, mtype):
         """The BOOTP 'secs' of the next send, as dhclient sets it: the seconds since
@@ -175,7 +173,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes
         if self._started_at is None:
             self._started_at = now
         secs = min(max(0, int(now - self._started_at)), 0xFFFF)
-        if mtype == SendMsgType.DISCOVER:
+        if mtype == MsgType.DISCOVER:
             self._discover_secs = secs
         return secs
 
@@ -186,10 +184,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes
         # the parameter request list, and section 2 requires the same client-id as
         # in the messages that obtained the lease, or a server that keys on option
         # 61 cannot match the release to that lease.
-        options = [(DhcpOptName.MESSAGE_TYPE, SendMsgType.RELEASE), (DhcpOptName.SERVER_ID, server_id)]
+        options = [(DhcpOptCode.MESSAGE_TYPE, bytes([MsgType.RELEASE])),
+                   *address_options([(DhcpOptCode.SERVER_ID, server_id)])]
         if (client_id := self.client_id) is not None:
-            options.append((DhcpOptName.CLIENT_ID, client_id))
-        options.append("end")
+            options.append((DhcpOptCode.CLIENT_ID, client_id))
 
         # No broadcast flag: RELEASE expects no reply to capture.
         self._capture.send_dhcp(OutboundDhcpMessage(

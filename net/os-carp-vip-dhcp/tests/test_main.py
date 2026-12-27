@@ -10,7 +10,7 @@ import lease_keeper
 import pytest
 import status
 from conftest import CHADDR_STR
-from leasekeeper.constants import ARP_NUDGE_INTERVAL_MIN, MIN_LEASE_TIME_DEFAULT, DhcpOptCode, DhcpOptName, ExitCode
+from leasekeeper.constants import ARP_NUDGE_INTERVAL_MIN, MIN_LEASE_TIME_DEFAULT, ExitCode
 from leasekeeper.dhcp.codec import outbound_option_problem
 from leasekeeper.dhcp.identity import fmt_client_id, identity_options
 
@@ -432,14 +432,12 @@ _AGREEMENT_RECORDS = [
 def _daemon_identity(kwargs):
     """(configuration error or None, option 61 bytes or None) for a keeper the daemon
     built: its own configuration error, else the option check it runs at start
-    (keeper.request_options_report), and the 61 it then sends (as Exchange.client_id:
-    the identity field's, else the one in Send Options)."""
+    (keeper.request_options_report), and the 61 it then sends."""
     id_opts = identity_options(kwargs["vendor_class"], kwargs["client_id"], kwargs["hostname"],
                                "00:00:5e:00:01:fe")
     problem = kwargs["config_error"] or outbound_option_problem(id_opts, kwargs["send_opts"])
-    sent = next((v for n, v in id_opts if n == DhcpOptName.CLIENT_ID), None) or next(
-        (v for code, v in kwargs["send_opts"] if code == DhcpOptCode.CLIENT_ID), None)
-    return problem, sent
+    sent = [value for code, value in [*id_opts, *kwargs["send_opts"]] if code == 61]
+    return problem, sent[0] if sent else None
 
 
 @pytest.mark.parametrize("fields", _AGREEMENT_RECORDS)

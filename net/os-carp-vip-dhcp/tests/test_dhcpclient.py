@@ -34,9 +34,9 @@ def test_reboot_request_shape_and_bind(lk):
     assert c.binding.yiaddr == "100.64.4.7" and c.binding.server_id == "100.64.4.1"
 
     mtype, extra, ciaddr = c.sent[0]
-    assert mtype == "request" and ciaddr == "0.0.0.0"          # INIT-REBOOT: ciaddr stays 0
-    assert ("requested_addr", "100.64.4.7") in extra           # option 50 = our known address
-    assert not any(o[0] == "server_id" for o in extra if isinstance(o, tuple))  # RFC 4.3.2: no server-id
+    assert mtype == lk.MsgType.REQUEST and ciaddr == "0.0.0.0"          # INIT-REBOOT: ciaddr stays 0
+    assert (lk.DhcpOptCode.REQUESTED_ADDR, "100.64.4.7") in extra   # option 50 = our known address
+    assert not any(code == lk.DhcpOptCode.SERVER_ID for code, _ in extra)  # RFC 4.3.2: no server-id
 
 
 def test_reboot_nak_falls_through(lk):
@@ -57,7 +57,7 @@ def test_an_answer_without_an_address_is_no_lease(lk, monkeypatch, exchange):
     c = _answering_client(lk, monkeypatch, answers)
     assert (c.init_reboot if exchange == "init-reboot" else c.dora)("100.64.4.7") is True
     assert c.binding.yiaddr == "100.64.4.7"
-    assert [mtype for mtype, *_ in c.sent] == {
+    assert [mtype.name.lower() for mtype, *_ in c.sent] == {
         "init-reboot": ["request", "request"], "offer": ["discover", "discover", "request"],
         "request": ["discover", "request", "request"]}[exchange]
 
@@ -192,9 +192,9 @@ def test_feed_wakes_the_waiting_sequence(lk):
 def test_parse_reply_extracts_fields_and_relay(lk):
     # The pure wire decoder pulls the acted-on options into a DhcpReply and maps
     # the relay giaddr (0.0.0.0 -> None when directly attached).
-    frame = _dhcp_frame(lk, 0x1234, [("message-type", lk.ACK), ("server_id", "100.64.4.1"),
-                                     ("lease_time", 1800), ("router", "100.64.4.1"),
-                                     ("subnet_mask", "255.255.255.0"), "end"],
+    frame = _dhcp_frame(lk, 0x1234, [(lk.DhcpOptCode.MESSAGE_TYPE, lk.ACK), (lk.DhcpOptCode.SERVER_ID, "100.64.4.1"),
+                                     (lk.DhcpOptCode.LEASE_TIME, 1800), (lk.DhcpOptCode.ROUTER, "100.64.4.1"),
+                                     (lk.DhcpOptCode.SUBNET_MASK, "255.255.255.0")],
                         yiaddr="100.64.4.7", giaddr="100.64.4.9")
     rx = lk.parse_reply(frame)
     assert rx.mtype == lk.ACK and rx.yiaddr == "100.64.4.7"
@@ -202,7 +202,7 @@ def test_parse_reply_extracts_fields_and_relay(lk):
     assert rx.router == "100.64.4.1" and rx.subnet_mask == "255.255.255.0"
     assert rx.giaddr == "100.64.4.9"           # relay in path
 
-    directly_attached = _dhcp_frame(lk, 0x1234, [("message-type", lk.ACK), "end"], giaddr="0.0.0.0")
+    directly_attached = _dhcp_frame(lk, 0x1234, [(lk.DhcpOptCode.MESSAGE_TYPE, lk.ACK)], giaddr="0.0.0.0")
     assert lk.parse_reply(directly_attached).giaddr is None
 
 
@@ -218,12 +218,12 @@ def test_fmt_client_id(lk):
 def test_dhcp_options_include_param_req_list(lk):
     # Every DISCOVER/REQUEST must carry the Parameter Request List (RFC 2132 §9.8)
     # so the server returns the subnet mask (1) + router (3) follow-mode needs.
-    opts = lk.build_outbound_options("discover", [("requested_addr", "100.64.4.7")], [])
-    assert opts[0] == ("message-type", "discover")
-    assert ("param_req_list", lk.OWN_REQUEST_CODES) in opts
+    opts = lk.build_outbound_options(lk.MsgType.DISCOVER, [(lk.DhcpOptCode.REQUESTED_ADDR, "100.64.4.7")],
+                                     [], [], lk.build_param_req_list())
+    assert opts[0] == (lk.DhcpOptCode.MESSAGE_TYPE, b"\x01")
+    assert (lk.DhcpOptCode.PARAM_REQ_LIST, bytes(lk.OWN_REQUEST_CODES)) in opts
     assert 1 in lk.OWN_REQUEST_CODES and 3 in lk.OWN_REQUEST_CODES
-    assert ("requested_addr", "100.64.4.7") in opts
-    assert opts[-1] == "end"
+    assert opts[-1] == (lk.DhcpOptCode.REQUESTED_ADDR, bytes([100, 64, 4, 7]))
 
 
 def test_renew_omits_server_id_and_requested_addr(lk):
@@ -237,15 +237,16 @@ def test_renew_omits_server_id_and_requested_addr(lk):
     assert c.renew(rebind=True) is True  # REBIND (T2)
     assert c.sent, "renew sent nothing"
     for mtype, extra, ciaddr in c.sent:
-        assert mtype == "request"
+        assert mtype == lk.MsgType.REQUEST
         assert ciaddr == "100.64.4.7"          # ciaddr MUST be the client's address
 
         # assert on the ACTUAL assembled option list, not the stubbed extras
         # (which are always empty here) -- so a regression that re-added
         # server_id to renew's opts would fail this.
-        wire = [o for o in lk.build_outbound_options(mtype, extra, c.exchange._id_opts) if isinstance(o, tuple)]
-        assert all(o[0] != "server_id" for o in wire)
-        assert all(o[0] != "requested_addr" for o in wire)
+        codes = [code for code, _ in lk.build_outbound_options(
+            mtype, extra, c.exchange._id_opts, c.exchange._send_opts, c.exchange._param_req_list)]
+        assert lk.DhcpOptCode.SERVER_ID not in codes
+        assert lk.DhcpOptCode.REQUESTED_ADDR not in codes
 
 
 def test_backoff_jitter(lk):
@@ -325,7 +326,7 @@ def test_renew_keeps_lease_router_when_ack_omits_option3(lk):
 def test_parse_reply_normalizes_zero_yiaddr_to_none(lk):
     # A 0.0.0.0 yiaddr (a NAK, or a broken/rogue reply) decodes to None like giaddr,
     # so a truthy "0.0.0.0" can never be read as a held lease ("bound").
-    frame = _dhcp_frame(lk, 0x1234, [("message-type", lk.NAK), "end"], yiaddr="0.0.0.0")
+    frame = _dhcp_frame(lk, 0x1234, [(lk.DhcpOptCode.MESSAGE_TYPE, lk.NAK)], yiaddr="0.0.0.0")
     assert lk.parse_reply(frame).yiaddr is None
 
 
@@ -540,7 +541,7 @@ def test_release_goes_to_the_server_that_last_extended_the_lease(lk):
     c.exchange._capture = types.SimpleNamespace(send_dhcp=sent.append)
     c.release()
     assert sent[0].ip_dst == "100.64.4.2"
-    assert (lk.DhcpOptName.SERVER_ID, "100.64.4.2") in sent[0].options
+    assert (lk.DhcpOptCode.SERVER_ID, bytes([100, 64, 4, 2])) in sent[0].options
 
 
 _BOOTP_AT = 14 + 20 + 8    # Ethernet + IPv4 + UDP headers ahead of the BOOTP header
@@ -564,7 +565,7 @@ def test_selecting_request_repeats_the_secs_of_the_discover(lk, monkeypatch):
     c, _clock = _wire_client(lk, monkeypatch, [None, offer, None, ack])
     assert c.dora("100.64.4.7")
 
-    request, discover = lk.SendMsgType.REQUEST, lk.SendMsgType.DISCOVER
+    request, discover = lk.MsgType.REQUEST, lk.MsgType.DISCOVER
     assert c.kinds == [discover, discover, request, request]
     first, second, req1, req2 = _secs(c.frames)
     assert first == 0

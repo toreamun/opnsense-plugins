@@ -334,23 +334,6 @@ def test_main_without_conf_still_needs_iface_and_chaddr(monkeypatch):
     assert exc.value.code == 2 and not built
 
 
-def test_model_client_identifier_choices_match_the_daemon():
-    # The model's Client identifier choices (and its default for new keepers) must be
-    # exactly the cidmode values the daemon knows, or a keeper would start with a
-    # configuration error instead of its identity.
-    model = os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "mvc", "app",
-                         "models", "OPNsense", "CarpVipDhcp", "CarpVipDhcp.xml")
-    with open(model, encoding="utf-8") as f:
-        text = f.read()
-
-    field = re.search(r'<clientIdentifier type="OptionField">(.*?)</clientIdentifier>', text, re.DOTALL)
-    assert field is not None
-    default = re.search(r"<Default>([^<]*)</Default>", field.group(1))
-    assert default is not None and default.group(1) == "default"
-    choices = re.findall(r"<(\w+)>[^<]*</\1>", field.group(1).split("<OptionValues>")[1])
-    assert tuple(choices) == lease_keeper.keeperconf.CLIENT_ID_MODES
-
-
 def _model_field(name):
     """The field `name` of the keeper model (CarpVipDhcp.xml)."""
     model = os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "mvc", "app",
@@ -364,6 +347,15 @@ def _model_text(field, tag):
     text = field.findtext(tag)
     assert text is not None, tag
     return text
+
+
+def test_model_client_identifier_choices_match_the_daemon():
+    # The model's Client identifier choices (and its default for new keepers) must be
+    # exactly the cidmode values the daemon knows, or a keeper would start with a
+    # configuration error instead of its identity.
+    field = _model_field("clientIdentifier")
+    assert _model_text(field, "Default") == "default"
+    assert tuple(choice.tag for choice in field.findall("OptionValues/*")) == lease_keeper.keeperconf.CLIENT_ID_MODES
 
 
 def test_model_minimum_lease_time_matches_the_daemon():

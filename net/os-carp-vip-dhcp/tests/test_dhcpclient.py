@@ -275,7 +275,6 @@ def test_failed_dora_clears_unconfirmed_offer(lk):
     # maintain loop reads a set yiaddr as bound and would then renew -- and the
     # route reconciler install a default for -- a lease that was never confirmed.
     c = _client(lk)
-    c._ensure_capture = lambda: None
     replies = iter([
         _reply(lk, lk.OFFER, "100.64.4.7", router="100.64.4.1"),  # OFFER
         _reply(lk, lk.NAK, lease=None),                     # REQUEST -> NAK
@@ -292,7 +291,6 @@ def test_failed_dora_after_offer_timeout_clears_yiaddr(lk, monkeypatch):
     # a REQUEST that simply times out cannot leave a phantom bound yiaddr either.
     no_pauses(monkeypatch, lk)
     c = _client(lk)
-    c._ensure_capture = lambda: None
     calls = {"n": 0}
 
     def reply(_want, _timeout, *_a):
@@ -317,7 +315,6 @@ def test_renew_keeps_lease_router_when_ack_omits_option3(lk):
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
     assert c.binding.lease_router == "100.64.4.1"
 
-    c._ensure_capture = lambda: None
     c.exchange.wait_for_reply = lambda _want, _timeout, *a: _reply(lk, lk.ACK, "100.64.4.7")   # same lease, no opt 3
     assert c.renew() is True
     assert c.binding.lease_router == "100.64.4.1"
@@ -375,7 +372,6 @@ def test_renew_nak_forgets_binding(lk):
     # REBINDing an address the server refused. Hints stay for the re-DORA (forget_binding()).
     c = _client(lk)
     c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
-    c._ensure_capture = lambda: None
     c.exchange.wait_for_reply = lambda _want, _timeout, *a: _reply(lk, lk.NAK, lease=None)
 
     assert c.renew() is False

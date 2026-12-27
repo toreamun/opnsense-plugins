@@ -1063,18 +1063,6 @@
   "run /sbin/kldload -n ng_patch | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
   "run /usr/sbin/ngctl show lagg9: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
  ],
- "test_vmac.py::test_an_interrupted_build_does_not_leave_the_unnamed_node": [
-  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /sbin/kldload -n ng_ether | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /sbin/kldload -n ng_patch | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl -f - | capture_output=True check=False errors='replace' input='mkpeer vtnet0: patch upper in\\nname vtnet0:upper vmac_vtnet0\\nconnect vtnet0: vmac_vtnet0: lower out\\nmsg vmac_vtnet0: setconfig { count=2 csum_flags=0 relative_offset=0 ops=[ { mode=1 value=0x00005e00 length=4 offset=6 } { mode=1 value=0x0195 length=2 offset=10 } ] }\\n' quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl shutdown '[00000002]:' | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
- ],
  "test_vmac.py::test_an_unnamed_leftover_on_the_hooks_is_scrubbed[backup]": [
   "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
   "run /sbin/kldload -n ng_ether | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
@@ -1759,28 +1747,6 @@
   "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
   "run /usr/sbin/ngctl shutdown '[00000002]:' | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
   "run /usr/sbin/ngctl shutdown '[00000002]:' | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
- ],
- "test_vmac_regressions.py::test_an_unknown_blip_does_not_open_the_build_cooldown": [
-  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /sbin/kldload -n ng_ether | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /sbin/kldload -n ng_patch | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl -f - | capture_output=True check=False errors='replace' input='mkpeer vtnet0: patch upper in\\nname vtnet0:upper vmac_vtnet0\\nconnect vtnet0: vmac_vtnet0: lower out\\nmsg vmac_vtnet0: setconfig { count=2 csum_flags=0 relative_offset=0 ops=[ { mode=1 value=0x00005e00 length=4 offset=6 } { mode=1 value=0x0195 length=2 offset=10 } ] }\\n' quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl shutdown '[00000002]:' | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl -f - | capture_output=True check=False errors='replace' input='mkpeer vtnet0: patch upper in\\nname vtnet0:upper vmac_vtnet0\\nconnect vtnet0: vmac_vtnet0: lower out\\nmsg vmac_vtnet0: setconfig { count=2 csum_flags=0 relative_offset=0 ops=[ { mode=1 value=0x00005e00 length=4 offset=6 } { mode=1 value=0x0195 length=2 offset=10 } ] }\\n' quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl shutdown '[00000002]:' | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
-  "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
   "run /usr/sbin/ngctl show vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5",
   "run /usr/sbin/ngctl show vmac_vtnet0: | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
  ],

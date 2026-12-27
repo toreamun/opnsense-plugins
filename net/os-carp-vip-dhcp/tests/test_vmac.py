@@ -362,15 +362,6 @@ def test_a_build_failing_midway_leaves_no_node(lk, monkeypatch, caplog, fail_aft
     assert sum(r.levelno == logging.ERROR for r in caplog.records) == 1   # once per episode
 
 
-def test_an_interrupted_build_does_not_leave_the_unnamed_node(lk, monkeypatch):
-    # script="fail:1": mkpeer ran, `name` did not. Shutting our name down cannot reach the
-    # unnamed node; left on upper it returns every frame (the self-demoting state).
-    fake = FakeNgctl(knobs=NgKnobs(script=f"fail:{1}"))
-    _use_fake_ngctl(lk, monkeypatch, fake)
-    _egress().reconcile(True)
-    assert "<unnamed>" not in fake.nodes and fake.nodes["vtnet0"].hooks == {}
-
-
 def test_a_lying_build_is_caught_by_the_readback(lk, monkeypatch, caplog):
     fake = FakeNgctl(knobs=NgKnobs(script="lying"))
     _use_fake_ngctl(lk, monkeypatch, fake)

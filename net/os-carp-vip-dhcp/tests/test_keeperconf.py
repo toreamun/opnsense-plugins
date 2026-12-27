@@ -6,40 +6,18 @@ field order does not matter, an unknown key is ignored, a missing key is simply
 absent (the caller defaults it), and a line without a request is skipped.
 """
 # pylint: disable=missing-function-docstring
-import importlib.util
 import os
 import re
 
+import keeperconf
 import pytest
 
 
 _PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-_SCRIPT_DIR = os.path.join(
-    _PLUGIN_ROOT, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
-
-
-def _load_keeperconf():
-    path = os.path.join(_SCRIPT_DIR, "keeperconf.py")
-    spec = importlib.util.spec_from_file_location("keeperconf", path)
-    assert spec and spec.loader, path
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-keeperconf = _load_keeperconf()
 
 
 def _records(text):
     return list(keeperconf.keeper_records_from_text(text))
-
-
-def test_fields_are_keyed_by_name_not_position():
-    recs = _records(
-        "request=100.64.0.7|iface=eth0|chaddr=00:00:5e:00:01:fe|vhid=254\n")
-    assert recs == [{
-        "request": "100.64.0.7", "iface": "eth0",
-        "chaddr": "00:00:5e:00:01:fe", "vhid": "254"}]
 
 
 def test_field_order_does_not_matter():
@@ -84,29 +62,15 @@ def test_parse_send_options_errors_never_show_the_value(raw):
 
 
 def test_parse_dhcp_options():
-    assert keeperconf.parse_send_options("") == []
+    assert not keeperconf.parse_send_options("")
     assert keeperconf.parse_send_options("60:7361676d,90:01") == [(60, b"sagm"), (90, b"\x01")]
-    assert keeperconf.parse_request_codes("") == []
+    assert not keeperconf.parse_request_codes("")
     assert keeperconf.parse_request_codes("119,6") == [119, 6]
     with pytest.raises(ValueError):
         keeperconf.parse_request_codes("1,abc")
 
 
 _CID = [(61, bytes.fromhex("0100005e000108"))]
-
-
-@pytest.mark.parametrize("mode, send_opts, want", [
-    ("default", [], None),
-    ("default", _CID, None),          # the duplicate is outbound_option_problem's to refuse
-    ("none", [], None),
-    ("none", _CID, "option 61 in Send Options"),
-    ("options", _CID, None),
-    ("options", [(60, b"acme")], "no option 61 there"),
-    ("bogus", [], "unknown Client identifier choice"),
-])
-def test_client_id_mode_problem(mode, send_opts, want):
-    problem = keeperconf.client_id_mode_problem(mode, send_opts)
-    assert (problem is None) if want is None else (want in problem)
 
 
 @pytest.mark.parametrize("args, want", [

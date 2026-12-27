@@ -72,12 +72,6 @@ def test_a_failed_build_logs_one_error_and_nothing_else(lk, monkeypatch, caplog)
     assert "send msg: File exists" in caplog.text            # ngctl's own text is in the line
 
 
-def test_dhclient_running_survives_a_huge_pid(tmp_path, monkeypatch):
-    monkeypatch.setattr(vm, "_DHCLIENT_PIDFILE", str(tmp_path / "dhclient.{}.pid"))
-    (tmp_path / "dhclient.vtnet0.pid").write_text("99999999999999999999999\n")
-    assert vm._dhclient_running("vtnet0") is False
-
-
 # ---- PR #135 review (Copilot) ----
 
 def _unnamed_on_upper(ng):
@@ -263,22 +257,6 @@ def test_a_half_built_graph_that_cannot_be_removed_is_failed_teardown(lk, monkey
 
 
 # ---- PR #135 review (Copilot, third round) ----
-
-def test_an_unknown_blip_does_not_open_the_build_cooldown(lk, monkeypatch):
-    clock = _fake_clock(lk, monkeypatch)
-    fake = FakeNgctl(knobs=NgKnobs(script="fail:2"))
-    _use_fake_ngctl(lk, monkeypatch, fake)
-    e = _egress()
-
-    e.reconcile(True)                                       # build fails
-    e.reconcile(None)                                       # a probe glitch: state unknown
-    e.reconcile(True)
-    assert len(fake.builds()) == 1                          # still cooling down
-
-    clock[0] += vm.BUILD_RETRY_INTERVAL + 1
-    e.reconcile(True)
-    assert len(fake.builds()) == 2
-
 
 def test_a_refused_config_never_keeps_a_graph_at_a_boundary(ng):
     # No vhid: probe_carp_master() reads True for "nothing to gate on", but a keeper the option

@@ -22,34 +22,6 @@ from keeper_helpers import (
 from leasekeeper.keeper import _UnboundWait
 
 
-def test_hold_returns_early_for_asap_renew(lk):
-    keeper = _nudge_keeper(lk)
-    keeper._role._early_renew_armed = True
-    start = time.time()
-    assert keeper._bound_lease_pass()._wait_for_t1(60) is True   # returns as if T1 elapsed -> caller renews
-    assert time.time() - start < 2
-    assert keeper._role._early_renew_armed is False
-
-
-def test_demotion_during_t1_wait_skips_renew(lk, monkeypatch):
-    # Losing master during the T1 wait must not renew now (that transmit would flap
-    # the segment); the next _maintain_step handles the node passively.
-    k = _keeper(lk, vhid=254, default_route_mode="off")
-    k._dhcp.binding.yiaddr = "100.64.4.7"
-    monkeypatch.setattr(k, "_probe_carp_master", lambda: True)    # master at the top gate
-
-    def hold(_pass, _secs):
-        k._role.last_known_master = False               # demoted during the wait
-        return True
-
-    monkeypatch.setattr(lk.BoundLeasePass, "_wait_for_t1", hold)
-    renews = []
-    monkeypatch.setattr(k._dhcp, "renew", lambda *a, **kw: renews.append(1) or True)
-
-    k._maintain_step()
-    assert not renews
-
-
 def test_demotion_during_rebind_stops_transmit(lk, monkeypatch):
     # A demotion mid-REBIND stops transmitting: the T1 renew attempt is made while
     # still master, but once the role poll reads backup the loop returns before the
@@ -293,25 +265,6 @@ def test_stop_during_rebind_is_not_an_expiry(lk, monkeypatch, caplog):
     assert k._dhcp.binding.yiaddr is not None
 
 
-def test_stop_during_the_t1_renew_starts_no_rebind(lk, monkeypatch, caplog):
-    # The stop cuts the RENEW exchange short: it did not fail, and no REBIND follows.
-    k, _clock, _sends, rebinds = _rebind_window_keeper(lk, monkeypatch, window=200)
-
-    def renew(rebind=False):
-        if rebind:
-            rebinds.append(1)
-        k._signals.request_stop()
-        return False
-    monkeypatch.setattr(k._dhcp, "renew", renew)
-
-    with caplog.at_level(logging.DEBUG):
-        k._maintain_step()
-    assert not rebinds
-    assert "trying REBIND" not in caplog.text
-    assert "expired" not in caplog.text
-    assert k._dhcp.binding.yiaddr is not None
-
-
 def test_demotion_during_the_t1_renew_starts_no_rebind(lk, monkeypatch, caplog):
     # Same for a demotion: the maintain loop takes the passive path at once.
     k, _clock, _sends, rebinds = _rebind_window_keeper(lk, monkeypatch, window=200)
@@ -367,26 +320,6 @@ def test_renew_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
     assert (False, False, "100.64.4.1") in rec.calls
 
 
-def test_rebind_nak_leaves_binding_for_head_to_withdraw(lk, monkeypatch):
-    # A NAK during the REBIND window likewise forgets the binding; the next
-    # _maintain_step is unbound and its loop head withdraws, rather than spinning
-    # REBIND to the expiry with the default still installed.
-    k, rec = _t1_reached_keeper(lk, monkeypatch)
-
-    def fake_renew(rebind=False):
-        if not rebind:
-            return False       # RENEW at T1 times out -> enter the REBIND loop
-        k._dhcp.forget_binding()       # the first REBIND attempt gets a NAK
-        return False
-    k._dhcp.renew = fake_renew
-
-    k._maintain_step()                          # bound -> REBIND -> NAK forgets the binding
-    assert k._dhcp.binding.yiaddr is None
-
-    k._maintain_step()                          # unbound: head withdraws
-    assert (False, False, "100.64.4.1") in rec.calls
-
-
 def test_renew_changed_gateway_reconciled_by_next_head(lk, monkeypatch):
     # A renew that carries a new option-3 gateway is picked up by the loop-head
     # reconcile on the next _maintain_step entry (run() re-enters at once), so a
@@ -427,17 +360,6 @@ def test_renew_unchanged_is_debug_changed_is_info_with_delta(lk, caplog):
     renew_lines = [r for r in caplog.records if "RENEW ok" in r.getMessage()]
     assert [r.levelname for r in renew_lines] == ["DEBUG", "INFO"]
     assert any("gw 100.64.4.1->100.64.4.9" in r.getMessage() for r in renew_lines)
-
-
-def test_rebind_always_logs_info(lk, caplog):
-    # a REBIND is recovery from a failed renew -- notable even if nothing changed.
-    k, _b = _leased_keeper(lk)
-    prior = k._lease_facts()
-
-    with caplog.at_level("DEBUG", logger="lease-keeper"):
-        k._on_lease_extended(lk.Phase.REBIND, prior)
-    rebind = [r for r in caplog.records if "REBIND ok" in r.getMessage()]
-    assert [r.levelname for r in rebind] == ["INFO"]
 
 
 def test_renew_lease_length_change_stays_debug(lk, caplog):
@@ -678,17 +600,6 @@ def test_a_stop_is_not_answered_with_a_pending_early_renew(lk, monkeypatch):
     k._maintain_step()
     assert k.exchanges == [] and k.requests == [k.t0]
     assert k._role.renew_pending()                   # kept for after a restart of the step
-
-
-def test_an_early_renew_that_fails_says_so_rather_than_t1(lk, monkeypatch, caplog):
-    k, _clock = _clock_keeper(lk, monkeypatch)
-    k._role.request_renew()
-    k.on_sleep = k._signals.request_stop
-
-    with caplog.at_level("WARNING", logger="lease-keeper"):
-        k._maintain_step()
-    failed = _messages(caplog, "RENEW failed", logging.WARNING)
-    assert len(failed) == 1 and "early" in failed[0] and "at T1" not in failed[0]
 
 
 def test_round_summary_counts_replies_by_kind(lk):

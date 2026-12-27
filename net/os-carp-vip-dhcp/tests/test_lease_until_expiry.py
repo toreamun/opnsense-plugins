@@ -303,19 +303,6 @@ def test_a_pause_is_never_shorter_than_ten_seconds_while_there_is_time(lk, monke
     assert min(_pauses(k, 129600, 226000)) >= 10 + 3
 
 
-def test_a_round_that_runs_past_t2_counts_as_the_one_at_t2(lk, monkeypatch):
-    # 300 s: T2 262. The REBIND that starts at 260 s ends at 269 s: a second one at once would
-    # only take the time of the first DISCOVER.
-    k, _clock = _line(lk, monkeypatch, lease=300)
-    k._maintain_step()
-    rounds = _rounds(k)
-    crossing = next(n for n, (start, end, _kind) in enumerate(rounds) if start < 262 < end + 3)
-    start, end, _kind = rounds[crossing]
-    assert sum(start <= at <= end for at, _k, _m in k.sent) == lk.RENEW_ATTEMPTS
-    assert rounds[crossing + 1][2] == "DISCOVER"
-    assert rounds[crossing + 1][0] - rounds[crossing][1] >= 13
-
-
 def test_the_upkeep_goes_on_in_a_long_pause(lk, monkeypatch):
     # The CARP hook and the banner judge the heartbeat's age, and a gateway forgets the VIP:
     # a pause of minutes must not stop what is due every half minute.

@@ -1,5 +1,6 @@
 """The lease's prefix and gateway against the configured ones (issue #122)."""
 # pylint: disable=protected-access, missing-function-docstring
+import configparser
 import os
 import time
 
@@ -399,19 +400,7 @@ def test_follow_update_action_arity():
     raises "Parameter mismatch" when more args than %s tokens are passed, so a
     narrower template would silently break every cross-subnet follow via
     configctl (a boundary the direct-call tests above never cross)."""
-    conf = os.path.join(
-        os.path.dirname(__file__), "..", "src", "opnsense", "service",
-        "conf", "actions.d", "actions_carpvipdhcp.conf")
-    params = None
-    in_section = False
-    with open(conf, encoding="utf-8") as fh:
-        for raw in fh:
-            line = raw.strip()
-            if line.startswith("[") and line.endswith("]"):
-                in_section = line == "[follow_update]"
-            elif in_section and line.startswith("parameters:"):
-                params = line.split(":", 1)[1]
-                break
-
-    assert params is not None, "[follow_update] action or its parameters line is missing"
-    assert params.count("%s") >= 5, "follow_update template narrower than the daemon's 5-arg call"
+    actions = configparser.ConfigParser(interpolation=None)
+    assert actions.read(os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "service",
+                                     "conf", "actions.d", "actions_carpvipdhcp.conf"))
+    assert actions["follow_update"]["parameters"].count("%s") >= 5

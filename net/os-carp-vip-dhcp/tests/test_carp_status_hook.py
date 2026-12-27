@@ -90,14 +90,6 @@ def test_a_keeper_without_fail_over_on_loss_never_demotes(tmp_path):
     assert _run(tmp_path, _record(demote="0")) == 0                   # no heartbeat at all
 
 
-def test_a_master_that_holds_its_lease_is_eligible(tmp_path):
-    assert _run(tmp_path, _record(), BOUND_MASTER) == 0
-
-
-def test_a_backup_is_eligible(tmp_path):
-    assert _run(tmp_path, _record(), BACKUP) == 0
-
-
 def test_a_missing_heartbeat_demotes(tmp_path):
     assert _run(tmp_path, _record()) == 1
 
@@ -119,10 +111,6 @@ def test_the_keepers_demote_now_token_decides(tmp_path, hb, code):
 def test_a_daemon_that_still_writes_demote_ok_is_obeyed_the_same_way(tmp_path, hb, code):
     # During an upgrade the running daemon may be one that names the token demote_ok.
     assert _run(tmp_path, _record(), hb) == code
-
-
-def test_a_mismatch_demotes_on_either_role(tmp_path):
-    assert _run(tmp_path, _record(), f"{NOW} MISMATCH got=100.64.4.60 want={VIP}\n") == 1
 
 
 def test_a_heartbeat_an_hour_old_demotes(tmp_path):

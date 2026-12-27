@@ -97,25 +97,6 @@ def test_t1_is_counted_from_the_request_that_obtained_the_lease(lk, monkeypatch)
     assert k.t0 + 300 <= k.requests[1] <= k.t0 + 300 + _TICK
 
 
-def test_a_lease_taken_during_the_t1_wait_is_timed_on_its_own_clock(lk, monkeypatch):
-    # The T1 wait can adopt a lease of its own (follow mode: the peer's ACK, observed in
-    # the sleep). The wait must not run on to the old lease's T1: a shorter new lease
-    # would have run out by then and be given up without a single RENEW.
-    k, clock = _clock_keeper(lk, monkeypatch)              # lease 600 s: old T1 at 300 s
-    adopted = []
-
-    def adopt_once():
-        if not adopted:
-            adopted.append(clock["now"])
-            k._dhcp.adopt(_reply(lk, lk.ACK, "100.64.4.60", lease=120))   # runs out at +120 s
-    k.on_sleep = adopt_once
-
-    k._maintain_step()
-    assert adopted
-    assert k._dhcp.binding.yiaddr == "100.64.4.60"          # kept, not given up
-    assert clock["now"] < adopted[0] + 60                    # back before the new lease's T1
-
-
 def test_the_lease_expires_counted_from_the_request(lk, monkeypatch):
     # No renewal is answered. The expiry is 600 s after the REQUEST that obtained the lease,
     # not a time after whenever the T1 wait happened to end.

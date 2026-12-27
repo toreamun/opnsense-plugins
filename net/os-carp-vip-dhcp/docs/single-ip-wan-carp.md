@@ -128,10 +128,9 @@ The facts that drive the design:
    backup stays silent on the WAN until it takes over, when that physical MAC flips to it.
    See [ISPs that check the source MAC](isp-mac-binding.md) for lines that bind the lease
    to a MAC or allow only one MAC per port.)
-   Because that range is not RFC 1918, the outbound `internal to VIP` SNAT catch-all never
-   matches the node IP as a *source*, so it needs no no-NAT-for-CARP carve-out - one rule
-   fewer ([IP and CARP plan](#s6-1)). (Egress still leaves via the VIP: that SNAT's *target* is set
-   explicitly to the VIP, not the interface's link-local primary - which is unroutable -
+   Link-local needs no no-NAT-for-CARP rule ([IP and CARP plan](#s6-1)). (Egress still leaves
+   via the VIP: the outbound SNAT's *target* is set explicitly to the VIP, not the interface's
+   link-local primary, which is unroutable;
    see [section 6.3](#s6-3) step 8.)
 4. **The default route stays pinned to the ISP gateway** (via the VIP) on both nodes,
    so a promoted backup routes out the instant it owns the VIP - failover needs no
@@ -300,7 +299,7 @@ are examples, substitute your own.*
 > has legacy rules, or from 26.7 the plugin for them. See also OPNsense's CARP how-to,
 > [Setup Source NAT](https://docs.opnsense.org/manual/how-tos/carp.html#setup-source-nat).
 
-> **Pre-flight: confirm the ISP serves the virtual MAC (do this *first*).** The whole
+> <a id="preflight"></a>**Pre-flight: confirm the ISP serves the virtual MAC (do this *first*).** The whole
 > design hinges on the ISP leasing the public address to the CARP virtual MAC
 > (`00:00:5e:00:01:{vhid}`), not only to your interface's burned-in MAC. Some ISPs bind
 > the single lease to the first MAC they see and **NAK a `REQUEST` from any other MAC and
@@ -920,12 +919,8 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
   virtual MAC, and does it restrict you to one active MAC? Some ISPs will happily
   lease a second address to a second MAC (in which case you do **not** need this
   single-IP design at all - just give each node its own lease). Others bind one lease
-  per line. **Test safely** with a DHCP `DISCOVER`-only probe before committing - a
-  `DISCOVER` does not take a lease, so it does not disturb the live line. (Verified on
-  a fiber ISP: a small crafted `DISCOVER` from a throwaway MAC drew a normal `OFFER`
-  with no effect on the live lease. Use a **throwaway** locally-administered MAC, not
-  the real virtual MAC, so a lease-binding ISP cannot associate the probe with your
-  VIP.)
+  per line. **Test safely** first, with the `DISCOVER`-only probe in the
+  [pre-flight](#preflight): it takes no lease, so it does not disturb the live line.
 - **First cutover from a live DHCP WAN - two one-time traps** (a steady-state failover
   hits neither). *(1)* Switching the WAN to static and pressing Apply does **not** stop
   the running `dhclient` - it is [`daemon(8)`](https://man.freebsd.org/cgi/man.cgi?query=daemon&sektion=8)-supervised, so a plain `kill` is restarted
@@ -934,11 +929,8 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
   to the virtual MAC's `DISCOVER` (**ISP-dependent** - check with the probe above), so
   release the lease, wait the cooldown out, *then* start the keeper. Failover reuses the
   *same* virtual MAC, so neither trap recurs. *(3)* An ISP that identifies clients by
-  option 61 (Client Identifier) sees a new device if the keeper's client identifier differs from what
-  the WAN sent before, and may stay silent until the old lease runs out, or hand out a
-  different address (which a keeper with Follow dynamic address adopts as the new VIP). A new
-  keeper sends type 1 + the virtual MAC (Client identifier Default), which matches a normal OPNsense WAN in a default setup;
-  see step 4 in [section 6.3](#s6-3) for the WAN Hostname case.
+  option 61 (Client Identifier) can take the keeper for a new device; see step 4 in
+  [section 6.3](#s6-3).
 - **Changing the client identifier of an existing keeper:** upgrading keeps what a keeper
   sent: a client-id of `mac` becomes **Default**, an empty one **None**, and a text one a
   `dhcp-client-identifier` line in **Send Options** with **From Send Options**. Most have no
@@ -955,24 +947,11 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
   keeper sends), or `tcpdump -vvni <wan> port 67` for `Client-ID (61), length 7: ether`
   followed by the keeper's MAC (the virtual MAC `00:00:5e:00:01:xx`, where `xx` is the vhid
   in hex, or the chaddr override if one is set). Going back is the same with **None**.
-- **Follow tracks an ISP renumber, including cross-subnet:** the keeper rewrites the CARP
-  VIP to the new address (after checking it is sane, in the same routability class, and
-  from the expected server; a backup takes the master's answer from any server). It also compares every lease's subnet mask and gateway with
-  the VIP's prefix and the WAN gateway, also when the address stays the same, and updates
-  them and reapplies routing when they differ, so outbound keeps working - parity with a
-  plain DHCP interface. The gateway it moves is the one IPv4 gateway on the VIP's
-  interface (with several, only the last router the ISP named, and only with a change of
-  address; with another keeper's VIP on the interface, none); a new gateway must lie inside the
-  lease's subnet. A VIP set to `/32` keeps its prefix. A change of prefix costs a short CARP failover, because the CARP address is
-  re-added. The one gap:
-  if the ACK carries **no subnet mask**, it leaves the prefix and gateway alone (a `/32`
-  VIP can still get a new gateway) and, when the router
-  changed, logs a warning to fix them by hand. (**Enforce reservation** pins the address and does none of this.)
-- **Identical client identifier across nodes:** if the server keys on option 61 (Client
-  Identifier) instead of `chaddr` and the two nodes present different ones, they can get
-  *different* addresses. With **Default** both nodes derive it from the same virtual MAC; a
-  Send Options value is kept identical by config-sync, as long as the backup is synced
-  before a failover.
+- **Follow tracks an ISP renumber, including cross-subnet:** the VIP, its prefix and the WAN
+  gateway follow the lease; [section 6.1](#s6-1) says how, and when the gateway stays. A new
+  address must be sane, in the same routability class, and from the expected server (a backup
+  takes the master's answer from any server). A `/32` VIP can still get a new gateway when the
+  ACK has no subnet mask. **Enforce reservation** pins the address and does none of this.
 
 ### 9.3 Failover and routing
 
@@ -982,9 +961,6 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
   depends on it (the default route is pinned, [section 7](#s7)). For a single shared uplink there is
   nothing to fail over *to*, so you can **disable gateway monitoring on `WAN_ISP`** to
   silence it.
-- **Do not drive the default route from an auto-switching gateway group** - it lags the
-  CARP event and blackholes a promoted backup until dpinger catches up (field-observed);
-  full reasoning in [section 7.1](#s7-1).
 - **Failover transient:** connection states not covered by pfsync are lost across
   the switch.
 - **Gateway that never re-ARPs the VIP (steady-state blackhole) - verify this:** some ISP

@@ -1259,9 +1259,12 @@ and that no address has slipped in. It cannot check that the text is still true.
   the modules that have moved. A module that is moved or removed later must be added there.
   Since then `install.sh` removes the files of the new and the old package that no package owns,
   before and after it installs, and says which. If the installation fails or is stopped, those it
-  removed before it are put back. A plain `pkg add -f` still leaves them.
-- **Where**: `Makefile`, `install.sh`, `+POST_INSTALL.post`, `+PRE_DEINSTALL.post`; `test_install_script.py`,
-  `test_package_scripts.py`.
+  removed before it are put back. A plain `pkg add -f` still leaves them, so the installation also
+  removes the script that asked `pkg` for the version up to 1.21.0. The Status page now reads it from
+  `/usr/local/opnsense/version/carp-vip-dhcp`, which every plugin package brings, and not from `pkg`.
+  After an interrupted installation it shows the version of the files, not of the package database.
+- **Where**: `Makefile`, `install.sh`, `+POST_INSTALL.post`, `+PRE_DEINSTALL.post`,
+  `StatusController.php`; `test_install_script.py`, `test_package_scripts.py`, `test_status_controller.php`.
 - **Certainty**: measured, with a backtrace of the crash. The upgrades between versions were
   compared by their lists of files; 1.19.3 to 1.20.0 was also run.
 

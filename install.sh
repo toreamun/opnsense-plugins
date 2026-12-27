@@ -29,21 +29,17 @@ PLUGIN="${1:-os-carp-vip-dhcp}"
 RELEASE="${2:-latest}"
 RAW="https://raw.githubusercontent.com/${REPO}/main"
 
-# Reject a tag with characters outside a safe set before it goes into a URL.
-if [ "${RELEASE}" != "latest" ]; then
-    case "${RELEASE}" in
-        *[!A-Za-z0-9._-]*)
-            echo "error: invalid release tag '${RELEASE}' (expected e.g. v1.3.5)" >&2
-            exit 1 ;;
-    esac
-fi
-
-# "latest" uses GitHub's fixed latest-release URL; a tag uses its own download URL.
-if [ "${RELEASE}" = "latest" ]; then
-    BASE="https://github.com/${REPO}/releases/latest/download"
-else
-    BASE="https://github.com/${REPO}/releases/download/${RELEASE}"
-fi
+# "latest" uses GitHub's fixed latest-release URL; a tag uses its own download URL. A tag with
+# characters outside a safe set is rejected before it goes into one.
+case "${RELEASE}" in
+    latest)
+        BASE="https://github.com/${REPO}/releases/latest/download" ;;
+    *[!A-Za-z0-9._-]*)
+        echo "error: invalid release tag '${RELEASE}' (expected e.g. v1.3.5)" >&2
+        exit 1 ;;
+    *)
+        BASE="https://github.com/${REPO}/releases/download/${RELEASE}" ;;
+esac
 
 if [ "$(id -u)" != "0" ]; then
     echo "error: run as root" >&2

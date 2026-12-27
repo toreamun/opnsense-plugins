@@ -39,7 +39,6 @@ use OPNsense\System\SystemStatusCode;
  */
 class CarpVipDhcpStatus extends AbstractStatus
 {
-    private const KEEPER_CONF = '/usr/local/etc/carpvipdhcp/keeper.conf';
     private const PROBLEM_SINCE_FILE = '/var/run/carpvipdhcp-notice.state';
     // A healthy keeper rewrites its heartbeat every ~30s; the largest legitimate
     // gap is a failed acquire and its backoff, a few minutes at worst. 600s
@@ -178,11 +177,7 @@ class CarpVipDhcpStatus extends AbstractStatus
     private function keeperRecords(): array
     {
         $records = [];
-        $lines = @file(self::KEEPER_CONF, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        if ($lines === false) {
-            return $records;
-        }
-        foreach ($lines as $line) {
+        foreach (@file(KeeperFiles::KEEPER_CONF, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
             $line = trim($line);
             if ($line === '' || $line[0] === '#') {
                 continue;

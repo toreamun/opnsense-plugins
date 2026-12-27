@@ -40,7 +40,7 @@ def test_no_bytecode_is_left_in_any_script_directory(tmp_path):
     assert left == ["dhcp", "host", "leasekeeper", "status.py"]
 
 
-def test_an_install_removes_the_modules_that_earlier_versions_had_elsewhere(tmp_path):
+def test_an_install_removes_the_files_that_only_earlier_versions_had(tmp_path):
     # pkg add -f leaves them on the disk, owned by no package. pkg on OPNsense 26.1 crashes when
     # an older version, which has them, is put back over such a file.
     source = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
@@ -52,10 +52,13 @@ def test_an_install_removes_the_modules_that_earlier_versions_had_elsewhere(tmp_
              if f.name not in ("__init__.py", "identity.py", "nexthop.py", "exchange.py")]    # these are new
     for name in (*moved, "ifprobe.py", "capture_scapy.py"):
         (package / name).write_text("")
+    version_script = tmp_path / _SCRIPTS / "plugin_version.sh"
+    version_script.write_text("")
 
     _run("+POST_INSTALL.post", tmp_path)
 
     assert sorted(package.rglob("*")) == before
+    assert not version_script.exists()
 
 
 def test_every_run_file_is_removed_and_nothing_else(tmp_path):

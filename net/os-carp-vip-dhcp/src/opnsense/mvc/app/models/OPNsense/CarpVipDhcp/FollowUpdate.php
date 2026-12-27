@@ -36,7 +36,6 @@ namespace OPNsense\CarpVipDhcp;
 final class FollowUpdate
 {
     private const LOCK_FILE = '/var/run/carpvipdhcp-follow_update.lock';
-    private const KEEPER_CONF = '/usr/local/etc/carpvipdhcp/keeper.conf';
     private const RENDER_ATTEMPTS = 10;
 
     /** @var resource|null the open lock file while the lock is held */
@@ -257,7 +256,7 @@ final class FollowUpdate
 
         for ($i = 0; $i < self::RENDER_ATTEMPTS; $i++) {
             exec('/usr/local/sbin/configctl template reload OPNsense/CarpVipDhcp 2>&1');
-            $conf = (string)@file_get_contents(self::KEEPER_CONF);   // missing file -> ''
+            $conf = (string)@file_get_contents(KeeperFiles::KEEPER_CONF);   // missing file -> ''
             if (FollowedAddress::isRendered($conf, $freshFields, $staleFields)) {
                 return true;
             }

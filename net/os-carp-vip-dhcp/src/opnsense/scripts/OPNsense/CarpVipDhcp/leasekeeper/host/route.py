@@ -14,17 +14,12 @@ exec helpers, pick_log and the mode enum); the one cross-cutting sequence -- cle
 the backup set BEFORE withdrawing 0/0 at a process boundary -- lives in the
 module-level withdraw_unless_master().
 
-Concurrency: reconcile() must be called only from the keeper's main loop thread:
-from Keeper._reconcile_routes (the per-tick poll, the bound loop head, the
-unbound arm and the SIGUSR2 CARP edge) and from withdraw_unless_master (the
-fail-stop non-master withdraw at startup and on shutdown). Signal handlers and the capture thread never
-touch the FIB -- they only set flags / hand off observations, exactly as the
-lease path does. So there is no in-process route race; the only shared mutable
-state is the kernel FIB, and cross-process / cross-subsystem contention is
-handled outside this module (a single managing keeper, and force_down so
-OPNsense does not also manage the default). Every route operation is idempotent
-and error-tolerant, so a redundant add/delete -- or a burst of coalesced signals
-collapsed onto one boolean flag -- converges quietly rather than raising.
+Concurrency: reconcile() must be called only from the keeper's main loop thread (from
+Keeper._reconcile_routes and from withdraw_unless_master). Signal handlers and the capture thread
+never touch the FIB, so there is no in-process route race; cross-process contention is handled
+outside this module (a single managing keeper, and force_down so OPNsense does not also manage the
+default). Every route operation is idempotent and error-tolerant, so a redundant add/delete
+converges quietly rather than raising.
 """
 import logging
 from enum import StrEnum
@@ -38,17 +33,12 @@ LOG = logging.getLogger(LOGGER_NAME)
 
 
 def _log_nothing(*_args, **_kwargs):
-    """A log-callable that discards its call: what pick_log returns for a throttled
-    steady-state repeat, so a suppressed heartbeat is a no-op with the same
-    call shape as LOG.debug/LOG.info."""
+    """A log-callable that discards its call: what pick_log returns for a throttled repeat."""
 
 
 class DefaultRouteMode(StrEnum):
-    """Per-keeper default-route mode (the values the model's defaultRouteMode
-    field carries). StrEnum (like constants.Phase) so a member both is its config
-    string and compares by value -- the value flows in from the model verbatim.
-    off: inert (default). observe: log what it would do, no FIB write. enforce:
-    actually install/withdraw."""
+    """Per-keeper default-route mode (the model's defaultRouteMode values, which flow in verbatim).
+    off: inert (default). observe: log what it would do, no FIB write. enforce: install/withdraw."""
     OFF = "off"
     OBSERVE = "observe"
     ENFORCE = "enforce"
@@ -66,10 +56,8 @@ class DefaultRouteMode(StrEnum):
 
 
 class RouteCommand(StrEnum):
-    """The `/sbin/route` commands we issue (route(8) calls add/delete/get
-    'commands'). StrEnum so a member drops straight into the argv list and logs
-    as its bare value (a plain Enum would render 'RouteCommand.ADD' and need
-    .value)."""
+    """The `/sbin/route` commands we issue. StrEnum so a member drops straight into the argv list
+    and logs as its bare value."""
     ADD = "add"
     CHANGE = "change"
     DELETE = "delete"
@@ -79,12 +67,6 @@ class RouteCommand(StrEnum):
 # The IPv4 default. IPv6 is out of scope: no v6 BGP fw<->pve, so no v6 default
 # leak to gate.
 _DEFAULT_DEST = "default"
-
-# UNSET (shared, from util) marks "no desired state recorded yet". The first
-# reconcile then reads as a change, so the entry state (owning / no default /
-# would-install / ...) is logged once at INFO -- the mode-entry heartbeat -- and
-# every unchanged repeat after it drops to DEBUG, keeping steady state out of the
-# default INFO view.
 
 # Consecutive unreadable CARP-role probes tolerated while we still hold a
 # default before we withdraw it. An unreadable probe (ifconfig failed) is
@@ -98,13 +80,11 @@ UNREADABLE_ROLE_STRIKE_LIMIT = 3
 # ---- /sbin/route helpers (stateless; wrap syscmd.route_command; shared by both reconcilers) ----
 
 def run_route(command, dest, gateway=None):
-    """Issue a `/sbin/route` command (best effort); return the CompletedProcess (or
-    None if it could not be launched). The install/withdraw callers confirm the
-    resulting FIB state and ignore this, so a non-zero exit -- an idempotent no-op or
-    a real failure alike -- is only debug-logged and left for that confirm to judge,
-    rather than guessed from route(8)'s wording here. The return is for a caller whose
-    FIB read-back cannot distinguish success (see _resync_default), which checks the exit
-    status instead."""
+    """Issue a `/sbin/route` command (best effort); return the CompletedProcess, or None if it could
+    not be launched. A non-zero exit (an idempotent no-op or a real failure alike) is only
+    debug-logged: the install/withdraw callers confirm the resulting FIB state instead of guessing
+    from route(8)'s wording. The return is for _resync_default, whose FIB read-back cannot tell
+    success, so it checks the exit status."""
     res = route_command(command, dest, gateway)
     if res is not None and res.returncode != 0:
         LOG.debug("route %s %s exit %d: %s", command, dest, res.returncode,
@@ -113,14 +93,10 @@ def run_route(command, dest, gateway=None):
 
 
 def pick_log(changed, steady_log):
-    """Pick the log callable for a desired-state confirmation. A state change
-    logs at INFO the first time the state is entered, and re-arms the throttle
-    so the identical DEBUG repeat does not fire on the very next tick. An
-    unchanged repeat logs at DEBUG at most once per RECONCILE_LOG_INTERVAL
-    (proof the reconciler is alive and its decision); the ticks in between are
-    dropped, so a steady node does not fill the log file with a per-tick
-    line and churn the rotation. `steady_log` is the deciding reconciler's own
-    throttle -- the 0/0 and backup-egress decisions pass separate ones so the two
+    """Pick the log callable for a desired-state confirmation. A state change logs at INFO and
+    re-arms the throttle; an unchanged repeat logs at DEBUG at most once per RECONCILE_LOG_INTERVAL
+    (proof the reconciler is alive and its decision), and the ticks in between are dropped.
+    `steady_log` is the deciding reconciler's own throttle, so the 0/0 and backup-egress decisions
     do not interfere."""
     if changed:
         steady_log.reset()
@@ -130,32 +106,24 @@ def pick_log(changed, steady_log):
 
 
 def withdraw_unless_master(default_reconciler, backup_reconciler, probe):
-    """Drop an owned default UNLESS this node is the CARP master, cleaning the
-    backup-egress set first. `probe` is a callable() -> bool|None returning the
-    CARP-master role; it runs only once the mode would act, so off never spawns it.
-    A confirmed master KEEPS its default (a keeper restart -- a config change or an
-    upgrade -- must not tear it down and flap 0/0; the maintain loop re-adopts it).
-    A backup or an unreadable role (False / None) withdraws, fail-closed, so a stale
-    default is never left for FRR to keep advertising with nothing managing it.
+    """Drop an owned default UNLESS this node is the CARP master, cleaning the backup-egress set
+    first. `probe` is a callable() -> bool|None returning the CARP-master role; it runs only once
+    the mode would act, so off never spawns it. A confirmed master KEEPS its default: a keeper
+    restart (a config change or an upgrade) must not flap 0/0, and the maintain loop re-adopts it.
+    A backup or an unreadable role (False / None) withdraws, fail-closed, so a stale default is
+    never left for FRR to keep advertising with nothing managing it.
 
-    Run at the two process boundaries: main()'s startup fail-stop (on throwaway
-    reconcilers, before the Keeper / capture backend exist and ahead of any
-    arg/backend early-exit that would skip Keeper.run()) and Keeper.run()'s
-    graceful shutdown. off is a no-op; observe logs a would-withdraw without
-    touching the FIB; enforce actually withdraws. The caller gates on a CARP vhid.
+    Run at the two process boundaries: main()'s startup fail-stop (on throwaway reconcilers, ahead
+    of any early-exit that would skip Keeper.run()) and Keeper.run()'s graceful shutdown. observe
+    logs a would-withdraw without touching the FIB. The caller gates on a CARP vhid.
 
-    Ordering: the backup-egress set is cleaned BEFORE the 0/0 withdraw so a stopped
-    keeper leaves no route a later master would loop through (withdraw_backup_egress
-    no-ops when the feature is disabled and cleans only what it owns; see it for why).
-    This is the one sequence that spans the two reconcilers, so it lives here rather
-    than in either object.
+    Ordering: the backup-egress set is cleaned BEFORE the 0/0 withdraw, so a stopped keeper leaves
+    no route a later master would loop through (see withdraw_backup_egress).
 
-    Trade-off: a GENUINE permanent stop (an operator disabling the plugin) on a
-    node that is still CARP master keeps the default in the FIB with nothing
-    managing it after -- the state this withdraw otherwise prevents. That window
-    is narrow (the node is still master, so the default is at least
-    static-correct) and telling it apart from a restart would need a fragile
-    stop-vs-restart signal, so it is accepted."""
+    Trade-off: a GENUINE permanent stop (an operator disabling the plugin) on a node that is still
+    CARP master keeps the default in the FIB with nothing managing it. That window is narrow (the
+    node is still master, so the default is at least static-correct) and telling it apart from a
+    restart would need a fragile stop-vs-restart signal, so it is accepted."""
     if not default_reconciler.enabled:
         return    # off is fully inert: no FIB read/write, no probe.
     backup_reconciler.withdraw_backup_egress()
@@ -166,15 +134,11 @@ def withdraw_unless_master(default_reconciler, backup_reconciler, probe):
 
 
 class UnreadableRoleStrikes:
-    """Fail-closed state for consecutive unreadable CARP-role probes while a lease is
-    held (see DefaultRouteReconciler._on_unreadable_role). record_strike() counts one
-    unreadable probe and returns whether the strike limit is now reached; take_warning() is the
-    rising edge for the once-per-episode fail-closed warning. The two are separate on
-    purpose: the caller calls take_warning() only once it actually withdraws (past its
-    own FIB-read guard), so a tick that reaches the limit but cannot act yet does not
-    consume the episode's one warning. reset() ends the episode when the role reads
-    definite again. The caller owns the withdraw action; this owns only the decision.
-    Single-thread use."""
+    """Fail-closed state for consecutive unreadable CARP-role probes while a lease is held (see
+    DefaultRouteReconciler._on_unreadable_role). Counting a strike and taking the once-per-episode
+    warning are separate on purpose: the caller takes the warning only once it actually withdraws
+    (past its own FIB-read guard), so a tick that reaches the limit but cannot act yet does not
+    consume it. The caller owns the withdraw action. Single-thread use."""
 
     def __init__(self, limit):
         self._limit = limit
@@ -192,9 +156,7 @@ class UnreadableRoleStrikes:
         return self._strikes >= self._limit
 
     def take_warning(self):
-        """True at most once per unreadable episode -- the rising edge for the
-        fail-closed warning. Consumed only when the caller actually acts, so it stays
-        tied to a real withdraw rather than to merely reaching the strike limit."""
+        """True at most once per unreadable episode: the rising edge for the fail-closed warning."""
         if self._warned:
             return False
         self._warned = True
@@ -224,9 +186,8 @@ class _ResyncGate:
         self._requested = True
 
     def take_due(self):
-        """True when a re-assert should fire now. A pending request (consumed here)
-        takes priority and re-arms the gate; otherwise the self-advancing gate fires
-        at most once per interval."""
+        """True when a re-assert should fire now. A pending request (consumed here) takes priority
+        and re-arms the gate."""
         if self._requested:
             self._requested = False
             self._periodic_gate.reset()
@@ -249,9 +210,8 @@ class DefaultRouteReconciler:
 
     def __init__(self, mode: "str | DefaultRouteMode" = DefaultRouteMode.OFF, *,
                  unreadable_role_strike_limit=UNREADABLE_ROLE_STRIKE_LIMIT):
-        # The keeper passes an already-coerced DefaultRouteMode; a plain string (a
-        # test, a direct caller) is coerced here too, treating any unrecognised value
-        # as inert OFF (never guess an active mode). Set-once: exposed read-only via `mode`.
+        # A plain string (a test, a direct caller) is coerced here too; an unrecognised value is
+        # inert OFF (never guess an active mode).
         self._mode = DefaultRouteMode.coerce(mode)
 
         if unreadable_role_strike_limit < 1:
@@ -260,13 +220,11 @@ class DefaultRouteReconciler:
         # Fail-closed-on-unreadable-role decision (strikes + warn-once); see _on_unreadable_role.
         self._unreadable_role = UnreadableRoleStrikes(unreadable_role_strike_limit)
 
-        # Last (want, gateway) we logged, so a steady desired state is confirmed
-        # once at INFO then repeats at DEBUG (see pick_log / UNSET).
+        # Last (want, gateway) logged. UNSET at first, so the first reconcile reads as a change and
+        # the entry state is logged once at INFO; unchanged repeats drop to DEBUG (see pick_log).
         self._last_desired = UNSET
 
-        # Throttle for the unchanged steady-state DEBUG heartbeat, so a quiet
-        # backup/master does not log its (identical) decision every tick and churn
-        # the log rotation. A change re-arms it (see pick_log).
+        # Throttle for the unchanged steady-state DEBUG line (see pick_log).
         self._steady_log = RateLimit(RECONCILE_LOG_INTERVAL)
 
         # Zebra-resync decision (see _resync_default / request_resync): a CARP promotion
@@ -285,13 +243,10 @@ class DefaultRouteReconciler:
         return self._mode in (DefaultRouteMode.OBSERVE, DefaultRouteMode.ENFORCE)
 
     def request_resync(self):
-        """Ask the next reconcile that owns the default to re-assert it once (see
-        _resync_default), even if the FIB already matches. The keeper calls this on a CARP
-        promotion -- the moment a redistributing router is most likely to have
-        dropped the kernel default, because the interface flap that drove the CARP
-        transition is exactly what desyncs it. Safe in any mode: only an enforce
-        reconcile that actually owns the default acts on it; off/observe never write,
-        so the flag is inert there."""
+        """Ask the next reconcile that owns the default to re-assert it once (see _resync_default),
+        even if the FIB already matches. The keeper calls this on a CARP promotion: the interface
+        flap that drove the transition is exactly what desyncs a redistributing router. Inert in
+        off/observe, which never write."""
         self._resync_gate.request()
 
     def reconcile(self, master, bound, gateway):
@@ -331,10 +286,7 @@ class DefaultRouteReconciler:
 
         fib_gateway = self._read_fib_default_gateway()
 
-        # Confirm the desired state once per change at INFO, then quietly at DEBUG:
-        # a steady master ("owning default via X") or backup ("no default held")
-        # states its ownership at the default log view without per-tick spam, and
-        # observe's would-install/would-withdraw stops repeating every tick.
+        # Confirm the desired state once per change at INFO, then quietly at DEBUG (see pick_log).
         desired = (want_default, gateway if want_default else None)
         changed = desired != self._last_desired
         self._last_desired = desired

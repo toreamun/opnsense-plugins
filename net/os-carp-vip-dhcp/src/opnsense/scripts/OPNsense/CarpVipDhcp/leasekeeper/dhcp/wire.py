@@ -156,9 +156,8 @@ def parse_reply(frame: BootpFrame) -> DhcpReply:
 
     message (opt 56) is the server's text (e.g. a NAK reason); subnet_mask
     (opt 1) drives the cross-subnet follow."""
-    # Last value wins per name (as the old assignment chain did). A comprehension
-    # rather than dict(frame.options) so a multi-value option that decodes to a
-    # 3+-tuple is still read by its first value (o[1]) instead of raising.
+    # Last value wins per name. A comprehension rather than dict(frame.options), so a multi-value
+    # option that decodes to a 3+-tuple is still read by its first value (o[1]) instead of raising.
     opts: dict[str, Any] = {o[0]: o[1] for o in frame.options if isinstance(o, tuple)}
 
     # An unset BOOTP address is 0.0.0.0 on the wire; normalize both to None so a
@@ -196,18 +195,16 @@ def build_outbound_options(mtype: str, extra_opts: Iterable[OutboundOption], id_
 
 
 def deliver_guarded(handler: Callable[[Any], object] | None, frame: ArpFrame | BootpFrame | None) -> None:
-    """Run a keeper frame callback under its own guard: a failure in there is
-    a handler bug, not a parse error, and must neither kill the capture
-    thread nor be mislabelled as malformed input. Lives in this low wire layer
-    (which the capture backend imports) rather than in capture.py, so the
-    backend's imports stay acyclic (and a second backend could reuse it)."""
+    """Run a keeper frame callback under its own guard: a failure in there is a handler bug, not a
+    parse error, and must neither kill the capture thread nor be mislabelled as malformed input.
+    Lives in this low wire layer, which the capture backend imports, so the backend's imports stay
+    acyclic."""
     if frame is None:
         return
     try:
         handler(frame)  # pyright: ignore[reportOptionalCall]
     except Exception:  # pylint: disable=broad-exception-caught
-        # A handler bug, not malformed input (parse errors never reach here): make
-        # it visible at the default log view, with a traceback to fix it, rather
-        # than hiding it at DEBUG. We still swallow it so one bad frame cannot kill
-        # the capture thread.
+        # Parse errors never reach here, so this is a handler bug: visible at the default log
+        # view, with a traceback to fix it, and swallowed so one bad frame cannot kill the capture
+        # thread.
         LOG.warning("frame handler error -- dropping this frame", exc_info=True)

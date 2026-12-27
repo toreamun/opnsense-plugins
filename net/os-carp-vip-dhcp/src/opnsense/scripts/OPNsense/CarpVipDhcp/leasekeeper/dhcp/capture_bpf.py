@@ -53,9 +53,6 @@ from .wire import ArpFrame, BootpFrame, OutboundDhcpMessage, deliver_guarded
 LOG = logging.getLogger(LOGGER_NAME)
 
 
-# The raw /dev/bpf backend drives its ioctls through fcntl, which does not
-# exist on non-POSIX development hosts. Import it defensively so the module still
-# loads there; BpfCapture.start() reports the missing module at runtime instead.
 try:
     import fcntl as _fcntl_module
 
@@ -68,11 +65,9 @@ except ImportError:
 
 @dataclass
 class _ReaderGeneration:
-    """One reader generation (one start()): the bpf fd, the reader thread, its stop
-    signal, and the write end of its wake pipe. start() installs the whole generation
-    and stop() clears it as a unit; a reader that outlives its stop() keeps its own
-    fd/wake_reader copies (and its read size, a thread arg -- see BpfCapture), so
-    nothing here is reused under it."""
+    """One reader generation (one start()): the bpf fd, the reader thread, its stop signal, and the
+    write end of its wake pipe. start() installs the whole generation and stop() clears it as a
+    unit; nothing here is reused under a reader that outlives its stop() (see BpfCapture)."""
     fd: int
     thread: threading.Thread
     stop_event: threading.Event
@@ -80,12 +75,12 @@ class _ReaderGeneration:
 
 
 class BpfCapture:  # pylint: disable=too-many-instance-attributes
-    # Eight attributes: the three descriptor settings (iface, promisc, vlan_pcp), the
-    # two callbacks, the reader generation, the parse-error throttle and the published
-    # vlan_pcp_error. Grouping the settings would only add an indirection.
+    # Eight attributes (three descriptor settings, two callbacks, the reader generation, the
+    # parse-error throttle, the published vlan_pcp_error): grouping the settings would only add an
+    # indirection.
     """Capture/send on a raw /dev/bpf descriptor -- no packet library. A
-    reader thread walks the bpf buffer and hands decoded backend-neutral frames
-    to the Capture protocol's callbacks. FreeBSD-only (OPNsense's platform).
+    reader thread walks the bpf buffer and hands decoded frames to the two
+    callbacks. FreeBSD-only (OPNsense's platform).
 
     Shutdown uses a self-pipe rather than a poll timeout: the reader blocks in
     select() on both the bpf fd and a wake pipe, and stop() writes one byte to
@@ -118,9 +113,8 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
 
     @staticmethod
     def unavailable_reason() -> "str | None":
-        """Why this backend cannot run on this host, or None if it can. The raw
-        /dev/bpf backend drives its ioctls through fcntl, which exists only on
-        POSIX (the daemon's platform is FreeBSD)."""
+        """Why this backend cannot run on this host, or None if it can. Its ioctls go through fcntl,
+        which exists only on POSIX."""
         if fcntl is None:
             return "no fcntl module on this platform (the bpf backend is FreeBSD-only)"
         return None
@@ -144,9 +138,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
             step = "configure"
             buflen = self._configure(fd)
 
-            # The reader owns fd and wake_reader and closes them when it exits; buflen
-            # rides along as an arg so a later start()'s _configure never rebinds the
-            # read size under a still-running old reader.
+            # From here the reader owns fd, wake_reader and buflen (see the class docstring).
             step = "reader thread"
             stop_event = threading.Event()
             thread = threading.Thread(
@@ -250,11 +242,9 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         return self._generation is not None and self._generation.thread.is_alive()
 
     def _read_loop(self, fd: int, wake_reader: int, stop_event: threading.Event, buflen: int) -> None:
-        """Reader thread: block in select() on the bpf fd and the wake pipe;
-        stop() writes to the pipe to end the wait. Owns fd and wake_reader and
-        closes both on exit, so the fd's lifetime ends exactly when this thread
-        does. buflen is this generation's own read size (an arg, not read off the
-        instance), so a concurrent restart cannot change it under us."""
+        """Reader thread: block in select() on the bpf fd and the wake pipe; stop() writes to the
+        pipe to end the wait. Owns fd and wake_reader and closes both on exit; buflen is this
+        generation's own read size (see the class docstring)."""
         try:
             while not stop_event.is_set():
                 try:

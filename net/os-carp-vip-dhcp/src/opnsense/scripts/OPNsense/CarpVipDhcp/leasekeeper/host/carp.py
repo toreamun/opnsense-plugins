@@ -1,13 +1,8 @@
-"""The CARP-role state machine for one keeper: it watches the master/backup role,
-owns the early-renew latch and the demote-on-lease-loss grace clock, and fires the
-promotion side effects through an injected hook. Kept in its own module so the role
-logic (which the demote-on-lease-loss fail-stop builds on) has one home, separate
-from the maintain loop that drives it. The raw ifconfig probe and the promotion side
-effects (ARP nudge + default-route resync) and the role-change hook (the keeper's
-heartbeat) are injected, so this object stays pure
-role logic with no capture / route / nudge dependencies. The module also holds the
-CARP-master decision helpers (carp_master_from_text on ifconfig text; probe_carp_master runs the
-ifconfig probe itself, while RoleWatcher still has it injected).
+"""The CARP-role state machine for one keeper (RoleWatcher): the master/backup role, the early-renew
+latch and the demote-on-lease-loss grace clock. The probe, the promotion side effects and the
+role-change hook are injected, so it has no capture / route / nudge dependencies. Also the
+CARP-master decision helpers: carp_master_from_text on ifconfig text, and probe_carp_master, which
+runs the ifconfig probe itself.
 """
 import logging
 from collections.abc import Callable
@@ -43,9 +38,7 @@ class RoleWatcher:
         # no-vhid keeper has no CARP role to watch and is the permanent sole master.
         self.last_known_master: bool | None = None if vhid else True
 
-        # Raw latch / grace fields, managed through the methods below (renew_pending /
-        # take_renew / cancel_renew / update_demote_due); private so a caller cannot bypass the
-        # role gate or shift the grace epoch by writing them directly.
+        # Private, so a caller cannot bypass the role gate or shift the grace epoch by writing them.
         self._early_renew_armed = False
         self._unbound_master_since = None
 
@@ -78,11 +71,9 @@ class RoleWatcher:
             self._early_renew_armed = True
             self._on_promote()
         elif not master and prev:
-            # The symmetric event: without it, "why did the nudges stop?" needs ifconfig
-            # instead of the log. A pending early-renew latch is left as-is:
-            # renew_pending()/take_renew() gate on the role, so it goes inert now that
-            # this node is backup (a backup must not renew), and the next promotion
-            # re-arms it -- no by-hand clear here to drift out of sync.
+            # The symmetric event: without it, "why did the nudges stop?" needs ifconfig instead of
+            # the log. A pending early-renew latch is left as-is: it is inert on a backup (see
+            # renew_pending, a backup must not renew) and the next promotion re-arms it.
             LOG.info("lost CARP master for vhid %s -- ARP nudges pause on this node", self._vhid)
 
         self.last_known_master = bool(master)  # a definite role here: UNSET was probed, None returned above
@@ -158,18 +149,14 @@ class RoleWatcher:
 
 
 def carp_master_from_text(ifconfig_text, vhid):
-    """CARP-master decision from ifconfig text: True/False for the vhid, None when
-    the text is missing (probe failed), True when no vhid (nothing to gate on).
-    Parsing lives in ifparse.is_carp_master; this adds only the keeper policy that
-    a keeper with no vhid has nothing to gate on."""
+    """CARP-master decision from ifconfig text: True/False for the vhid, None when the text is
+    missing (probe failed), True when no vhid (a keeper with no vhid has nothing to gate on)."""
     if not vhid:
         return True
     return is_carp_master(ifconfig_text, vhid)
 
 
 def probe_carp_master(iface, vhid):
-    """CARP-master role for `vhid` on `iface` (True/False, None on probe failure).
-    Needs no Keeper, so the daemon entry point can gate its startup default
-    withdraw on the role before the Keeper exists. Keeper._probe_carp_master
-    uses the same carp_master_from_text decision."""
+    """CARP-master role for `vhid` on `iface` (True/False, None on probe failure). Needs no Keeper,
+    so the daemon entry point can gate its startup default withdraw on the role before one exists."""
     return carp_master_from_text(ifconfig(iface), vhid)

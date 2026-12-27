@@ -59,13 +59,11 @@ class DhcpHooks:
 
 
 class DhcpClient:  # pylint: disable=too-many-instance-attributes
-    """RFC 2131 client for one chaddr: owns the held binding (a Lease)
-    and the stateful protocol sequences
-    (INIT-REBOOT / DORA / RENEW / REBIND / RELEASE) with their send/await
-    machinery (exchange). It does NOT own the packet capture: sends travel through the
-    injected capture backend, and the capture owner hands xid-matched replies
-    to feed(). Policy stays with the caller through the injected DhcpHooks
-    (is_stopping / is_backup / ensure_capture / on_changed_address; see that type)."""
+    """RFC 2131 client for one chaddr: owns the held binding (a Lease) and the stateful protocol
+    sequences (INIT-REBOOT / DORA / RENEW / REBIND / RELEASE) with their send/await machinery
+    (exchange). It does NOT own the packet capture: sends travel through the injected capture
+    backend, and the capture owner hands xid-matched replies to feed(). Policy stays with the
+    caller through the injected DhcpHooks."""
 
     def __init__(self, capture, chaddr, eth_src, options: ClientOptions, *, hooks: DhcpHooks):
         self.chaddr = chaddr
@@ -397,13 +395,11 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             self._back_off(attempt, held)
         return False
 
-    # init_reboot() and renew() share _request_offer's REQUEST->ACK shape: they are
-    # the RFC 2131 REBOOTING and RENEWING/REBINDING states next to REQUESTING.
-    # They stay separate linear loops on purpose -- the three differ on nine
-    # axes (options, ciaddr, attempts, timeout, backoff, send-failure policy,
-    # expected address, changed-address phase, bind action), so a shared
-    # parametrized engine would turn each into config that is harder to audit
-    # against the RFC than the plain loop it replaces.
+    # init_reboot() and renew() share _request_offer's REQUEST->ACK shape: they are the RFC 2131
+    # REBOOTING and RENEWING/REBINDING states next to REQUESTING. They stay separate linear loops
+    # on purpose: the three differ on nine axes (options, ciaddr, attempts, timeout, backoff,
+    # send-failure policy, expected address, changed-address phase, bind action), so a shared
+    # parametrized engine would be harder to audit against the RFC than the plain loops.
     def init_reboot(self, request_ip):
         """INIT-REBOOT (RFC 2131 4.3.2): we already know the address we want
         (request_ip), so REQUEST it directly instead of a full DISCOVER -- one

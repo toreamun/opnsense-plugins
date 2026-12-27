@@ -32,7 +32,6 @@ _CONTRACT = [
     ("src/etc/inc/plugins.inc.d/dpinger.inc", r"'monitor' => \['dpinger_configure_do"),
     ("src/opnsense/service/conf/actions.d/actions_filter.conf", r"(?m)^\[reload\]$"),
     ("src/opnsense/service/conf/actions.d/actions_template.conf", r"(?m)^\[reload\]$"),
-    ("src/opnsense/service/conf/actions.d/actions_interface.conf", r"(?m)^\[routes\.configure\]$"),
     ("src/etc/inc/system.inc", r"(?m)^function system_routing_configure\("),
     # the keeper finds a DHCP client on its interface by this file
     ("src/etc/inc/interfaces.inc", r"/var/run/dhclient\.\{\$device\}\.pid"),

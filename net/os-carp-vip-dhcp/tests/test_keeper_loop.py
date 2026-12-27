@@ -324,6 +324,12 @@ def test_the_client_id_sent_for_a_setting(lk, settings, client_id):
     assert _keeper(lk, **settings)._dhcp.exchange.client_id == client_id
 
 
+def test_the_client_id_follows_a_client_mac_override(lk):
+    # The template passes an override as the keeper's chaddr.
+    keeper = lk.Keeper("eth0", "02:aa:bb:cc:dd:ee", "100.64.4.7", heartbeat_path=None, client_id="mac")
+    assert keeper._dhcp.exchange.client_id == bytes.fromhex("0102aabbccddee")
+
+
 def test_client_id_mac_on_the_wire(lk):
     # Option 61, length 7, type 1, then the 6 MAC bytes: the bytes a server compares.
     keeper = _keeper(lk, client_id="mac")

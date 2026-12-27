@@ -297,6 +297,11 @@ def test_carp_states_empty_when_ifconfig_unavailable(monkeypatch):
     assert not status.live_carp_roles()
 
 
+def test_carp_states_empty_when_no_carp_interfaces(monkeypatch):
+    _command_prints(monkeypatch, "em0: flags\n\tstatus: active\n")
+    assert not status.live_carp_roles()
+
+
 def test_carp_demotion_parses_counter(monkeypatch):
     _command_prints(monkeypatch, "2\n")
     assert status.carp_demotion() == 2

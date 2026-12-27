@@ -583,6 +583,9 @@
  "test_status.py::test_carp_states_empty_when_ifconfig_unavailable": [
   "run /sbin/ifconfig | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
  ],
+ "test_status.py::test_carp_states_empty_when_no_carp_interfaces": [
+  "run /sbin/ifconfig | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
+ ],
  "test_status.py::test_carp_states_includes_init_and_ignores_non_carp": [
   "run /sbin/ifconfig | capture_output=True check=False errors='replace' input=None quiet=True text=True timeout=5"
  ],

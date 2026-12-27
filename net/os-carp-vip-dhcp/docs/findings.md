@@ -78,7 +78,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | Finding | From | Status |
 |---|---|---|
 | **ISP lines and DHCP servers** | | |
-| [Orange France does not answer our broadcast renewals](#orange-france-does-not-answer-our-broadcast-renewals) | field, bench | open |
+| [Orange France does not answer our broadcast renewals](#orange-france-does-not-answer-our-broadcast-renewals) | field, bench | settled |
 | [Other ISPs do answer a broadcast renewal](#other-isps-do-answer-a-broadcast-renewal) | production | settled |
 | [Orange France needs VLAN priority 6 and identity options](#orange-france-needs-vlan-priority-6-and-identity-options) | field | settled |
 | [Changing the client identifier makes you a new client](#changing-the-client-identifier-makes-you-a-new-client) | field, bench | settled |
@@ -99,17 +99,17 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [MAC learning must be on in the switch](#mac-learning-must-be-on-in-the-switch) | field, bench | settled |
 | [Unicast CARP cannot work with a shared MAC](#unicast-carp-cannot-work-with-a-shared-mac) | source | not tested |
 | [The netgraph rewrite: what the bench taught us](#the-netgraph-rewrite-what-the-bench-taught-us) | bench | experimental |
-| [An interface that is made again leaves the keeper deaf](#an-interface-that-is-made-again-leaves-the-keeper-deaf) | source | open |
+| [An interface that is made again leaves the keeper deaf](#an-interface-that-is-made-again-leaves-the-keeper-deaf) | source | settled |
 | [The new master announces the VIP from its own MAC](#the-new-master-announces-the-vip-from-its-own-mac) | bench | settled |
 | **The DHCP client** | | |
 | [Why we do not use dhclient](#why-we-do-not-use-dhclient) | source | settled |
 | [Broadcast renewals rested on a premise nobody had tested](#broadcast-renewals-rested-on-a-premise-nobody-had-tested) | source, bench | open |
-| [The lease was given up at T2](#the-lease-was-given-up-at-t2) | field, source | open |
+| [The lease was given up at T2](#the-lease-was-given-up-at-t2) | field, source | settled |
 | [A short backup spell made the keeper give up a valid lease](#a-short-backup-spell-made-the-keeper-give-up-a-valid-lease) | source | open |
 | [The lease clock must be a clock](#the-lease-clock-must-be-a-clock) | field, source, bench | settled |
 | [Of two answers the last one won](#of-two-answers-the-last-one-won) | source | settled |
 | [A time without a date read as no renewal](#a-time-without-a-date-read-as-no-renewal) | field | settled |
-| [dhclient's pauses between renewals have no fixed limit](#dhclients-pauses-between-renewals-have-no-fixed-limit) | source | open |
+| [dhclient's pauses between renewals have no fixed limit](#dhclients-pauses-between-renewals-have-no-fixed-limit) | source | settled |
 | [A long outage overflows the secs field](#a-long-outage-overflows-the-secs-field) | source, bench | settled |
 | [Ask for every option you need](#ask-for-every-option-you-need) | source | settled |
 | [INIT-REBOOT first after a start](#init-reboot-first-after-a-start) | production | settled |
@@ -142,15 +142,15 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [Saving on the master changes nothing on the backup](#saving-on-the-master-changes-nothing-on-the-backup) | field, source | settled |
 | [Syncing the virtual IPs overwrites the address on the other node](#syncing-the-virtual-ips-overwrites-the-address-on-the-other-node) | source | settled |
 | [A WAN that gets its own address can lose the VIP](#a-wan-that-gets-its-own-address-can-lose-the-vip) | bench, source | settled |
-| [Config sync does not migrate settings](#config-sync-does-not-migrate-settings) | source | open |
+| [Config sync does not migrate settings](#config-sync-does-not-migrate-settings) | source | settled |
 | [One invalid value stops every keeper's migration](#one-invalid-value-stops-every-keepers-migration) | source | settled |
 | [What configd does and does not do](#what-configd-does-and-does-not-do) | bench, source | settled |
 | [What a follow has to do besides moving the address](#what-a-follow-has-to-do-besides-moving-the-address) | bench, production, source | open |
-| [Our errors can take down OPNsense's own pages](#our-errors-can-take-down-opnsenses-own-pages) | source | open |
-| [Core does not check every right for us](#core-does-not-check-every-right-for-us) | source | open |
+| [Our errors can take down OPNsense's own pages](#our-errors-can-take-down-opnsenses-own-pages) | source | settled |
+| [Core does not check every right for us](#core-does-not-check-every-right-for-us) | source | settled |
 | [A keeper must be found by what it is, not by its pidfile](#a-keeper-must-be-found-by-what-it-is-not-by-its-pidfile) | bench | settled |
 | [A keeper's last heartbeat can be from another run](#a-keepers-last-heartbeat-can-be-from-another-run) | source | open |
-| [Packages and FreeBSD versions](#packages-and-freebsd-versions) | bench, source | open |
+| [Packages and FreeBSD versions](#packages-and-freebsd-versions) | bench, source | settled |
 | **Test bench** | | |
 | [A green run can prove nothing](#a-green-run-can-prove-nothing) | bench | settled |
 | [What the bench cannot show](#what-the-bench-cannot-show) | bench | settled |
@@ -174,6 +174,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   | 17 December | 1.19.1 | the first T1 of a fresh lease: RENEW unanswered three times, then REBIND too, while the gateway answered every ARP request |
   | 19 December | 1.19.1 | after 34 hours of silence the keeper gave up the lease, 40 minutes after its T2; DISCOVER was answered in 0.2 s, and the user noticed nothing. The log posted masks the address |
   | 25 December | an older one, then 1.21.0-rc.1 | REBIND unanswered on the master up to the upgrade (15:42:02). Eight seconds later the upgraded backup, now the master, had the same address, and the upgraded first node at 15:44:05. The log posted does not show which request was answered, or the older version |
+  | 25 and 26 December | 1.21.0-rc.1 | two failovers, one each way: each time the new master's RENEW was answered when sent to the server. Then the first ordinary renewal, at 22:00:09 the next day: answered in the same way, 85536 s after the second failover (22:14:33), which is the T1 the server gave |
 
 - **Shows**: no answer to a broadcast REQUEST for the address in use reaches the keeper on this
   line, even when all else is well. It does answer DISCOVER, normally at once, but not always the
@@ -186,7 +187,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   - 1.19.1: REBIND ends on the clock. Before, it lasted almost twice as long as it should, with
     this lease about 15 to 20 hours past the expiry (estimated from the code).
   - 1.19.3: the lease clock, `secs` and the log of a failed renewal.
-  - 1.21.0, so far as a pre-release: RENEW goes straight to the server first, as `dhclient` does,
+  - 1.21.0: RENEW goes straight to the server first, as `dhclient` does,
     with one broadcast in each round. From T2 the keeper alternates REBIND and DISCOVER and keeps
     the lease until it expires.
 - **Where**: `renewal.py:_ask_until_expiry`, `dhcpclient.py:renew`; `test_unicast_renew.py`,
@@ -199,11 +200,9 @@ and that no address has slipped in. It cannot check that the text is still true.
   lease may already have run out. The logs do not show when it was obtained. On the bench, a
   server that drops broadcast REQUESTs gives the same pattern, and a direct RENEW cures it. That
   does not prove that Orange is such a server.
-  That Orange answers a **direct** RENEW is confirmed: on 25 December 2026, with 1.21.0-rc.1 on both
-  nodes, two failovers, one each way, renewed at once, and the user's log says that both were answered
-  when sent to the server. The ACK had `giaddr` set, so there is a relay in between.
-- **Open**: the first ordinary renewal at T1, without a failover before it. That a broadcast
-  renewal would have been ignored at the same moment is not shown.
+  That Orange answers a **direct** RENEW is confirmed by the user's logs, after a failover and at an
+  ordinary T1. The ACK had `giaddr` set, so there is a relay in between. That a broadcast renewal
+  would have been ignored at the same moment is not shown.
 
 ### Other ISPs do answer a broadcast renewal
 
@@ -543,7 +542,6 @@ and that no address has slipped in. It cannot check that the text is still true.
   That was seen in two ways of bringing the card back, on 25 December 2026. The change matters when
   a capture dies and no promotion follows: on a node that stays master, or stays backup (1.20.0 did
   neither). A unit test covers it.
-- **Open**: the final release.
 
 ### The new master announces the VIP from its own MAC
 
@@ -583,8 +581,8 @@ and that no address has slipped in. It cannot check that the text is still true.
   [#128](https://github.com/toreamun/opnsense-plugins/issues/128) to find it.
 - **Did**: the RFC matrix has a column for the premise and one for its test. A direct RENEW is
   written and tested on the bench: with a server that ignores broadcasts, with one that ignores
-  direct requests, through a router, and with a server that is away at T1. It is in 1.21.0, so far
-  as a pre-release.
+  direct requests, through a router, and with a server that is away at T1. It is in 1.21.0,
+  and a real line that never answered the broadcast ones answers it.
 - **Where**: `dhcpclient.py:renew`; `test_unicast_renew.py`; rows REN-1, REN-2 and DSC-2.
 - **Certainty**: the bench part is measured: a server that drops broadcast renewals costs the old
   code the lease, and the new code renews at once.
@@ -598,15 +596,14 @@ and that no address has slipped in. It cannot check that the text is still true.
   T2 of its own; on the Orange line 14 hours. The log said "lease expired".
 - **Shows**: a server that is away for a while costs the lease earlier than it must. RFC 2131
   keeps it until it expires. On the Orange line the early DISCOVER happened to be what helped.
-- **Did**: 1.20.0 says in the log what happened. Decided on 23 December 2026 and in 1.21.0, so far
-  as a pre-release: keep the lease until it expires, alternate REBIND and DISCOVER from T2, and
+- **Did**: 1.20.0 says in the log what happened. Decided on 23 December 2026 and in 1.21.0:
+  keep the lease until it expires, alternate REBIND and DISCOVER from T2, and
   forget the old lease only when a new one is confirmed. An early DISCOVER *instead* of the lease was
   rejected: a master without a lease loses its default route in Enforce if the first DISCOVER does
   not bring a new one.
 - **Where**: `renewal.py:_retry_plan`, `renewal.py:_ask_until_expiry`;
   `test_lease_until_expiry.py`; rows RBD-1, TMR-5 and TMR-8.
 - **Certainty**: measured on the bench. No real line has shown a lease kept past T2 yet.
-- **Open**: the final release.
 
 ### A short backup spell made the keeper give up a valid lease
 
@@ -623,7 +620,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Where**: `lease.py:forget_age`, `renewal.py:_retry_plan`;
   `test_lease_timing.py::test_a_backup_spell_does_not_shorten_the_lease`; rows REN-6 and TMR-5.
 - **Certainty**: simulated and unit tested; not seen on a real line.
-- **Open**: the final release. The other way is kept as it was: after a spell near or past the expiry the lease is
+- **Open**: the other way is kept as it was: after a spell near or past the expiry the lease is
   still tried for T2 - T1, as the master may have renewed it.
 
 ### The lease clock must be a clock
@@ -684,11 +681,10 @@ and that no address has slipped in. It cannot check that the text is still true.
   15000 on an unanswered 3-day lease with the default timers, and up to 21000 with Orange's.
 - **Shows**: neither is a model for us. `dhclient` leaves too much to chance on short leases, the
   RFC rule is too sparse for them, and our own pace is far too dense on long ones.
-- **Did**: decided on 23 December 2026 and in 1.21.0, so far as a pre-release: pauses of about 10,
+- **Did**: decided on 23 December 2026 and in 1.21.0: pauses of about 10,
   20, 40, 80 and 160 s, then at most 5 minutes, never more than half the time left.
 - **Where**: `renewal.py:_RetryPauses`, `constants.py:RETRY_PAUSE_MAX`; rows TMR-6 and TMR-7.
 - **Certainty**: calculated and simulated, never captured from a real `dhclient`.
-- **Open**: the final release.
 
 ### A long outage overflows the secs field
 
@@ -816,7 +812,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   its keeper started, which is the normal state of a backup. The keeper compares with its own
   lease and has none. Measured on two nodes, 23 December 2026: it heard the ACK, did not follow,
   became master with the old address after 2.5 s, asked for itself and had the new one after 3.4 s.
-  1.21.0, so far a pre-release, compares with the configured address: the nodes then disagreed for
+  1.21.0 compares with the configured address: the nodes then disagreed for
   0.12 s. When the server answers the master alone, the backup cannot hear it, and they disagree for
   3.3 s with the fix and 3.5 s without. We accept that: the new address was in service on a master
   after 3.7 to 3.8 s in all four runs, because CARP starts over when the address changes. The
@@ -1119,11 +1115,10 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Shows**: a node on the new version can get settings in the old form from its peer. Before the
   latest fix, one harmless save there could reset the lease policy and client identifier of every
   keeper.
-- **Did**: upgrade both nodes before you save or sync. From 1.21.0, not released yet, the model
+- **Did**: upgrade both nodes before you save or sync. From 1.21.0 the model
   reads the old form each time it loads.
 - **Where**: `LegacyKeeperFields.php`; `test_legacy_fields.php`, `test_migration.php`.
 - **Certainty**: shown with OPNsense's own code, not with a real sync.
-- **Open**: the release of the fix.
 
 ### One invalid value stops every keeper's migration
 
@@ -1186,11 +1181,10 @@ and that no address has slipped in. It cannot check that the text is still true.
   An exception in ours stops the whole list, OPNsense's own entries included.
 - **Shows**: these two places must catch everything. Classes can be missing for a moment during an
   upgrade.
-- **Did**: the service list is guarded in 1.20.0, the status banner from 1.21.0, not released yet.
+- **Did**: the service list is guarded in 1.20.0, the status banner from 1.21.0.
 - **Where**: `src/etc/inc/plugins.inc.d/carpvipdhcp.inc`, `CarpVipDhcpStatus.php`;
   `test_services.php`, `test_status_banner.php`.
 - **Certainty**: shown in PHP, never seen on a node.
-- **Open**: the release of the guard on the banner.
 
 ### Core does not check every right for us
 
@@ -1200,14 +1194,13 @@ and that no address has slipped in. It cannot check that the text is still true.
   in a keeper; the alias sync, which runs as root, then overwrote it.
 - **Shows**: what a page starts as root must be judged by what it does, not by who may open the
   page. The right to use the plugin is not the right to change the rest of the firewall.
-- **Did**: from 1.21.0, not released yet: our controllers check the read-only right themselves,
+- **Did**: from 1.21.0 our controllers check the read-only right themselves,
   until every supported release does it. Naming an alias that the plugin did not make, or enabling
   a keeper that does, takes the privilege *Firewall: Alias: Edit*. Other settings of a keeper that
   already has one can still be saved.
 - **Where**: `DeniesReadOnlyUser.php`, `SettingsController.php:aliasRefusal`, `SyncedAlias.php`;
   `test_read_only.php`, `test_alias_right.php`.
 - **Certainty**: tested with OPNsense's own access control in three versions, not in a browser.
-- **Open**: the release of the fix.
 
 ### A keeper must be found by what it is, not by its pidfile
 
@@ -1228,7 +1221,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   held, for up to ten minutes. A backup that never got going was shown as standby for good. And
   the gateway of a keeper that was stopped could be shown as reachable.
 - **Shows**: a reader of the file must know when the keeper started, and what no heartbeat means.
-- **Did**: from 1.21.0, not released yet, the banner and `status.py` both compare the heartbeat with
+- **Did**: from 1.21.0 the banner and `status.py` both compare the heartbeat with
   the start. `status.py` alone judges the lease and the gateway, and the page and the widget show
   its answer. Each used to judge by itself, and they differed: a backup with another address than
   the VIP's was a warning on the page and standby in the widget.
@@ -1236,7 +1229,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   `CarpVipDhcpStatus.php:heartbeatProblem`;
   `test_status.py`, `test_status_page.py`, `test_status_banner.php`.
 - **Certainty**: read in the source and shown in tests, not seen on a node.
-- **Open**: the release of the fix. When a keeper crashes and `daemon(8)` starts it again, the start
+- **Open**: when a keeper crashes and `daemon(8)` starts it again, the start
   time stays the old one, so its last heartbeat still counts, for ten minutes at most.
 
 ### Packages and FreeBSD versions
@@ -1257,12 +1250,14 @@ and that no address has slipped in. It cannot check that the text is still true.
   upgrade meets the crash, but going back does, and so does the upgrade after that.
 - **Did**: it does not any more (1.20.0). `install.sh` stops before it changes anything if Python
   is too old for the latest release (a pinned one is not checked). The notes of 1.20.0 tell how to
-  go back on 26.1: remove the package and the plugin's two folders first.
+  go back on 26.1: remove the package and the plugin's two folders first. Since then `install.sh`
+  removes the files of the new and the old package that no package owns, before and after it
+  installs, and says which. If the installation fails or is stopped, those it removed before it
+  are put back. A plain `pkg add -f` still leaves them.
 - **Where**: `Makefile`, `install.sh`, `+PRE_DEINSTALL.post`; `test_install_script.py`,
-  `test_package_scripts.py`.
+  `test_install_leftovers.py`, `test_package_scripts.py`.
 - **Certainty**: measured, with a backtrace of the crash. The upgrades between versions were
   compared by their lists of files; 1.19.3 to 1.20.0 was also run.
-- **Open**: `install.sh` could remove files of the package that no package owns before it installs.
 
 ---
 
@@ -1291,7 +1286,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   switches can only be learnt from users, which is why the issues matter so much.
 - **Did**: the option to listen in promiscuous mode is kept for such cards. Up to 1.20.0 it is
   called **ARP listen in promiscuous mode** and works only while the ARP nudge is on. From 1.21.0
-  (so far a pre-release) it is **Listen in promiscuous mode** and no longer needs the nudge, since
+  it is **Listen in promiscuous mode** and no longer needs the nudge, since
   the server's answer to a direct RENEW needs it too.
 - **Where**: `capture_bpf.py:_configure`; row RCV-10.
 - **Certainty**: measured.

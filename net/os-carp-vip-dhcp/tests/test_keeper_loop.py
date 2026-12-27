@@ -578,6 +578,7 @@ def test_shutdown_withdraws_default_only_when_not_master(lk, monkeypatch, master
     # A real DefaultRouteReconciler, over the FakeRoute.
     _run_to_shutdown(_runnable_keeper(lk, monkeypatch, master=master, route=fake, vhid=254,
                                       default_route_mode="enforce"))
+
     if expect_delete:
         assert "delete" in fake.verbs and fake.gw is None
     else:

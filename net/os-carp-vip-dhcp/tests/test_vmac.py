@@ -112,7 +112,7 @@ def test_off_at_startup_removes_only_a_leftover_without_probing(ng):
 
     # kldstat, then our name and the interface's hooks (an unnamed leftover): no mutation.
     assert ng.verbs() == ["show", "show"] and not ng.mutations() and not probed
-    assert ng.calls[0][0] == "/sbin/kldstat"
+    assert ng.calls[0] == ["/sbin/kldstat", "-q", "-m", "ng_patch"]
 
     ng.add_patch(NODE, "vtnet0", config=WANTED)
     ng.calls.clear()
@@ -133,6 +133,7 @@ def test_master_builds_in_one_session_and_reads_back(ng, caplog):
     assert [c[2] for c in ng.calls if c[0].endswith("kldload")] == ["ng_ether", "ng_patch"]
     assert e.status() == "built"
     assert "built vmac_vtnet0 (in -> vtnet0.upper, out -> vtnet0.lower), source MAC " + VMAC in caplog.text
+    assert "vtnet0 getautosrc: 0 (want 0)" in caplog.text
     assert not _warnings(caplog)
 
 
@@ -441,10 +442,11 @@ def test_an_unnamed_leftover_on_the_hooks_is_scrubbed(ng, caplog, role):
         e.reconcile(role)
     assert "<unnamed>" not in ng.nodes
     assert _built(ng) is role and e.status() == ("built" if role else "native")
+    assert ng.verbs().count("shutdown") == 1
     assert sum("unnamed patch node" in r.getMessage() for r in _warnings(caplog)) == 1
 
 
-def test_a_master_rebuilds_at_once_after_scrubbing_a_leftover_beside_its_half_graph(ng):
+def test_a_master_rebuilds_at_once_after_scrubbing_a_leftover_beside_its_half_graph(ng, caplog):
     # Our named node holds only upper and an unnamed leftover holds lower: the teardown
     # removes both, so the same pass must see nothing of ours left and build afresh.
     ng.add_patch(NODE, "vtnet0", hooks=("in",))
@@ -455,6 +457,20 @@ def test_a_master_rebuilds_at_once_after_scrubbing_a_leftover_beside_its_half_gr
     e.reconcile(True)
     assert "<unnamed>" not in ng.nodes
     assert _built(ng) and e.status() == "built"
+    assert ng.verbs().count("shutdown") == 2         # each of them once
+    assert "not the wanted graph" not in caplog.text
+
+
+def test_a_master_reads_the_hooks_again_after_scrubbing_a_leftover(ng):
+    # One read finds the leftover and two are the teardown's own; the next one fails.
+    ng.nodes["<unnamed>"] = vm_node("patch")
+    ng.link("<unnamed>", "in", "vtnet0", "upper")
+    ng.knobs.ether_reads = 3
+    e = _egress()
+
+    e.reconcile(True)
+    assert "<unnamed>" not in ng.nodes
+    assert e.status() == "unavailable:ngctl" and not ng.builds()
 
 
 # ---- ownership by signature, removal by ID, another CARP group, markers ----
@@ -486,6 +502,33 @@ def test_our_named_node_is_shut_down_by_its_id(ng):
     shutdowns = [c[2] for c in ng.calls if c[1:2] == ["shutdown"]]
     assert NODE not in ng.nodes
     assert shutdowns and all(t.startswith("[") and t.endswith("]:") for t in shutdowns)
+
+
+def test_our_named_node_goes_also_when_the_hooks_cannot_be_read(ng):
+    ng.add_patch(NODE, "vtnet0", config=WANTED)
+    ng.knobs.ether_reads = 0
+    e = _egress()
+    e.reconcile(False)
+    assert NODE not in ng.nodes
+    assert e.status() != "native"                    # what is left on the hooks is not known
+
+
+def test_our_node_off_the_hooks_is_not_taken_for_removed(ng):
+    ng.add_patch(NODE, "vtnet0", hooks=())
+    ng.knobs.shutdown_lies = True
+    e = _egress()
+    e.reconcile(False)
+    assert e.status() == "failed:teardown"
+
+
+def test_a_backup_with_nothing_on_the_hooks_reports_no_failed_removal(ng, caplog):
+    ng.add_patch(NODE, "vtnet0", hooks=())
+    ng.knobs.show = "fails"                          # our name cannot be read
+    e = _egress()
+    with caplog.at_level(logging.WARNING, logger="lease-keeper"):
+        e.reconcile(False)
+    assert e.status() == "unavailable:ngctl"
+    assert "still present after shutdown" not in caplog.text
 
 
 def test_the_header_id_is_parsed():

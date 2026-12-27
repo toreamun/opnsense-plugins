@@ -2,8 +2,8 @@
 
 The rest of the plugin asks for named operations (route_get, iface_ipv4, ngctl, ...) and never
 builds a command line: the program paths, their flags and, for the reads, the parsing of their
-output (via ifparse and routeparse) live here. The tests' command recorder and real-command guard
-sit at this seam, and a test keeps every other module from importing run, spawn or a program path.
+output (via ifparse and routeparse) live here. The tests' guard against real commands
+sits at this seam, and a test keeps every other module from importing run, spawn or a program path.
 
 Every shell-out is argv only, never a shell (so no injection surface), in one of two shapes:
 

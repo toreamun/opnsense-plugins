@@ -339,7 +339,7 @@ def test_every_state_has_its_status_page_text_and_banner_category():
         php = f.read()
     table = volt.split("const vmacReasons = {", 1)[1].split("};", 1)[0]
     reasons = set(re.findall(r"'([a-z-]+)':", table))
-    banner = re.search(r"vmac=\(([a-z|]+)\):", php)
+    banner = re.search(r"vmac=\(unknown\\b\|\(\?:([a-z|]+)\):", php)
     assert banner is not None
     categories = set(banner.group(1).split("|"))
 
@@ -358,4 +358,4 @@ def test_every_state_has_its_status_page_text_and_banner_category():
     assert 0 < line.index("k.stalled") < line.index("state === 'built'")
 
     # unknown on a confirmed master (the CARP groups could not be read) is raised too.
-    assert f"vmac={vm.VmacState.UNKNOWN}\\b" in php
+    assert f"vmac=({vm.VmacState.UNKNOWN}\\b" in php

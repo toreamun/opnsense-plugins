@@ -311,40 +311,28 @@ class CarpVipDhcpStatus extends AbstractStatus
      */
     private function rewriteProblem(string $heartbeat, bool $unremovedReported): ?array
     {
-        // unknown on a confirmed master: the role was read but the CARP groups on the
-        // interface were not, so the keeper builds nothing and removes the rewrite after a
-        // few probes. (With an unreadable role the heartbeat has no master=1.)
-        if (preg_match('/\bvmac=unknown\b/', $heartbeat) && $this->heartbeatIsMaster($heartbeat)) {
-            return self::maybePassing(sprintf(
-                gettext('source MAC rewrite on the master cannot be verified (%s)'),
-                'unknown'
-            ));
+        if (!preg_match('/\bvmac=(unknown\b|(?:refused|failed|unavailable):\S+)/', $heartbeat, $m)) {
+            return null;
         }
-        if (preg_match('/\bvmac=(refused|failed|unavailable):(\S+)/', $heartbeat, $m)) {
-            if ($m[2] === 'teardown') {
-                // The keeper leaves a marker too, and the marker's line names the node:
-                // say it once. This line is for a marker that could not be written.
-                if (!$unremovedReported) {
-                    return self::maybePassing(
-                        gettext('source MAC rewrite could not be removed and may still be active')
-                    );
-                }
-            } elseif ($m[1] === 'unavailable' && $this->heartbeatIsMaster($heartbeat)) {
-                // unavailable: the keeper could not read the graph, and it keeps one that
-                // worked, so the rewrite may well be active; it cannot be confirmed.
-                return self::maybePassing(sprintf(
-                    gettext('source MAC rewrite on the master cannot be verified (%s)'),
-                    $m[1] . ':' . $m[2]
-                ));
-            } elseif ($this->heartbeatIsMaster($heartbeat)) {
-                return self::maybePassing(sprintf(
-                    gettext('source MAC rewrite not active on the master (%s); '
-                        . 'an ISP that checks the MAC drops its traffic'),
-                    $m[1] . ':' . $m[2]
-                ));
-            }
+        $state = $m[1];
+        [$category, $reason] = explode(':', $state, 2) + [1 => ''];
+        if ($reason === 'teardown') {
+            // The keeper leaves a marker too, and the marker's line names the node: say it
+            // once. This line is for a marker that could not be written.
+            return $unremovedReported ? null : self::maybePassing(
+                gettext('source MAC rewrite could not be removed and may still be active')
+            );
         }
-        return null;
+        if (!$this->heartbeatIsMaster($heartbeat)) {
+            return null;
+        }
+        // unknown: the role was read but the CARP groups on the interface were not, so the
+        // keeper builds nothing and removes the rewrite after a few probes. unavailable: it could
+        // not read the graph, and it keeps a rewrite that worked, so it may well be active.
+        $text = in_array($category, ['unknown', 'unavailable'], true)
+            ? gettext('source MAC rewrite on the master cannot be verified (%s)')
+            : gettext('source MAC rewrite not active on the master (%s); an ISP that checks the MAC drops its traffic');
+        return self::maybePassing(sprintf($text, $state));
     }
 
     /**

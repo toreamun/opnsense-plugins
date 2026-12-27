@@ -228,21 +228,14 @@ final class FollowUpdate
     }
 
     /**
-     * Install the default route of the moved gateway (assigning the VIP does not touch it),
-     * and retarget its monitor, or dpinger keeps probing the OLD gateway and flags it down
-     * (core's post-address-change sequence fires monitor alongside newwanip when the gateway
-     * changes).
+     * Install the default route of the moved gateway (assigning the VIP does not touch it).
+     * Core's function ends with the monitor hook, so dpinger does not keep probing the OLD
+     * gateway and flag it down.
      */
     private function applyRouting(): void
     {
         require_once("system.inc");
-        if (function_exists('system_routing_configure')) {
-            system_routing_configure();
-        } else {
-            exec('/usr/local/sbin/configctl interface routes configure 2>&1');
-        }
-        require_once("plugins.inc");
-        plugins_configure('monitor');
+        system_routing_configure();
     }
 
     /**

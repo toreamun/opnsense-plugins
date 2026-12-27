@@ -58,35 +58,21 @@ class VmacEgressRules
     public const DYNAMIC_IPV6_TYPES = ['dhcp6', 'slaac'];
 
     /**
-     * The device a CARP VIP's interface key maps to, or '' when it does not resolve. (The
+     * The CARP VIPs with their device: '' when the interface key does not resolve. (The
      * template's physical_interface answers the key itself then, so that keeper is
      * rendered with an interface that does not exist and cannot send at all.)
      *
-     * @param array<string, array<string, string>> $interfaces
-     */
-    private static function deviceOf(string $interfaceKey, array $interfaces): string
-    {
-        return isset($interfaces[$interfaceKey]['if']) ? (string)$interfaces[$interfaceKey]['if'] : '';
-    }
-
-    /**
-     * The CARP VIP a keeper's carpVip names: [interface key, device, vhid], or null.
-     * The last match wins, as in the keeper.conf template (its loop never breaks).
-     *
      * @param array<array<string, string>> $vips
      * @param array<string, array<string, string>> $interfaces
-     * @return array{string, string, string}|null
+     * @return list<array<string, string>>
      */
-    private static function carpVipByAddress(string $address, array $vips, array $interfaces): ?array
+    private static function carpVips(array $vips, array $interfaces): array
     {
-        $found = null;
-        foreach ($vips as $vip) {
-            if (($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $address) {
-                $key = (string)($vip['interface'] ?? '');
-                $found = [$key, self::deviceOf($key, $interfaces), (string)($vip['vhid'] ?? '')];
-            }
-        }
-        return $found;
+        $carp = array_filter($vips, fn($vip) => $vip['mode'] === 'carp');
+        return array_values(array_map(
+            fn($vip) => $vip + ['device' => $interfaces[$vip['interface']]['if'] ?? ''],
+            $carp
+        ));
     }
 
     /** The fields a keeper's own refusal may sit on, the first one the save changed. */
@@ -123,10 +109,10 @@ class VmacEgressRules
      */
     public static function errors(array $keepers, array $vips, array $interfaces): array
     {
-        $keeperVips = [];
-        foreach ($keepers as $i => $keeper) {
-            $keeperVips[$i] = self::carpVipByAddress((string)($keeper['carpVip'] ?? ''), $vips, $interfaces);
-        }
+        $carpVips = self::carpVips($vips, $interfaces);
+        // The last VIP with an address wins, as in the keeper.conf template.
+        $byAddress = array_column($carpVips, null, 'subnet');
+        $keeperVips = array_map(fn($keeper) => $byAddress[$keeper['carpVip'] ?? ''] ?? null, $keepers);
 
         $errors = [];
         foreach ($keepers as $i => $keeper) {
@@ -141,24 +127,24 @@ class VmacEgressRules
             }
 
             $vip = $keeperVips[$i];
-            if ($vip === null || $vip[1] === '') {
+            if ($vip === null || $vip['device'] === '') {
                 continue;   // the VIP itself is checked elsewhere; this keeper cannot send
             }
             $sharing = array_filter(
                 $keepers,
-                fn($j) => $j !== $i && ($keeperVips[$j][1] ?? '') === $vip[1],
+                fn($j) => $j !== $i && ($keeperVips[$j]['device'] ?? '') === $vip['device'],
                 ARRAY_FILTER_USE_KEY
             );
             foreach ($sharing as $other) {
                 if ($changed) {
-                    $errors[] = [$field, self::sharedDeviceProblem($vip[1])];
+                    $errors[] = [$field, self::sharedDeviceProblem($vip['device'])];
                 }
-                $errors[] = [$other['ref'] . '.carpVip', self::joiningProblem($other, $keeper, $vip[1])];
+                $errors[] = [$other['ref'] . '.carpVip', self::joiningProblem($other, $keeper, $vip['device'])];
             }
             if ($changed) {
                 // Another keeper's CARP group is reported above.
-                $errors[] = [$field, $sharing === [] ? self::otherCarpGroupProblem($vip, $vips, $interfaces) : null];
-                $errors[] = [$field, self::dynamicAddressProblem($vip, $interfaces)];
+                $errors[] = [$field, $sharing === [] ? self::otherCarpGroupProblem($vip, $carpVips) : null];
+                $errors[] = [$field, self::dynamicAddressProblem($vip, $interfaces[$vip['interface']])];
             }
         }
         return array_values(array_filter($errors, fn($error) => $error[1] !== null));
@@ -212,23 +198,17 @@ class VmacEgressRules
     /**
      * A CARP VIP with another vhid on the keeper's device; the first one found.
      *
-     * @param array{string, string, string} $vip the keeper's: interface key, device, vhid
-     * @param array<array<string, string>> $vips
-     * @param array<string, array<string, string>> $interfaces
+     * @param array<string, string> $vip the keeper's
+     * @param list<array<string, string>> $carpVips
      */
-    private static function otherCarpGroupProblem(array $vip, array $vips, array $interfaces): ?string
+    private static function otherCarpGroupProblem(array $vip, array $carpVips): ?string
     {
-        list(, $device, $vhid) = $vip;
-        foreach ($vips as $other) {
-            if (
-                ($other['mode'] ?? '') === 'carp'
-                && self::deviceOf((string)($other['interface'] ?? ''), $interfaces) === $device
-                && (string)($other['vhid'] ?? '') !== $vhid
-            ) {
+        foreach ($carpVips as $other) {
+            if ($other['device'] === $vip['device'] && $other['vhid'] !== $vip['vhid']) {
                 return sprintf(gettext(
                     'Another CARP VIP (vhid %s) is on %s. It would send from this MAC too while '
                     . 'this node is master.'
-                ), (string)($other['vhid'] ?? ''), $device);
+                ), $other['vhid'], $vip['device']);
             }
         }
         return null;
@@ -238,25 +218,24 @@ class VmacEgressRules
      * An address of the node's own that is not static (DYNAMIC_IPV4_TYPES, DYNAMIC_IPV6_TYPES);
      * IPv4 is said first.
      *
-     * @param array{string, string, string} $vip the keeper's: interface key, device, vhid
-     * @param array<string, array<string, string>> $interfaces
+     * @param array<string, string> $vip the keeper's
+     * @param array<string, string> $interface the one the VIP is on
      */
-    private static function dynamicAddressProblem(array $vip, array $interfaces): ?string
+    private static function dynamicAddressProblem(array $vip, array $interface): ?string
     {
-        list($key, $device) = $vip;
-        $type = (string)($interfaces[$key]['ipaddr'] ?? '');
-        $type6 = (string)($interfaces[$key]['ipaddrv6'] ?? '');
+        $type = $interface['ipaddr'] ?? '';
+        $type6 = $interface['ipaddrv6'] ?? '';
         if (in_array($type, self::DYNAMIC_IPV4_TYPES, true)) {
             return sprintf(gettext(
                 'Sending from the lease MAC needs a static address on this node\'s WAN (%s uses %s). '
                 . 'Its own traffic would leave from the lease MAC too.'
-            ), $device, strtoupper($type));
+            ), $vip['device'], strtoupper($type));
         }
         if (in_array($type6, self::DYNAMIC_IPV6_TYPES, true)) {
             return sprintf(gettext(
                 'Sending from the lease MAC needs a static IPv6 address, or none, on this node\'s WAN '
                 . '(%s uses %s). Its own IPv6 traffic would leave from the lease MAC too.'
-            ), $device, strtoupper($type6));
+            ), $vip['device'], strtoupper($type6));
         }
         return null;
     }

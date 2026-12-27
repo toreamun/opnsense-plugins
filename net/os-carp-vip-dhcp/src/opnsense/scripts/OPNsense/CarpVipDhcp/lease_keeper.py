@@ -74,14 +74,14 @@ import sys
 from logging.handlers import RotatingFileHandler
 
 import keeperconf
-from leasekeeper.backup_egress import BackupEgressConfig, BackupEgressForm, BackupEgressReconciler
-from leasekeeper.capture_bpf import BpfCapture
-from leasekeeper.carp import probe_carp_master
 from leasekeeper.constants import LOGGER_NAME, MIN_LEASE_TIME_DEFAULT, MIN_LEASE_TIME_MAX, ExitCode
+from leasekeeper.dhcp.capture_bpf import BpfCapture
+from leasekeeper.host.backup_egress import BackupEgressConfig, BackupEgressForm, BackupEgressReconciler
+from leasekeeper.host.carp import probe_carp_master
+from leasekeeper.host.route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
+from leasekeeper.host.vmac import VmacEgress
 from leasekeeper.keeper import Keeper
-from leasekeeper.route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
 from leasekeeper.util import MAC_RE, process_exists, read_pid
-from leasekeeper.vmac import VmacEgress
 
 
 LOG = logging.getLogger(LOGGER_NAME)

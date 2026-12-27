@@ -1,7 +1,7 @@
 """How the client presents itself to the DHCP server: the client-id, the vendor class and the host
 name, as options and as the text the log and the status page show of them."""
-from .constants import CLIENT_ID_MAC, HTYPE_ETHERNET, DhcpOptName
-from .util import mac_to_bytes
+from ..constants import CLIENT_ID_MAC, HTYPE_ETHERNET, DhcpOptName
+from ..util import mac_to_bytes
 
 
 def _client_id_bytes(client_id, chaddr):

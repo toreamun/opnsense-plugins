@@ -1,11 +1,11 @@
-"""Unit tests for leasekeeper.routeparse: route(8) and netstat(1) text in, values out.
+"""Unit tests for leasekeeper.host.routeparse: route(8) and netstat(1) text in, values out.
 
 The texts keep the layout of the real output on the bench (clone 903, FreeBSD
 15.1-RELEASE-p4, 2026-12-21); the addresses are documentation ranges."""
 # pylint: disable=missing-function-docstring
 import ipaddress
 
-from leasekeeper import routeparse  # sys.path via conftest
+from leasekeeper.host import routeparse  # sys.path via conftest
 
 
 # `route -n get -inet <own address>`: the route goes via lo0 and has no gateway line.

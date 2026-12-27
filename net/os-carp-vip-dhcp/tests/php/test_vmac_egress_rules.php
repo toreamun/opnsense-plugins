@@ -3,7 +3,7 @@
 /*
  * Tests for OPNsense\CarpVipDhcp\VmacEgressRules: the save-time requirements of
  * "Send from the lease MAC while master" (experimental, #131). Each requirement the
- * keeper refuses at run time (leasekeeper/vmac.py) must also be refused here, on the
+ * keeper refuses at run time (leasekeeper/host/vmac.py) must also be refused here, on the
  * keeper's vmacEgress field; a keeper with the option off is never refused. Plain
  * php, no framework:
  *     php net/os-carp-vip-dhcp/tests/php/test_vmac_egress_rules.php

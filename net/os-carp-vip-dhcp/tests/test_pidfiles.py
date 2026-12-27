@@ -16,7 +16,7 @@ import lease_keeper  # sys.path via conftest
 import pytest
 import status
 from leasekeeper import util
-from leasekeeper import vmac as vm
+from leasekeeper.host import vmac as vm
 
 
 def _kill_succeeds(monkeypatch):

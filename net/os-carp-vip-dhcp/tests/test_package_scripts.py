@@ -27,7 +27,7 @@ def test_no_bytecode_is_left_in_any_script_directory(tmp_path):
     # pkg removes only the files it installed, and then only empty directories.
     source = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
     packages = [os.path.relpath(d, source) for d, _, files in os.walk(source) if any(f.endswith(".py") for f in files)]
-    assert "leasekeeper" in packages
+    assert {".", "leasekeeper", "leasekeeper/dhcp", "leasekeeper/host"} <= set(packages)
     for package in packages:
         cache = tmp_path / _SCRIPTS / package / "__pycache__"
         cache.mkdir(parents=True)
@@ -37,7 +37,25 @@ def test_no_bytecode_is_left_in_any_script_directory(tmp_path):
     _run("+PRE_DEINSTALL.post", tmp_path)
 
     left = sorted(p.name for p in (tmp_path / _SCRIPTS).rglob("*"))
-    assert left == ["leasekeeper", "status.py"]
+    assert left == ["dhcp", "host", "leasekeeper", "status.py"]
+
+
+def test_an_install_removes_the_modules_that_earlier_versions_had_elsewhere(tmp_path):
+    # pkg add -f leaves them on the disk, owned by no package. pkg on OPNsense 26.1 crashes when
+    # an older version, which has them, is put back over such a file.
+    source = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
+    shutil.copytree(source, tmp_path / _SCRIPTS, ignore=shutil.ignore_patterns("__pycache__"))
+    (tmp_path / "usr/local/etc").mkdir(parents=True)
+    package = tmp_path / _SCRIPTS / "leasekeeper"
+    before = sorted(package.rglob("*"))
+    moved = [f.name for side in ("dhcp", "host") for f in (package / side).glob("*.py")
+             if f.name not in ("__init__.py", "identity.py", "nexthop.py", "exchange.py")]    # these are new
+    for name in (*moved, "ifprobe.py", "capture_scapy.py"):
+        (package / name).write_text("")
+
+    _run("+POST_INSTALL.post", tmp_path)
+
+    assert sorted(package.rglob("*")) == before
 
 
 def test_every_run_file_is_removed_and_nothing_else(tmp_path):

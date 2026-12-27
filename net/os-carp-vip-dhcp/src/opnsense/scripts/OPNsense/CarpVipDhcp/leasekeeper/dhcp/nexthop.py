@@ -3,8 +3,8 @@ that goes to the server itself. The keeper asks on its main thread, and the repl
 capture thread."""
 import threading
 
-from .constants import NEXT_HOP_ARP_TIMEOUT, ArpOp
-from .util import plausible_next_hop_mac
+from ..constants import NEXT_HOP_ARP_TIMEOUT, ArpOp
+from ..util import plausible_next_hop_mac
 
 
 class NextHopQuery:

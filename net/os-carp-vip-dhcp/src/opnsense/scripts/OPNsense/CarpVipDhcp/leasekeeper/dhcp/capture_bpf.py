@@ -15,6 +15,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from ..constants import (
+    CAPTURE_THREAD_JOIN_TIMEOUT,
+    DECODE_ERROR_LOG_INTERVAL,
+    DHCP_CLIENT_PORT,
+    DHCP_SERVER_PORT,
+    ETHER_BROADCAST,
+    LOGGER_NAME,
+)
+from ..util import RateLimit
 from .codec import (
     BIOCGBLEN,
     BIOCGDLT,
@@ -38,15 +47,6 @@ from .codec import (
     encode_ether,
     encode_ipv4_udp,
 )
-from .constants import (
-    CAPTURE_THREAD_JOIN_TIMEOUT,
-    DECODE_ERROR_LOG_INTERVAL,
-    DHCP_CLIENT_PORT,
-    DHCP_SERVER_PORT,
-    ETHER_BROADCAST,
-    LOGGER_NAME,
-)
-from .util import RateLimit
 from .wire import ArpFrame, BootpFrame, OutboundDhcpMessage, deliver_guarded
 
 

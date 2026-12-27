@@ -9,7 +9,7 @@ import types
 import pytest
 import status  # sys.path via conftest
 from keeperconf import keeper_id, run_file
-from leasekeeper import syscmd  # status runs commands through it
+from leasekeeper.host import syscmd  # status runs commands through it
 
 
 def test_keeper_id():

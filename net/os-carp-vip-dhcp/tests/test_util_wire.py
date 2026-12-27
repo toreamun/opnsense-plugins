@@ -4,7 +4,8 @@ import time
 
 import pytest
 from keeper_helpers import _reply
-from leasekeeper import util, wire
+from leasekeeper import util
+from leasekeeper.dhcp import wire
 
 
 def test_sane_ipv4(lk):

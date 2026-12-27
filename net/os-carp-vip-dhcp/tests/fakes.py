@@ -4,14 +4,14 @@ FakeRoute is an in-memory stand-in for /sbin/route + /usr/bin/netstat +
 /sbin/ifconfig (monkeypatched onto subprocess.run) plus the WAN gateway
 constants both suites use. It lives here, not in test_route.py, so the keeper
 test modules can share it without importing another test module. FakeNgctl is the same kind of
-stand-in for /usr/sbin/ngctl and /sbin/kldload (the source-MAC rewrite, leasekeeper/vmac.py).
+stand-in for /usr/sbin/ngctl and /sbin/kldload (the source-MAC rewrite, leasekeeper/host/vmac.py).
 """
 # pylint: disable=missing-function-docstring
 import types
 from dataclasses import dataclass, field
 
-from leasekeeper.route import RouteCommand
-from leasekeeper.vmac import _parse_getconfig
+from leasekeeper.host.route import RouteCommand
+from leasekeeper.host.vmac import _parse_getconfig
 
 
 GW = "198.51.100.1"

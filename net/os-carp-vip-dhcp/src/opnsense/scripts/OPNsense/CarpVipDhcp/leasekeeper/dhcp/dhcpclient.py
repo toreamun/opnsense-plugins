@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .constants import (
+from ..constants import (
     ACK,
     ACQUIRE_BACKOFF_MAX,
     ACQUIRE_REPLY_TIMEOUT,
@@ -31,10 +31,10 @@ from .constants import (
     Phase,
     SendMsgType,
 )
+from ..util import RateLimit, is_bug, jittered, mask_to_bits, plausible_host_ipv4
 from .exchange import ClientOptions, Exchange, UnicastRoute
 from .lease import HeldLease, Lease, RoundTally
 from .nexthop import NextHopQuery
-from .util import RateLimit, is_bug, jittered, mask_to_bits, plausible_host_ipv4
 from .wire import fmt_reply
 
 

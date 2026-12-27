@@ -1,4 +1,4 @@
-"""Unit tests for leasekeeper.backup_egress (BackupEgressReconciler) and the
+"""Unit tests for leasekeeper.host.backup_egress (BackupEgressReconciler) and the
 module-level withdraw_unless_master, which settles both the 0/0 default and the
 backup egress at shutdown.
 
@@ -10,9 +10,9 @@ Tests reach into private state by design; comments over per-test docstrings."""
 # pylint: disable=protected-access, missing-function-docstring
 import pytest
 from fakes import GW, fake_route
-from leasekeeper import backup_egress as backup_egress_module
-from leasekeeper.backup_egress import BackupEgressConfig, BackupEgressForm
-from leasekeeper.route import RouteCommand
+from leasekeeper.host import backup_egress as backup_egress_module
+from leasekeeper.host.backup_egress import BackupEgressConfig, BackupEgressForm
+from leasekeeper.host.route import RouteCommand
 
 
 def _backup(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-arguments

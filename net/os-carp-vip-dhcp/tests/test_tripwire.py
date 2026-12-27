@@ -29,7 +29,7 @@ def test_every_guarded_component_is_armed(lk, component):
 
 
 def test_a_real_command_from_the_plugin_fails_and_cannot_be_swallowed(_no_real_commands):
-    syscmd = sys.modules["leasekeeper.syscmd"]
+    syscmd = sys.modules["leasekeeper.host.syscmd"]
     with pytest.raises(pytest.fail.Exception, match="/bin/true"):
         syscmd.run(["/bin/true"])           # run() catches OSError: the guard is not one
     with pytest.raises(pytest.fail.Exception, match="/bin/true"):
@@ -40,6 +40,6 @@ def test_a_real_command_from_the_plugin_fails_and_cannot_be_swallowed(_no_real_c
 
 def test_a_stubbed_command_and_the_tests_own_commands_pass(lk, monkeypatch):
     assert lk.subprocess.run(["true"], check=False).returncode == 0   # a test's own call, guard on
-    syscmd = sys.modules["leasekeeper.syscmd"]
+    syscmd = sys.modules["leasekeeper.host.syscmd"]
     monkeypatch.setattr(lk.subprocess, "run", lambda *a, **k: "stubbed")
     assert syscmd.run(["/sbin/ifconfig"]) == "stubbed"

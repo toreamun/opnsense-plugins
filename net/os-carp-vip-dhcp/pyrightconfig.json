@@ -5,10 +5,10 @@
   ],
   "reportUnnecessaryTypeIgnoreComment": "error",
   "strict": [
-    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/capture.py",
-    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/capture_bpf.py",
-    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/codec.py",
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/dhcp/capture.py",
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/dhcp/capture_bpf.py",
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/dhcp/codec.py",
     "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/heartbeat.py",
-    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/wire.py"
+    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/dhcp/wire.py"
   ]
 }

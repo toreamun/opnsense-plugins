@@ -204,7 +204,7 @@
     }
 
     // Why "Send from the lease MAC while master" is not active, by the reason in the
-    // heartbeat's vmac token (leasekeeper/vmac.py VmacState).
+    // heartbeat's vmac token (leasekeeper/host/vmac.py VmacState).
     const vmacReasons = {
         'no-vhid': "{{ lang._('the keeper has no CARP vhid') }}",
         'bad-vhid': "{{ lang._('the CARP vhid is not 1 to 255') }}",

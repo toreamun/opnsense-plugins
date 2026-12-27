@@ -13,7 +13,7 @@ from keeper_helpers import (
     _reply,
     _unanswered_client,
 )
-from leasekeeper.carp import RoleWatcher
+from leasekeeper.host.carp import RoleWatcher
 
 
 def test_probe_carp_master_true_without_vhid(lk, monkeypatch):

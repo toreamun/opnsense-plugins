@@ -208,8 +208,8 @@ def _answering_client(lk, monkeypatch, answers, **kw):
     """A client whose every send is answered at once by the next reply in `answers`
     (None = silence), through the real wait_for_reply; timeouts and backoff
     shortened so a full DORA runs in well under a second."""
-    monkeypatch.setattr("leasekeeper.dhcpclient.ACQUIRE_REPLY_TIMEOUT", 0.05)
-    monkeypatch.setattr("leasekeeper.dhcpclient.RENEW_REPLY_TIMEOUT", 0.05)
+    monkeypatch.setattr("leasekeeper.dhcp.dhcpclient.ACQUIRE_REPLY_TIMEOUT", 0.05)
+    monkeypatch.setattr("leasekeeper.dhcp.dhcpclient.RENEW_REPLY_TIMEOUT", 0.05)
     no_pauses(monkeypatch, lk)
 
     c = _client(lk, **kw)

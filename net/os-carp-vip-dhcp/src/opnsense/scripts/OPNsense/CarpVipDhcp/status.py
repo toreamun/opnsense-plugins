@@ -27,11 +27,11 @@ from keeperconf import (
     read_keeper_records,
     run_file,
 )
-from leasekeeper.codec import outbound_option_problem
 from leasekeeper.constants import DhcpOptCode, DhcpOptName
-from leasekeeper.identity import fmt_client_id, fmt_send_option, identity_options
-from leasekeeper.ifparse import CarpRole, carp_roles_by_iface
-from leasekeeper.syscmd import ifconfig, sysctl
+from leasekeeper.dhcp.codec import outbound_option_problem
+from leasekeeper.dhcp.identity import fmt_client_id, fmt_send_option, identity_options
+from leasekeeper.host.ifparse import CarpRole, carp_roles_by_iface
+from leasekeeper.host.syscmd import ifconfig, sysctl
 from leasekeeper.util import process_exists, read_pid
 
 

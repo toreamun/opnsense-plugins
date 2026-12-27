@@ -14,7 +14,7 @@ import subprocess
 
 import keeperconf  # sys.path via conftest
 import pytest
-from leasekeeper import vmac as vm
+from leasekeeper.host import vmac as vm
 
 
 _PLUGIN = os.path.join(os.path.dirname(__file__), "..")

@@ -29,9 +29,9 @@ collapsed onto one boolean flag -- converges quietly rather than raising.
 import logging
 from enum import StrEnum
 
-from .constants import DEFAULT_ROUTE_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_LOG_INTERVAL
+from ..constants import DEFAULT_ROUTE_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_LOG_INTERVAL
+from ..util import UNSET, RateLimit, plausible_host_ipv4
 from .syscmd import route_command, route_get
-from .util import UNSET, RateLimit, plausible_host_ipv4
 
 
 LOG = logging.getLogger(LOGGER_NAME)

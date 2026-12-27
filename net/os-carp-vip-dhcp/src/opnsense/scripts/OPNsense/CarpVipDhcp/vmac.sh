@@ -1,5 +1,5 @@
 #!/bin/sh
-# Shell side of the source-MAC rewrite (leasekeeper/vmac.py, #131): removal only,
+# Shell side of the source-MAC rewrite (leasekeeper/host/vmac.py, #131): removal only,
 # never a build. Sourced by the CARP syshook and the rc.d service. POSIX sh; the
 # netgraph text it reads is the format vmac.py parses (captured on FreeBSD 15).
 #

@@ -34,11 +34,11 @@ claim to be tested, not as proof.
   `sbin/dhclient/dhclient.c` line 1764 at that tag.
 - Keeper: this repository, by name and not by line: `dhcpclient.py:renew` means the function,
   class or constant `renew` in
-  `src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/dhcpclient.py`, and
+  `src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/dhcp/dhcpclient.py`, and
   `CarpVipDhcp.xml:hostname` the field. `tests/test_doc_references.py` fails when a name or a
   quoted comment is gone. The comparison was made at commit `dc5ec60`, except rows a later
   change rewrote: those name the release, and the test that pins the behaviour;
-  every other `.py` file without a directory is also in `leasekeeper/`, except
+  every other `.py` file without a directory is also in `leasekeeper/` or below it, except
   `lease_keeper.py` and `keeperconf.py`, which are one directory up with `follow_update.php`.
   `DhcpOptions.php` and `FollowUpdate.php` are in `src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/`. Template
   `keeper.conf` is `src/opnsense/service/templates/OPNsense/CarpVipDhcp/keeper.conf`, the

@@ -10,9 +10,9 @@ import lease_keeper
 import pytest
 import status
 from conftest import CHADDR_STR
-from leasekeeper.codec import outbound_option_problem
 from leasekeeper.constants import ARP_NUDGE_INTERVAL_MIN, MIN_LEASE_TIME_DEFAULT, DhcpOptCode, DhcpOptName, ExitCode
-from leasekeeper.identity import fmt_client_id, identity_options
+from leasekeeper.dhcp.codec import outbound_option_problem
+from leasekeeper.dhcp.identity import fmt_client_id, identity_options
 
 
 def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):
@@ -25,7 +25,7 @@ def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):
     monkeypatch.setattr(lease_keeper.BpfCapture, "unavailable_reason", staticmethod(lambda: None))
 
     # No ng_patch in a non-FreeBSD kernel: what kldstat would answer, without running it.
-    monkeypatch.setattr(sys.modules["leasekeeper.vmac"], "_patch_module_loaded", lambda: False)
+    monkeypatch.setattr(sys.modules["leasekeeper.host.vmac"], "_patch_module_loaded", lambda: False)
     monkeypatch.setattr(lease_keeper.signal, "signal", lambda *_a: None)
     monkeypatch.setattr(lease_keeper.signal, "SIGUSR1", 30, raising=False)
     monkeypatch.setattr(lease_keeper.signal, "SIGUSR2", 31, raising=False)

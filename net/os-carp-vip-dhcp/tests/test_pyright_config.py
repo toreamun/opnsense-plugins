@@ -20,7 +20,8 @@ _PLUGIN = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _LEASEKEEPER = "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper"
 
 # The modules on the wire and the cross-language heartbeat format.
-STRICT = [f"{_LEASEKEEPER}/{name}" for name in ("capture.py", "capture_bpf.py", "codec.py", "heartbeat.py", "wire.py")]
+STRICT = [f"{_LEASEKEEPER}/{name}" for name in (
+    "dhcp/capture.py", "dhcp/capture_bpf.py", "dhcp/codec.py", "heartbeat.py", "dhcp/wire.py")]
 
 
 def _config():

@@ -369,7 +369,7 @@ class CarpVipDhcp extends BaseModel
                 $keeper->sendOptionsEncoded = self::UNPARSEABLE_SEND_ENCODED;
             }
             if (!$request['errors']) {
-                $keeper->requestOptionsEncoded = DhcpOptions::encodeRequestOptions($request['codes']);
+                $keeper->requestOptionsEncoded = implode(',', $request['codes']);
             } elseif ($loaded !== null && $loaded['request'] === (string)$keeper->requestOptions) {
                 $keeper->requestOptionsEncoded = $loaded['requestEncoded'] ?: self::UNPARSEABLE_REQUEST_ENCODED;
             } else {

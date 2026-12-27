@@ -54,7 +54,6 @@ function repoint($model, $legacy)
 check(repoint([gw(OLD_GW)], null) === [true, false, [gw(NEW_GW)], null], 'the Gateways model');
 check(repoint(null, [gw(OLD_GW)]) === [true, false, null, [gw(NEW_GW)]], 'a configuration with the legacy list only');
 check(repoint('', [gw(OLD_GW)]) === [true, false, '', [gw(NEW_GW)]], 'an empty model means the legacy list');
-check(repoint(gw(OLD_GW), null)[2] === [gw(NEW_GW)], 'a single entry, not in a list');
 
 // The keeper.conf template reads the legacy list only when the model is empty; a leftover
 // legacy copy is dead configuration, and a follow must not edit or count it.

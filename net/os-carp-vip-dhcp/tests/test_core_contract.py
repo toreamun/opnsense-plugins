@@ -49,6 +49,8 @@ _CONTRACT = [
     ("src/opnsense/mvc/app/views/layout_partials/base_apply_button.volt", r"reconfigureAct"),
     ("src/opnsense/mvc/app/views/layout_partials/base_dialog.volt", r'id="show_advanced_'),
     ("src/opnsense/mvc/app/views/layout_partials/form_input_tr.volt", r'data-advanced="true"'),
+    # the follow update finds these as lists, also when there is only one
+    ("src/etc/inc/config.inc", r"function listtags\(\).*'gateway_item'.*'vip'"),
     # the field names in models of core that the template and the follow update read
     ("src/opnsense/mvc/app/models/OPNsense/Routing/Gateways.xml", r"<disabled type="),
     ("src/opnsense/mvc/app/models/OPNsense/Routing/Gateways.xml", r"<monitor type="),

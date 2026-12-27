@@ -47,35 +47,20 @@ final class WanGateway
      */
     public static function repoint(array &$config, string $interface, string $oldGateway, string $newGateway): array
     {
+        if (!empty($config['OPNsense']['Gateways']['gateway_item'])) {
+            $items = &$config['OPNsense']['Gateways']['gateway_item'];
+        } elseif (!empty($config['gateways']['gateway_item'])) {
+            $items = &$config['gateways']['gateway_item'];
+        } else {
+            return [false, false];
+        }
+
         $changed = false;
         $alreadyMoved = false;
-        $move = [$interface, $oldGateway, $newGateway];
-        if (!empty($config['OPNsense']['Gateways']['gateway_item'])) {
-            self::repointList($config['OPNsense']['Gateways']['gateway_item'], $move, $changed, $alreadyMoved);
-        } elseif (!empty($config['gateways']['gateway_item'])) {
-            self::repointList($config['gateways']['gateway_item'], $move, $changed, $alreadyMoved);
-        }
-        return [$changed, $alreadyMoved];
-    }
-
-    /**
-     * @param array{string, string, string} $move interface, old gateway, new gateway
-     */
-    private static function repointList(mixed &$items, array $move, bool &$changed, bool &$alreadyMoved): void
-    {
-        if (!is_array($items)) {
-            return;
-        }
-        list($interface, $oldGateway, $newGateway) = $move;
-
-        // Accept a single entry that is not in a list too (config.inc makes it a list).
-        if (isset($items['@attributes']) || isset($items['gateway']) || isset($items['interface'])) {
-            $items = [$items];
-        }
         foreach ($items as $i => $item) {
             if (
-                !is_array($item) || ($item['interface'] ?? '') !== $interface
-                || ($item['ipprotocol'] ?? 'inet') !== 'inet' || ($item['disabled'] ?? '0') === '1'
+                ($item['interface'] ?? '') !== $interface || ($item['ipprotocol'] ?? 'inet') !== 'inet'
+                || ($item['disabled'] ?? '0') === '1'
             ) {
                 continue;
             }
@@ -94,5 +79,6 @@ final class WanGateway
                 $changed = true;
             }
         }
+        return [$changed, $alreadyMoved];
     }
 }

@@ -133,6 +133,7 @@ def test_master_builds_in_one_session_and_reads_back(ng, caplog):
     assert [c[2] for c in ng.calls if c[0].endswith("kldload")] == ["ng_ether", "ng_patch"]
     assert e.status() == "built"
     assert "built vmac_vtnet0 (in -> vtnet0.upper, out -> vtnet0.lower), source MAC " + VMAC in caplog.text
+    assert [c[2] for c in ng.calls if c[3:] == ["getautosrc"]] == ["vtnet0:"]
     assert "vtnet0 getautosrc: 0 (want 0)" in caplog.text
     assert not _warnings(caplog)
 

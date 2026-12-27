@@ -108,7 +108,8 @@ def test_status_reads_the_line_the_writer_writes():
 
     bare = _hb(bound_ip=None, nudge=None, vlan_pcp_error=None, has_config_error=False, vmac=None)
     unbound = status.parse_heartbeat_text(heartbeat_line(bare))
-    assert unbound["bound_ip"] is None and unbound["config_error"] is False and unbound["vmac_state"] is None
+    assert unbound["bound_ip"] is None and unbound["config_error"] is False
+    assert unbound["vmac_state"] is None and unbound["vlan_pcp_error"] is None
 
     mismatch = status.parse_heartbeat_text(mismatch_line(NOW, "192.0.2.9", VIP))
     assert (mismatch["mismatch"], mismatch["mismatch_got"], mismatch["mismatch_want"]) == (True, "192.0.2.9", VIP)

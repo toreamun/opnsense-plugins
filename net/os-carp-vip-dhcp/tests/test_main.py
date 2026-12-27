@@ -354,6 +354,7 @@ def test_model_client_identifier_choices_match_the_daemon():
     # exactly the cidmode values the daemon knows, or a keeper would start with a
     # configuration error instead of its identity.
     field = _model_field("clientIdentifier")
+    assert field.get("type") == "OptionField"
     assert _model_text(field, "Default") == "default"
     assert tuple(choice.tag for choice in field.findall("OptionValues/*")) == lease_keeper.keeperconf.CLIENT_ID_MODES
 

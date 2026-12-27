@@ -88,7 +88,7 @@ def test_run_arms_timeout_and_captures_text(monkeypatch):
     monkeypatch.setattr(syscmd.subprocess, "run", capture)
     syscmd.run(["/sbin/route", "-n", "get", "default"])
     assert seen["cmd"] == ["/sbin/route", "-n", "get", "default"]
-    assert seen["kw"]["timeout"] == syscmd.COMMAND_TIMEOUT
+    assert seen["kw"]["timeout"] == syscmd.COMMAND_TIMEOUT == 5
     assert seen["kw"]["capture_output"] is True
     assert seen["kw"]["text"] is True
     assert seen["kw"]["check"] is False

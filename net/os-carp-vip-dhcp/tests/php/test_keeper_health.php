@@ -11,19 +11,6 @@ require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/Keepe
 
 use OPNsense\CarpVipDhcp\KeeperHealth;
 
-$failures = 0;
-$checks = 0;
-
-function check($cond, $what)
-{
-    global $failures, $checks;
-    $checks++;
-    if (!$cond) {
-        $failures++;
-        echo "FAIL: $what\n";
-    }
-}
-
 // The model allows a nudge interval of up to 3600 s. With a fixed 600 s limit a keeper
 // that nudges less often was reported between two answered nudges.
 foreach ([0 => 600, 30 => 600, 120 => 600, 200 => 600, 201 => 603, 900 => 2700, 3600 => 10800] as $interval => $want) {
@@ -54,5 +41,4 @@ check(
 );
 check(KeeperHealth::keepersWithoutCarpVip([keeper('192.0.2.10')], []) === ['192.0.2.10'], 'no VIPs at all');
 
-echo ($checks - $failures) . "/$checks checks passed\n";
-exit($failures === 0 ? 0 : 1);
+finish();

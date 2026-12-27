@@ -20,6 +20,7 @@ from keeper_helpers import (
     _RecordingReconciler,
     _RecordingVmac,
     _reply,
+    _route_keeper,
     no_pauses,
 )
 
@@ -29,12 +30,8 @@ def test_redora_max_bounded(lk):
     assert lk.REDORA_BACKOFF_MIN <= lk.REDORA_BACKOFF_MAX <= 60
 
 
-def _link_keeper(lk):
-    return _keeper(lk)
-
-
 def test_iface_link_up_parsing(lk, monkeypatch):
-    k = _link_keeper(lk)
+    k = _keeper(lk)
     _ifc(monkeypatch, lk, "igc1: flags=...\n\tstatus: active\n")
     assert k._iface_link_up() is True
     _ifc(monkeypatch, lk, "igc1: flags=...\n\tstatus: no carrier\n")
@@ -49,7 +46,7 @@ def test_iface_link_up_parsing(lk, monkeypatch):
 
 
 def test_take_link_return_edge(lk):
-    k = _link_keeper(lk)
+    k = _keeper(lk)
     seq = []
     k._iface_link_up = lambda: seq.pop(0)
 
@@ -101,14 +98,9 @@ def test_maintain_holds_acquire_without_carrier(lk, caplog):
     assert len(waits) == 1
 
 
-def test_maintain_acquire_fails_open_on_unreadable_carrier(lk):
-    k = _gate_keeper(lk, carrier=None)
-    k._maintain_step()
-    assert k.acquired == ["100.64.4.7"]      # None never blocks the acquire
-
-
-def test_maintain_acquires_with_carrier(lk):
-    k = _gate_keeper(lk, carrier=True)
+@pytest.mark.parametrize("carrier", [True, None])   # unreadable: never blocks the acquire
+def test_maintain_acquires_unless_there_is_no_carrier(lk, carrier):
+    k = _gate_keeper(lk, carrier)
     k._maintain_step()
     assert k.acquired == ["100.64.4.7"]
 
@@ -119,9 +111,8 @@ def _failing_acquire_keeper(lk, monkeypatch, carrier=True):
     no_jitter(monkeypatch)
     k = _keeper(lk, vhid=254, default_route_mode="enforce")
     k.events = []
-    rec = _RecordingReconciler()
-    k._default_reconciler = rec
-    rec.reconcile = lambda master, bound, gateway: k.events.append(("route", master, bound))
+    k._default_reconciler = rec = _RecordingReconciler()
+    rec.reconcile = lambda master, bound, gateway: k.events.append(("route", master, bound, gateway))
     k._probe_carp_master = lambda: None
     k._ensure_capture = lambda: None
     k._iface_link_up = lambda: carrier
@@ -138,7 +129,7 @@ def test_an_acquire_that_does_not_bind_withdraws_the_default_before_it_waits(lk,
     # (or is held for a dead link), not after the 10-45 s wait that follows it.
     k = _failing_acquire_keeper(lk, monkeypatch, carrier)
     k._maintain_step()
-    assert k.events == [("route", False, False), ("wait", lk.REDORA_BACKOFF_MIN)]
+    assert k.events == [("route", False, False, "100.64.4.1"), ("wait", lk.REDORA_BACKOFF_MIN)]
 
 
 def test_the_reacquire_backoff_doubles_to_its_cap_through_the_loop(lk, monkeypatch):
@@ -232,7 +223,7 @@ def test_carrier_wait_resumes_via_link_return(lk, caplog):
 
 
 def test_take_link_return_debounce(lk, monkeypatch):
-    k = _link_keeper(lk)
+    k = _keeper(lk)
     monkeypatch.setattr(lk.time, "monotonic", lambda: 1000.0)
     k._iface_link_up = lambda: True
     k._link.up = False   # pretend we saw the link go down
@@ -243,7 +234,7 @@ def test_take_link_return_debounce(lk, monkeypatch):
 
 
 def test_a_wall_clock_set_back_does_not_hold_a_link_return(lk, monkeypatch):
-    k = _link_keeper(lk)
+    k = _keeper(lk)
     clock = {"wall": 1_800_000_000.0, "mono": 3.0}    # 3 s after a boot: the first one counts too
     monkeypatch.setattr(lk.time, "time", lambda: clock["wall"])
     monkeypatch.setattr(lk.time, "monotonic", lambda: clock["mono"])
@@ -319,29 +310,18 @@ def test_id_opts_built_from_args(lk):
     assert ("hostname", "vip") in keeper._dhcp.exchange._id_opts
 
 
-@pytest.mark.parametrize("setting", ["mac", "MAC", " Mac "])
-def test_client_id_mac_sends_type1_plus_chaddr(lk, setting):
-    # "mac" = hardware type 1 + the chaddr (the dhclient default form), any case.
-    keeper = _keeper(lk, client_id=setting)
-    assert keeper._dhcp.exchange.client_id == b"\x01" + CHADDR
-
-
-def test_client_id_mac_uses_chaddr_not_eth_src(lk):
-    # A separate frame source MAC must not leak into the identity: option 61 mirrors
-    # chaddr, which is what the server keys the lease on.
-    keeper = _keeper(lk, client_id="mac", eth_src="02:11:22:33:44:55")
-    assert keeper._dhcp.exchange.client_id == b"\x01" + CHADDR
-
-
-def test_client_id_text_is_sent_as_text(lk):
-    # A value that only contains "mac" is still text, as is a MAC typed by hand.
-    assert _keeper(lk, client_id="macbook")._dhcp.exchange.client_id == b"macbook"
-    assert _keeper(lk, client_id=CHADDR_STR)._dhcp.exchange.client_id == CHADDR_STR.encode()
-
-
-def test_client_id_absent_when_empty(lk):
-    assert _keeper(lk, client_id="")._dhcp.exchange.client_id is None
-    assert _keeper(lk)._dhcp.exchange.client_id is None
+@pytest.mark.parametrize("settings, client_id", [
+    ({"client_id": "mac"}, b"\x01" + CHADDR),      # hardware type 1 + the chaddr, dhclient's default form
+    ({"client_id": "MAC"}, b"\x01" + CHADDR),
+    ({"client_id": " Mac "}, b"\x01" + CHADDR),
+    ({"client_id": "mac", "eth_src": "02:11:22:33:44:55"}, b"\x01" + CHADDR),   # the server keys on chaddr
+    ({"client_id": "macbook"}, b"macbook"),        # a value that only contains "mac" is text...
+    ({"client_id": CHADDR_STR}, CHADDR_STR.encode()),   # ...as is a MAC typed by hand
+    ({"client_id": ""}, None),
+    ({}, None),
+])
+def test_the_client_id_sent_for_a_setting(lk, settings, client_id):
+    assert _keeper(lk, **settings)._dhcp.exchange.client_id == client_id
 
 
 def test_client_id_mac_on_the_wire(lk):
@@ -429,13 +409,8 @@ def test_default_route_mode_off_is_inert(lk):
 
 
 def test_default_route_forwards_role_bound_gateway(lk):
-    k = _keeper(lk, vhid=254, default_route_mode="enforce")
-    rec = _RecordingReconciler()
-    brec = _RecordingBackup()
-    k._default_reconciler = rec
-    k._backup_reconciler = brec
-    k._dhcp.binding.yiaddr = "100.64.4.7"
-    k._dhcp.binding.lease_router = "100.64.4.1"
+    k, rec = _route_keeper(lk)
+    k._backup_reconciler = brec = _RecordingBackup()
 
     k._reconcile_routes(master=True)
     assert rec.calls == [(True, True, "100.64.4.1")]
@@ -444,16 +419,12 @@ def test_default_route_forwards_role_bound_gateway(lk):
     assert brec.backup_egress_calls == [True]
 
 
-def test_backup_egress_uses_real_role_on_unbound_path(lk, monkeypatch):
+def test_backup_egress_uses_real_role_on_unbound_path(lk):
     # the unbound path drives the 0/0 withdraw with a fictional master=False; backup
     # egress must get the REAL role so a CARP master-without-lease is not handed a
     # backup route (which would black-hole/loop the master's own egress).
-    k = _keeper(lk, vhid=254, default_route_mode="enforce")
-    rec = _RecordingReconciler()
-    brec = _RecordingBackup()
-    k._default_reconciler = rec
-    k._backup_reconciler = brec
-    monkeypatch.setattr(k, "_probe_carp_master", lambda: True)     # actually CARP master
+    k, rec = _route_keeper(lk, master=True)
+    k._backup_reconciler = brec = _RecordingBackup()
 
     k._reconcile_routes(master=False, reprobe_for_backup_egress=True)
     assert rec.calls[0][0] is False                                # 0/0 got the fiction
@@ -464,16 +435,11 @@ def test_backup_egress_reconciled_before_blocking_acquire_when_unbound(lk, monke
     # A routed backup promoted to master while unbound must shed its /1 BEFORE the (possibly
     # long) acquire blocks, or the /1 loops the new master's egress for the whole acquire.
     # So the unbound path reconciles backup egress with the real CARP role ahead of acquire.
-    k = _keeper(lk, vhid=254, default_route_mode="enforce")
-    rec = _RecordingReconciler()
-    brec = _RecordingBackup()
-    k._default_reconciler = rec
-    k._backup_reconciler = brec
-    monkeypatch.setattr(k, "_probe_carp_master", lambda: True)     # promoted to master
+    k, _rec = _route_keeper(lk, master=True, yiaddr=None)         # promoted to master, unbound
+    k._backup_reconciler = brec = _RecordingBackup()
     order = []
     monkeypatch.setattr(brec, "reconcile_backup_egress", lambda m: order.append(("backup", m)))
     monkeypatch.setattr(k, "_acquire_step", lambda: order.append(("acquire", None)))
-    k._dhcp.binding.yiaddr = None                                 # unbound
 
     k._maintain_step()
     assert order[:2] == [("backup", True), ("acquire", None)]     # real role, before the block
@@ -483,16 +449,12 @@ def test_backup_egress_no_pre_acquire_reconcile_when_disabled(lk, monkeypatch):
     # quiet-backup probes the CARP role once at the top of _maintain_step to gate
     # transmit; with backup egress OFF the unbound path adds no FURTHER probe and no
     # pre-acquire backup-egress reconcile before the (possibly long) acquire.
-    k = _keeper(lk, vhid=254, default_route_mode="enforce")
-    rec = _RecordingReconciler()
-    brec = _RecordingBackup(enabled=False)         # feature off
-    k._default_reconciler = rec
-    k._backup_reconciler = brec
+    k, _rec = _route_keeper(lk, yiaddr=None)
+    k._backup_reconciler = brec = _RecordingBackup(enabled=False)   # feature off
     order = []
     monkeypatch.setattr(k, "_probe_carp_master", lambda: (order.append("probe"), True)[1])
     monkeypatch.setattr(brec, "reconcile_backup_egress", lambda m: order.append(("backup", m)))
     monkeypatch.setattr(k, "_acquire_step", lambda: order.append("acquire"))
-    k._dhcp.binding.yiaddr = None                  # unbound
 
     k._maintain_step()
     assert "acquire" in order
@@ -539,11 +501,7 @@ def test_default_route_bound_keyed_on_yiaddr_not_router(lk):
     # lease_router lingers after a lease loss (forget_binding() keeps it); bound
     # must be keyed on yiaddr, so a lost lease (yiaddr None, gateway still set)
     # reconciles as unbound and the reconciler withdraws.
-    k = _keeper(lk, vhid=254, default_route_mode="enforce")
-    rec = _RecordingReconciler()
-    k._default_reconciler = rec
-    k._dhcp.binding.yiaddr = None
-    k._dhcp.binding.lease_router = "100.64.4.1"    # lingering gateway from the lost lease
+    k, rec = _route_keeper(lk, yiaddr=None)        # the gateway lingers from the lost lease
 
     k._reconcile_routes(master=True)
     assert rec.calls == [(True, False, "100.64.4.1")]
@@ -551,10 +509,7 @@ def test_default_route_bound_keyed_on_yiaddr_not_router(lk):
 
 def test_default_route_needs_vhid(lk):
     # No vhid -> no CARP role to key on -> reconcile is a no-op even in enforce.
-    k = _keeper(lk, default_route_mode="enforce")
-    rec = _RecordingReconciler()
-    k._default_reconciler = rec
-    k._probe_carp_master = lambda: True
+    k, rec = _route_keeper(lk, vhid=None)
 
     k._reconcile_routes(master=True)
     assert not rec.calls
@@ -566,82 +521,50 @@ def test_default_route_needs_vhid(lk):
 
 @pytest.mark.real_time   # waits for a real wake-up, within a second
 def test_sigusr2_edge_drives_default_route_reconcile(lk):
-    k = _keeper(lk, vhid=254, default_route_mode="enforce")
-    rec = _RecordingReconciler()
-    k._default_reconciler = rec
-    probes = {"n": 0}
-
-    def probe():
-        probes["n"] += 1
-        return True
-    k._probe_carp_master = probe
-    k._dhcp.binding.yiaddr = "100.64.4.7"
-    k._dhcp.binding.lease_router = "100.64.4.1"
+    k, rec = _route_keeper(lk)
+    probes = []
+    k._probe_carp_master = lambda: probes.append(1) or True
 
     k._signals.request_role_recheck()          # what the CARP syshook's SIGUSR2 sets
     k._wait_and_serve(1)
     assert rec.calls == [(True, True, "100.64.4.1")]   # reconciled on the failover edge
-    assert probes["n"] == 1                             # one shared probe feeds poll + reconcile
-
-
-def test_unbound_withdraws_when_acquire_does_not_bind(lk):
-    # Unbound and the (re)acquire did not bind (a lost lease, or a dead WAN: mode-D):
-    # withdraw, so a node that cannot route stops advertising 0/0. Role-independent.
-    k = _keeper(lk, vhid=254, default_route_mode="enforce")
-    rec = _RecordingReconciler()
-    k._default_reconciler = rec
-
-    # Pin the CARP probe: the real one forks ifconfig, whose output (and so the
-    # role) depends on the runner. None = unknown role, which reaches the same
-    # role-independent acquire arm this test exercises on every OS.
-    k._probe_carp_master = lambda: None
-    k._acquire_step = lambda: None             # the acquire does not bind
-    k._dhcp.binding.yiaddr = None              # unbound
-    k._dhcp.binding.lease_router = "100.64.4.1"
-
-    k._maintain_step()
-    assert rec.calls == [(False, False, "100.64.4.1")]   # withdrew after the failed acquire
+    assert len(probes) == 1                             # one shared probe feeds poll + reconcile
 
 
 def test_unbound_keeps_default_when_acquire_binds(lk):
     # A keeper restart re-adopts its still-valid lease in the acquire (INIT-REBOOT),
     # so the unbound branch must NOT withdraw first -- the inherited default stays, no
     # 0/0 flap. This is the whole point: acquire-then-withdraw-only-if-still-unbound.
-    k = _keeper(lk, vhid=254, default_route_mode="enforce")
-    rec = _RecordingReconciler()
-    k._default_reconciler = rec
-
-    # Pin the CARP probe: the real one forks ifconfig, whose output (and so the
-    # role) depends on the runner. None = unknown role, which reaches the same
-    # role-independent acquire arm this test exercises on every OS.
-    k._probe_carp_master = lambda: None
+    k, rec = _route_keeper(lk, master=None, yiaddr=None)   # unknown role: the acquire does not depend on it
 
     def fake_acquire():
         k._dhcp.binding.yiaddr = "100.64.4.7"   # the acquire re-adopts the lease
     k._acquire_step = fake_acquire
-    k._dhcp.binding.yiaddr = None
-    k._dhcp.binding.lease_router = "100.64.4.1"
 
     k._maintain_step()
     assert not rec.calls                         # no withdraw: the re-acquire kept it
 
 
-def _run_to_shutdown(lk, monkeypatch, *, master, initial):
-    # Run a stopped enforcing keeper straight to its shutdown path (real reconciler
-    # over a FakeRoute) with the CARP role stubbed; return the FakeRoute so the caller
-    # asserts whether the shutdown withdrew the default.
-    monkeypatch.setattr(lk.time, "sleep", lambda *_a, **_k: None)
-    fake = FakeRoute(initial=initial)
-    monkeypatch.setattr(lk.subprocess, "run", fake.run)
-    k = _keeper(lk, vhid=254, default_route_mode="enforce")   # a real DefaultRouteReconciler
+def _runnable_keeper(lk, monkeypatch, *, master=True, route=None, **kw):
+    """A keeper whose run() a test can call: the commands go to a FakeRoute, the CARP probe
+    says `master`, and the capture starts and stops without a device."""
+    monkeypatch.setattr(lk.subprocess, "run", (route or FakeRoute()).run)
+    k = _keeper(lk, **kw)
     k._probe_carp_master = lambda: master
     k._capture.start = lambda: True
     k._capture.stop = lambda: None
+    return k
 
-    k._signals.request_stop()          # exit at once -> straight to the shutdown path
+
+def _run(k):
+    """Run the keeper until it stops, and close it, as the entry point does."""
     assert k.run() == 0
-    k.close()                          # mirror the entry point: close the wake socket after run()
-    return fake
+    k.close()
+
+
+def _run_to_shutdown(k):
+    k._signals.request_stop()          # exit at once -> straight to the shutdown path
+    _run(k)
 
 
 @pytest.mark.parametrize("master, expect_delete", [
@@ -649,7 +572,12 @@ def _run_to_shutdown(lk, monkeypatch, *, master, initial):
     (True, False),   # master keeps it across a restart (else redistribute-kernel flaps 0/0)
 ])
 def test_shutdown_withdraws_default_only_when_not_master(lk, monkeypatch, master, expect_delete):
-    fake = _run_to_shutdown(lk, monkeypatch, master=master, initial=RGW)
+    fake = FakeRoute(initial=RGW)
+    monkeypatch.setattr(lk.time, "sleep", lambda *_a, **_k: None)
+
+    # A real DefaultRouteReconciler, over the FakeRoute.
+    _run_to_shutdown(_runnable_keeper(lk, monkeypatch, master=master, route=fake, vhid=254,
+                                      default_route_mode="enforce"))
     if expect_delete:
         assert "delete" in fake.verbs and fake.gw is None
     else:
@@ -749,17 +677,10 @@ def test_maintain_gate_reconciles_on_the_raw_probe_before_a_blocking_acquire(lk,
 @pytest.mark.parametrize("master", [True, False, None])
 def test_shutdown_hands_the_rewrite_to_teardown_unless_master(lk, monkeypatch, master):
     monkeypatch.setattr(lk.time, "sleep", lambda *_a, **_k: None)
-    monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
-    k = _keeper(lk, vhid=254)
+    k = _runnable_keeper(lk, monkeypatch, master=master, vhid=254)
     order = []
     k._vmac_egress = _RecordingVmac(order)
-    k._probe_carp_master = lambda: master
-    k._capture.start = lambda: True
-    k._capture.stop = lambda: None
-
-    k._signals.request_stop()
-    assert k.run() == 0
-    k.close()
+    _run_to_shutdown(k)
     assert order == [("teardown", master, False)]            # not the startup leftover sweep
 
 
@@ -793,11 +714,7 @@ def test_a_heartbeat_that_fails_after_a_main_loop_error_is_logged(lk, monkeypatc
     # does not demote it. The write logs its own OSError; what else fails there is a
     # bug in building the line, and it must reach the log, not vanish.
     monkeypatch.setattr(lk.time, "sleep", lambda *_a, **_k: None)
-    monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
-    k = _keeper(lk)
-    k._probe_carp_master = lambda: True
-    k._capture.start = lambda: True
-    k._capture.stop = lambda: None
+    k = _runnable_keeper(lk, monkeypatch)
     failing = {"hb": False}
 
     def broken_step():
@@ -813,8 +730,7 @@ def test_a_heartbeat_that_fails_after_a_main_loop_error_is_logged(lk, monkeypatc
     k._publish_heartbeat = broken_hb
 
     with caplog.at_level("WARNING", logger="lease-keeper"):
-        assert k.run() == 0
-    k.close()
+        _run(k)
 
     (line,) = [r for r in caplog.records if "heartbeat not rewritten" in r.getMessage()]
     assert line.exc_info and "heartbeat bug" in str(line.exc_info[1])
@@ -843,11 +759,7 @@ def test_the_network_check_after_an_acquire_names_the_exchange_that_got_the_leas
 def test_an_error_that_stays_is_retried_after_a_pause(lk, monkeypatch):
     # Without the pause the loop would take the whole CPU and fill the log.
     clock = _fake_clock(monkeypatch)
-    monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
-    k = _keeper(lk)
-    k._probe_carp_master = lambda: True
-    k._capture.start = lambda: True
-    k._capture.stop = lambda: None
+    k = _runnable_keeper(lk, monkeypatch)
     tries = []
 
     def broken_step():
@@ -857,9 +769,7 @@ def test_an_error_that_stays_is_retried_after_a_pause(lk, monkeypatch):
             k._signals.request_stop()
         raise RuntimeError("stays broken")
     k._maintain_step = broken_step
-    assert k.run() == 0
-    k.close()
-
+    _run(k)
     assert [later - earlier for earlier, later in itertools.pairwise(tries)] == [lk.LOOP_ERROR_BACKOFF] * 2
 
 
@@ -876,10 +786,7 @@ def test_waiting_for_the_carrier_leaves_the_backoff_as_it_was(lk):
 
 def test_a_capture_that_does_not_start_is_tried_again(lk, monkeypatch):
     clock = _fake_clock(monkeypatch)
-    monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
-    k = _keeper(lk)
-    k._probe_carp_master = lambda: True
-    k._capture.stop = lambda: None
+    k = _runnable_keeper(lk, monkeypatch)
     tries = []
 
     def start():
@@ -887,25 +794,18 @@ def test_a_capture_that_does_not_start_is_tried_again(lk, monkeypatch):
         return len(tries) == 3
     k._capture.start = start
     k._maintain_step = k._signals.request_stop
-    assert k.run() == 0
-    k.close()
-
+    _run(k)
     assert [later - earlier for earlier, later in itertools.pairwise(tries)] == [lk.CAPTURE_RETRY_DELAY] * 2
 
 
 @pytest.mark.parametrize("release_on_exit", [False, True])
 def test_a_stop_releases_the_lease_only_when_asked_to(lk, monkeypatch, release_on_exit):
     # The other node takes the lease over: a RELEASE at an ordinary stop gives it away.
-    monkeypatch.setattr(lk.subprocess, "run", FakeRoute().run)
-    k = _keeper(lk, release_on_exit=release_on_exit)
+    k = _runnable_keeper(lk, monkeypatch, release_on_exit=release_on_exit)
     k._dhcp.binding.yiaddr = "100.64.4.7"
-    k._probe_carp_master = lambda: True
-    k._capture.stop = lambda: None
     released = []
     k._dhcp.release = lambda: released.append(True)
-    k._signals.request_stop()
     monkeypatch.setattr(lk.time, "sleep", lambda *_a: None)
-    assert k.run() == 0
-    k.close()
+    _run_to_shutdown(k)
 
     assert released == [True] * release_on_exit

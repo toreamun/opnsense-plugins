@@ -118,8 +118,8 @@ Cells marked gap, or rows not yet checked end to end. Each is a question, not a 
   wait up to 10 s. Probably fine for a rare path; confirm it is intended.
 - **Q5 (R1, R2, R5, D10): closed in 1.19.2.** A demotion in the middle of a DHCP exchange let
   the remaining attempts go out from the shared MAC. Every send now asks for the role first.
-  Left as it is: a RELEASE sent when an ACK for another address is refused (the enforce
-  policies) is not gated on the role.
+  A RELEASE asks too since 1.21.0 (`DhcpClient.release`), also the one for an address that is
+  refused (the enforce policies).
 - **Q6 (R1, R2): closed in 1.19.2.** A stop during RENEW or REBIND was logged and handled as an
   expired lease.
 

@@ -12,19 +12,6 @@ require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/DhcpO
 
 use OPNsense\CarpVipDhcp\DhcpOptions;
 
-$failures = 0;
-$checks = 0;
-
-function check($cond, $what)
-{
-    global $failures, $checks;
-    $checks++;
-    if (!$cond) {
-        $failures++;
-        echo "FAIL: $what\n";
-    }
-}
-
 /* Send Options text -> keeper.conf "code:hex", with no errors. */
 function sends($text, $expected)
 {
@@ -159,5 +146,4 @@ $r = DhcpOptions::parseRequestOptions('no-such-option');
 check($r['codes'] === [] && strpos($r['errors'][0], 'Unknown option name') !== false, 'request: unknown name');
 check(DhcpOptions::parseRequestOptions('') === ['codes' => [], 'errors' => []], 'request: empty');
 
-echo "$checks checks, $failures failed\n";
-exit($failures === 0 ? 0 : 1);
+finish();

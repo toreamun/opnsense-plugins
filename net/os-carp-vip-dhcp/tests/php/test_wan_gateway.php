@@ -14,19 +14,6 @@ use OPNsense\CarpVipDhcp\WanGateway;
 const OLD_GW = '192.0.2.1';
 const NEW_GW = '198.51.100.1';
 
-$failures = 0;
-$checks = 0;
-
-function check($cond, $what)
-{
-    global $failures, $checks;
-    $checks++;
-    if (!$cond) {
-        $failures++;
-        echo "FAIL: $what\n";
-    }
-}
-
 function gw($gateway, $extra = [])
 {
     return array_merge(['interface' => 'wan', 'ipprotocol' => 'inet', 'gateway' => $gateway], $extra);
@@ -91,5 +78,4 @@ check(
     'the monitor of another gateway stays'
 );
 
-echo ($checks - $failures) . "/$checks checks passed\n";
-exit($failures === 0 ? 0 : 1);
+finish();

@@ -1261,7 +1261,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   before and after it installs, and says which. If the installation fails or is stopped, those it
   removed before it are put back. A plain `pkg add -f` still leaves them.
 - **Where**: `Makefile`, `install.sh`, `+POST_INSTALL.post`, `+PRE_DEINSTALL.post`; `test_install_script.py`,
-  `test_install_leftovers.py`, `test_package_scripts.py`.
+  `test_package_scripts.py`.
 - **Certainty**: measured, with a backtrace of the crash. The upgrades between versions were
   compared by their lists of files; 1.19.3 to 1.20.0 was also run.
 

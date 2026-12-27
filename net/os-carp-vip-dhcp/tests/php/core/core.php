@@ -152,22 +152,4 @@ namespace {
         $arguments = $uuid === null ? [] : [$uuid];
         return (new SettingsWithoutLogin())->{"{$action}Action"}(...$arguments);
     }
-
-    /** Compare, print and count; the exit code says whether all were equal. */
-    function same($got, $want, $what)
-    {
-        global $checks, $failures;
-        $checks++;
-        if ($got !== $want) {
-            $failures++;
-            echo "FAIL: $what: got " . json_encode($got) . ', want ' . json_encode($want) . "\n";
-        }
-    }
-
-    function finish()
-    {
-        global $checks, $failures;
-        echo "$checks checks, " . (int)$failures . " failures\n";
-        exit($failures ? 1 : 0);
-    }
 }

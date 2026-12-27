@@ -15,19 +15,6 @@ require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/Legac
 use OPNsense\CarpVipDhcp\DhcpOptions;
 use OPNsense\CarpVipDhcp\LegacyKeeperFields;
 
-$failures = 0;
-$checks = 0;
-
-function check($cond, $what)
-{
-    global $failures, $checks;
-    $checks++;
-    if (!$cond) {
-        $failures++;
-        echo "FAIL: $what\n";
-    }
-}
-
 /*
  * Migrate one old (vendor class, client-id) pair and check: the Client identifier
  * choice, that the new Send Options validate under the model's rule for that choice
@@ -93,5 +80,4 @@ check($encoded('', '', 'no-such-option 1', '90:01') === '90:01', 'only the store
 check($encoded('', str_repeat('a', 255), '') === '61:' . str_repeat('61', 255), 'the longest option');
 check($encoded('', str_repeat('a', 256), '') === '', 'too long for one option');
 
-echo "$checks checks, $failures failed\n";
-exit($failures === 0 ? 0 : 1);
+finish();

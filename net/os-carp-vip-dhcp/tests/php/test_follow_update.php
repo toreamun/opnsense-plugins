@@ -9,20 +9,6 @@
 
 require __DIR__ . '/strict.php';
 
-$checks = 0;
-$failures = 0;
-
-function same($got, $want, $what)
-{
-    global $checks, $failures;
-    $checks++;
-    if ($got !== $want) {
-        $failures++;
-        echo "FAIL: $what\n  got  " . json_encode($got, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
-            . "\n  want " . json_encode($want, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
-    }
-}
-
 const OLD = '192.0.2.10';
 const NEW_IP = '198.51.100.20';
 const OLD_GW = '192.0.2.1';
@@ -364,5 +350,4 @@ same(
     'a VIP without an interface'
 );
 
-echo "$checks checks, $failures failures\n";
-exit($failures ? 1 : 0);
+finish();

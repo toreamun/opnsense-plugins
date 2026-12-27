@@ -72,17 +72,6 @@ namespace {
 
     require __DIR__ . '/strict.php';
 
-    $failures = 0;
-
-    function check($cond, $what)
-    {
-        global $failures;
-        if (!$cond) {
-            $failures++;
-            echo "FAIL: $what\n";
-        }
-    }
-
     $dir = sys_get_temp_dir() . '/carpvipdhcp-banner-' . getmypid();
     mkdir($dir);
     register_shutdown_function(function () use ($dir) {
@@ -313,8 +302,5 @@ namespace {
     }
     Config::$broken = false;
 
-    if ($failures > 0) {
-        exit(1);
-    }
-    echo "ok\n";
+    finish();
 }

@@ -14,19 +14,6 @@ use OPNsense\CarpVipDhcp\FollowedAddress;
 const OLD_IP = '192.0.2.10';
 const NEW_IP = '198.51.100.10';
 
-$failures = 0;
-$checks = 0;
-
-function same($got, $want, $what)
-{
-    global $failures, $checks;
-    $checks++;
-    if ($got !== $want) {
-        $failures++;
-        echo "FAIL: $what: got " . json_encode($got) . ', want ' . json_encode($want) . "\n";
-    }
-}
-
 function vip($subnet, $extra = [])
 {
     return array_merge(['mode' => 'carp', 'interface' => 'wan', 'subnet' => $subnet, 'subnet_bits' => '24'], $extra);
@@ -99,5 +86,4 @@ same($rendered(['request=198.51.100.10'], ['wangw=192.0.2.1']), false, 'the old 
 same($rendered(['request=192.0.2.100'], ['wangw=192.0.2.1']), true, 'the old gateway on another keeper');
 same(FollowedAddress::isRendered('', ['request=192.0.2.10'], []), false, 'an empty file');
 
-echo "$checks checks, $failures failures\n";
-exit($failures > 0 ? 1 : 0);
+finish();

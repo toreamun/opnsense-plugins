@@ -149,4 +149,6 @@ def test_the_settings_page_and_the_keeper_refuse_the_same_send_option_codes():
     refused = re.search(r"const REFUSED_CODES = \[\n(.*?)\n    \];", php, re.DOTALL)
 
     assert refused, "DhcpOptions::REFUSED_CODES not found"
-    assert {int(code) for code in re.findall(r"(\d+)\s*=>", refused[1])} == RESERVED_SEND_CODES
+    entries = [re.fullmatch(r" +(\d+) => '[^']*',", line) for line in refused[1].split("\n")]
+    assert all(entries), "an entry this test cannot read"
+    assert {int(entry[1]) for entry in entries if entry} == RESERVED_SEND_CODES

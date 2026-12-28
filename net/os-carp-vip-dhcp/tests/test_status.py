@@ -449,3 +449,20 @@ def test_the_old_heartbeat_of_a_stopped_keeper_is_marked(tmp_path, written_ago, 
         f"{int(time.time()) - written_ago} bound=192.0.2.10\n", encoding="utf-8")
     entry = _statuses(tmp_path, "request=192.0.2.10|iface=vtnet0|vhid=1\n")[0]
     assert (entry["running"], entry["stalled"]) == (False, stalled)
+
+
+def test_a_damaged_heartbeat_spoils_only_its_own_keeper(tmp_path):
+    now = int(time.time())
+    (tmp_path / "carpvipdhcp-192_0_2_1.hb").write_bytes(b"\xff\xfe\x00")
+    (tmp_path / "carpvipdhcp-192_0_2_2.hb").write_text(f"{now} bound=192.0.2.2 lease=3600\n")
+    entries = _statuses(tmp_path, "".join(f"request=192.0.2.{n}|iface=vtnet0|vhid={n}\n" for n in (1, 2)))
+    assert [entry["bound_ip"] for entry in entries] == [None, "192.0.2.2"]
+
+
+@pytest.mark.parametrize("fields", [
+    "sendopts=" + ",".join(f"{code}:{'61' * 250}" for code in range(200, 206)),   # over one frame
+    "sendopts=77:61|reqopts=255",
+])
+def test_options_the_daemon_refuses_are_shown_as_invalid(tmp_path, fields):
+    entry = _statuses(tmp_path, f"request=192.0.2.1|iface=vtnet0|chaddr=00:00:5e:00:01:01|vhid=1|{fields}\n")[0]
+    assert entry["send_options"] == entry["client_id_label"] == "invalid"

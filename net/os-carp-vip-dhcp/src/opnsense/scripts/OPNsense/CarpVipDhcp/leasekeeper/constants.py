@@ -207,7 +207,10 @@ DHCP_SERVER_PORT = 67
 DHCP_CLIENT_PORT = 68
 
 ARP_NUDGE_INTERVAL_MIN = 30  # floor for --arp-nudge so a typo cannot flood the segment
-POLICY_PROBLEM_LOG_INTERVAL = 300  # min seconds between "ARP nudge failed" warnings on a persistent send failure
+
+# Min seconds between two log lines on a problem that lasts: a nudge that cannot be sent, a capture
+# that cannot start, a follow or network change that is refused.
+POLICY_PROBLEM_LOG_INTERVAL = 300
 
 
 class ExitCode(IntEnum):

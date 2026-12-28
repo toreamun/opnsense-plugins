@@ -50,12 +50,13 @@ def _code(*parts):
         return re.sub(r"/\*.*?\*/|//[^\n]*", "", f.read(), flags=re.DOTALL)
 
 
-def test_configd_reports_a_failed_sync():
+@pytest.mark.parametrize("action", ["sync_aliases", "clear_log"])
+def test_configd_reports_a_failed_script(action):
     # With errors:no configd answers OK and logs nothing, whatever the script's status.
     # A plain script action answers OK or "Error (n)" and logs the status.
     actions = _actions()
-    assert actions.get("sync_aliases", "type") == "script"
-    assert not actions.has_option("sync_aliases", "errors")
+    assert actions.get(action, "type") == "script"
+    assert not actions.has_option(action, "errors")
 
 
 def test_apply_logs_a_sync_that_did_not_answer_ok():

@@ -22,6 +22,7 @@ from ..constants import (
     DHCP_SERVER_PORT,
     ETHER_BROADCAST,
     LOGGER_NAME,
+    POLICY_PROBLEM_LOG_INTERVAL,
 )
 from ..util import RateLimit
 from .codec import (
@@ -111,6 +112,9 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         # must not churn the log.
         self._decode_error_log = RateLimit(DECODE_ERROR_LOG_INTERVAL)
 
+        # The keeper tries again for as long as the interface is gone.
+        self._start_error_log = RateLimit(POLICY_PROBLEM_LOG_INTERVAL)
+
     @staticmethod
     def unavailable_reason() -> "str | None":
         """Why this backend cannot run on this host, or None if it can. Its ioctls go through fcntl,
@@ -148,8 +152,9 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         except (OSError, RuntimeError) as e:   # RuntimeError: no more threads
             for descriptor in opened:
                 os.close(descriptor)
-            LOG.error("bpf %s failed on %s: %s", step, self.iface, e)
+            self._start_error_log.emit(LOG.error, "bpf %s failed on %s: %s", step, self.iface, e)
             return False
+        self._start_error_log = RateLimit(POLICY_PROBLEM_LOG_INTERVAL)   # the next fault is said at once
         self._generation = _ReaderGeneration(
             fd=fd, thread=thread, stop_event=stop_event, wake_writer=wake_writer)
         return True

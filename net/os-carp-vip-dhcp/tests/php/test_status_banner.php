@@ -98,11 +98,19 @@ namespace {
         return $status->result();
     }
 
+    /** When each problem that may pass was first seen, as the banner notes it. */
+    function noted(): array
+    {
+        global $since;
+        $noted = json_decode((string)@file_get_contents($since), true);
+        return is_array($noted) ? $noted : [];
+    }
+
     // Judge a heartbeat as if its problem had lasted past the grace period.
     function lasting(?string $heartbeat, int $age = 0): string
     {
         global $since, $hb;
-        file_put_contents($since, (string)(time() - 1000));
+        file_put_contents($since, json_encode([VIP => time() - 1000, 'rewrite' => time() - 1000]));
         if ($heartbeat === null) {
             @unlink($hb);
         } else {
@@ -152,11 +160,32 @@ namespace {
     @unlink($since);
     file_put_contents($hb, time() . " bound=- master=1\n");
     check(banner() === [SystemStatusCode::OK, ''], 'a new problem raises no banner yet');
-    check(abs((int)@file_get_contents($since) - time()) < 5, 'a new problem is noted with its time');
-    file_put_contents($since, (string)(time() - 290));
+    check(abs((noted()[VIP] ?? 0) - time()) < 5, 'a new problem is noted with its time');
+    file_put_contents($since, json_encode([VIP => time() - 290]));
     check(banner() === [SystemStatusCode::OK, ''], 'a problem of 290 s raises no banner yet');
-    file_put_contents($since, (string)(time() - 310));
+    file_put_contents($since, json_encode([VIP => time() - 310]));
     check(banner()[0] === SystemStatusCode::WARNING, 'a problem of 310 s raises the banner');
+
+    // Each keeper has its own time: one that has failed for long does not hurry another's.
+    $other = '192.0.2.20';
+    $conf = file_get_contents("$dir/keeper.conf");
+    file_put_contents("$dir/keeper.conf", "request=$other|iface=vtnet1\n", FILE_APPEND);
+    $message = banner()[1];
+    check(str_contains($message, VIP), "the keeper that has failed for long is said: '$message'");
+    check(!str_contains($message, $other), "the one that just failed is not: '$message'");
+    check(abs((noted()[$other] ?? 0) - time()) < 5, 'its own time is noted');
+    file_put_contents($hb, time() . " $healthy\n");
+    banner();
+    check(array_keys(noted()) === [$other], 'a keeper that is well again is forgotten, the other is not');
+    file_put_contents("$dir/keeper.conf", $conf);
+    file_put_contents($hb, time() . " bound=- master=1\n");
+
+    // What an older version or a full disk left behind counts as no note.
+    foreach ([(string)(time() - 1000), '', '{"192.0.2.10": "x"}', '{"192.0.2.10": 0}', '['] as $odd) {
+        file_put_contents($since, $odd);
+        check(banner()[1] === '', "a note that cannot be read starts over: '$odd'");
+        check(abs((noted()[VIP] ?? 0) - time()) < 5, "and is replaced: '$odd'");
+    }
 
     // A rewrite that could not be removed is said once, by its marker.
     file_put_contents("$dir/carpvipdhcp-vmac.left.vmac_vtnet0_10", '');
@@ -272,9 +301,9 @@ namespace {
     // A clock that was set back: a heartbeat from the future is no proof of life.
     check(str_contains(lasting($healthy, -86400), 'daemon stalled'), 'a heartbeat from tomorrow');
     firstLook('bound=192.0.2.100 master=1');
-    file_put_contents($since, (string)(time() + 86400));
+    file_put_contents($since, json_encode([VIP => time() + 86400]));
     check(banner()[1] === '', 'a note from the future is no sign that it has lasted');
-    check((int)file_get_contents($since) <= time(), 'a note from the future starts over');
+    check(noted()[VIP] <= time(), 'a note from the future starts over');
 
     // What keeper.conf may look like.
     $record = 'request=' . VIP . "|iface=vtnet0|arpnudge=120\n";

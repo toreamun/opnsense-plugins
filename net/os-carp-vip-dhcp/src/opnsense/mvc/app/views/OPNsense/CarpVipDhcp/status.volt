@@ -64,6 +64,17 @@
             : '<span class="label label-danger">' + "{{ lang._('stopped') }}" + '</span>';
     }
 
+    // The counter is added to, so below zero the next demotion counts for less, or for nothing.
+    function demotionCell(demotion) {
+        if (typeof demotion !== 'number' || demotion >= 0) {
+            return String(orDash(demotion));
+        }
+        const tip = "{{ lang._('The counter should not be below zero: this node may stay master when it should step down. A reboot of the node sets it to 0.') }}";
+        return '<span class="text-warning" title="' + tip + '">' + demotion
+            + ' <i class="fa fa-exclamation-triangle fa-fw" aria-hidden="true"></i>'
+            + "{{ lang._('below zero') }}" + '</span>';
+    }
+
     function carpStateCell(state) {
         if (!state) {
             return '<span class="text-muted">-</span>';
@@ -315,7 +326,7 @@
             if (data === undefined) {
                 return;
             }
-            $('#carp_demotion').text(orDash(data.carp_demotion));
+            $('#carp_demotion').html(demotionCell(data.carp_demotion));
 
             let rows = noKeepersRow(data);
             const keepers = Array.isArray(data.keepers) ? data.keepers : [];

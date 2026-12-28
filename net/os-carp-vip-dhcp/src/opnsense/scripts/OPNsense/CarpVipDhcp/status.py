@@ -28,7 +28,7 @@ from keeperconf import (
     run_file,
 )
 from leasekeeper.constants import VLAN_PCP_VALUES
-from leasekeeper.dhcp.codec import outbound_option_problem
+from leasekeeper.dhcp.codec import request_options_report
 from leasekeeper.dhcp.identity import client_id_sent, fmt_client_id, fmt_send_option, identity_options
 from leasekeeper.host.ifparse import CarpRole, carp_roles_by_iface
 from leasekeeper.host.syscmd import ifconfig, sysctl
@@ -146,7 +146,7 @@ def parse_heartbeat_file(path):
     False when the file is absent or unreadable); parsing lives in
     parse_heartbeat_text."""
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:   # a damaged file must not stop the others
             raw = f.read()
     except OSError:
         raw = ""
@@ -252,15 +252,16 @@ def _client_id_and_send_options(rec):
     the daemon builds them (keeperconf resolves the identity for both). Raises
     ValueError for exactly what the daemon refuses as a configuration error: an
     unusable field, a Client identifier choice that does not go with Send
-    Options, or an option the identity fields send too."""
+    Options, an option the identity fields send too, or a request too large for a frame."""
     send_opts = parse_send_options(rec.get("sendopts", ""))
     vendor_class, client_id, problem = identity_settings(
         rec.get("cidmode", ""), rec.get("vendorclass", ""), rec.get("clientid", ""), send_opts)
     if problem is not None:
         raise ValueError(problem)
     id_opts = identity_options(vendor_class, client_id, rec.get("hostname", ""), rec.get("chaddr", ""))
-    if outbound_option_problem(id_opts, send_opts) is not None:
-        raise ValueError("unusable DHCP options")
+    problem, _size = request_options_report(id_opts, send_opts, parse_request_codes(rec.get("reqopts", "")))
+    if problem is not None:
+        raise ValueError(problem)
     return client_id_sent(id_opts, send_opts), send_opts
 
 

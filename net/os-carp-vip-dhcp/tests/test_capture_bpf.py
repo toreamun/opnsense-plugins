@@ -178,3 +178,6 @@ def test_a_start_that_fails_returns_false_and_leaves_no_descriptor(lk, monkeypat
     assert sorted(closed) == sorted(opened)
     assert not capture.is_alive()
     assert len(caplog.records) == 1
+
+    capture.start()                  # tried again for as long as the fault lasts: said once
+    assert len(caplog.records) == 1

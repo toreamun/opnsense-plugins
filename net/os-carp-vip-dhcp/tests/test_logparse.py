@@ -129,15 +129,24 @@ def test_main_skips_unreadable_file(tmp_path, monkeypatch, capsys):
     assert not json.loads(capsys.readouterr().out)
 
 
-def test_keeper_lines_spans_rotated_files_newest_first(tmp_path, monkeypatch):
-    # A log that has just rotated still shows its recent history: the current file,
-    # then .1 (newest rotated) and onwards, up to the cap; older files are not read.
+def test_many_debug_lines_do_not_push_out_the_others(tmp_path, monkeypatch, capsys):
+    # A keeper writes mostly DEBUG: the cap is for each level, or a warning would be gone from
+    # the page within hours while it is still in the log.
+    monkeypatch.setattr(logparse, "MAX_LINES_PER_LEVEL", 2)
+    records = _parsed(tmp_path, monkeypatch, capsys,
+                      "2026-07-06 10:00:00,100 WARNING old warning\n"
+                      + "".join(f"2026-07-06 12:00:0{n},100 DEBUG {n}\n" for n in range(4)))
+    assert [(level, message) for _, level, message in records] == [
+        ("DEBUG", "3"), ("DEBUG", "2"), ("WARNING", "old warning")]
+
+
+def test_keeper_lines_spans_rotated_files_oldest_first(tmp_path):
+    # A log that has just rotated still shows its history: every file its rotation kept.
     log = tmp_path / "carpvipdhcp-1_2_3_4.log"
     log.write_text("c1\nc2\n")
     (tmp_path / "carpvipdhcp-1_2_3_4.log.1").write_text("r1a\nr1b\n")
     (tmp_path / "carpvipdhcp-1_2_3_4.log.2").write_text("r2a\nr2b\n")
-    monkeypatch.setattr(logparse, "MAX_LINES_PER_KEEPER", 5)
-    assert logparse.keeper_lines(str(log)) == ["r2b", "r1a", "r1b", "c1", "c2"]
+    assert logparse.keeper_lines(str(log)) == ["r2a", "r2b", "r1a", "r1b", "c1", "c2"]
 
 
 def test_keeper_lines_skips_an_unreadable_rotated_file(tmp_path):
@@ -190,8 +199,10 @@ def test_a_log_that_cannot_be_cleared_does_not_stop_the_others(tmp_path):
     locked.chmod(0o444)
     (tmp_path / "carpvipdhcp-5_6_7_8.log.1").write_text("rotated\n")
 
-    subprocess.run(["sh", _CLEAR_LOG_SH], env={**os.environ, "CARPVIPDHCP_LOG_DIR": str(tmp_path)}, check=True)
+    cleared = subprocess.run(["sh", _CLEAR_LOG_SH], env={**os.environ, "CARPVIPDHCP_LOG_DIR": str(tmp_path)},
+                             check=False)
 
+    assert cleared.returncode == 1   # so that the page can say it
     assert other.read_text() == ""
     assert sorted(p.name for p in tmp_path.iterdir()) == [locked.name, other.name]
 

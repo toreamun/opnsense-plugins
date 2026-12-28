@@ -9,6 +9,7 @@ includes the files its rotation moved out (see keeper_lines). A line without a
 timestamp (a traceback, say) continues the line before it and takes its timestamp
 and level, so a level filter keeps it and the sort leaves it in place.
 """
+import collections
 import glob
 import json
 import os
@@ -18,7 +19,7 @@ from keeperconf import KEEPER_CONF, keeper_id, read_keeper_records
 
 
 LOG_GLOB = "/var/log/carpvipdhcp-*.log"
-MAX_LINES_PER_KEEPER = 500
+MAX_LINES_PER_LEVEL = 500   # of each keeper; its log is mostly DEBUG, which must not push out a warning
 _LOG_NAME_RE = re.compile(r"carpvipdhcp-(.+)\.log$")   # the keeper id in a log file name
 LINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})(?:,\d+)?\s+(\w+)\s+(.*)$")
 
@@ -34,14 +35,12 @@ def keeper_info_by_id():
 
 
 def keeper_lines(path):
-    """The newest MAX_LINES_PER_KEEPER lines of one keeper's log, oldest first: the current
-    file, then the files the daemon's RotatingFileHandler moved out (path.1 newest,
-    path.2, ... numbered without gaps), until the cap is reached or a number is
-    missing, so a log that has just rotated still shows its recent history. An
-    unreadable file is skipped."""
+    """The lines of one keeper's log, oldest first: the current file, and before it the files
+    the daemon's RotatingFileHandler moved out (path.1 newest, path.2, ... numbered without
+    gaps). The daemon bounds their size and number. An unreadable file is skipped."""
     lines = []
     name, number = path, 0
-    while len(lines) < MAX_LINES_PER_KEEPER and os.path.exists(name):
+    while os.path.exists(name):
         try:
             with open(name, encoding="utf-8", errors="replace") as f:
                 lines = f.read().splitlines() + lines
@@ -49,7 +48,18 @@ def keeper_lines(path):
             pass
         number += 1
         name = f"{path}.{number}"
-    return lines[-MAX_LINES_PER_KEEPER:]
+    return lines
+
+
+def newest_of_each_level(records):
+    """The newest MAX_LINES_PER_LEVEL records of each level, in the order given (oldest first)."""
+    seen = collections.Counter()
+    kept = []
+    for record in reversed(records):
+        seen[record["level"]] += 1
+        if seen[record["level"]] <= MAX_LINES_PER_LEVEL:
+            kept.append(record)
+    return kept[::-1]
 
 
 def main():
@@ -63,6 +73,7 @@ def main():
         label = info.get("request", kid)
         vhid = info.get("vhid", "")
 
+        of_keeper = []
         timestamp, level = "", ""   # of the line a bare line continues; none before the first
         for line in keeper_lines(path):
             parsed = LINE_RE.match(line)
@@ -73,9 +84,10 @@ def main():
             else:
                 continue
 
-            records.append({
+            of_keeper.append({
                 "timestamp": timestamp, "keeper": label, "vhid": vhid, "level": level, "message": message,
             })
+        records += newest_of_each_level(of_keeper)
 
     # Newest first: the grid shows this order by default (the user can still
     # re-sort any column). The sort is stable, so the lines of one second, and a

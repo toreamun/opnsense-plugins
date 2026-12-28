@@ -86,6 +86,19 @@ namespace {
     same(ask('POST', new DiagnosticsAs('reader'), 'clearLog'), ['denied', []], 'a reader does not clear the logs');
     same(ask('GET', new DiagnosticsAs('editor'), 'clearLog'), [['status' => 'failed'], []], 'not on a GET');
 
+    // A failure in the backend is said, not shown as an empty or a cleared log.
+    foreach (['Error (1)', ''] as $failed) {
+        Backend::$answers = ['carpvipdhcp clear_log' => $failed];
+        $answer = ask('POST', new DiagnosticsAs('editor'), 'clearLog')[0];
+        same(is_string($answer) && str_contains($answer, 'could not be cleared'), true, "clear answered '$failed'");
+        Backend::$answers = ['carpvipdhcp log' => $failed];
+        $answer = ask('POST', new DiagnosticsAs('editor'), 'log')[0];
+        same(is_string($answer) && str_contains($answer, 'could not be read'), true, "log answered '$failed'");
+    }
+    Backend::$answers = ['carpvipdhcp log' => '[]'];
+    same(ask('POST', new DiagnosticsAs('editor'), 'log')[0]['rows'], [], 'a log without lines');
+    Backend::$answers = [];
+
     // Apply writes the firewall aliases to config.xml.
     [$answer, $asked] = ask('POST', new ServiceAs('editor'), 'reconfigure');
     same([$answer, end($asked)], [['status' => 'ok'], 'carpvipdhcp sync_aliases'], 'Apply');

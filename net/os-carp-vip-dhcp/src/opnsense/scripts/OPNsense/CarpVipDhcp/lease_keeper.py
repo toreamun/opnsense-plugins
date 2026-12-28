@@ -530,4 +530,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:
+        # daemon(8) sends stderr to /dev/null, so the keeper's own log must say why it stopped.
+        LOG.critical("unexpected error -- the lease keeper stops", exc_info=True)
+        raise

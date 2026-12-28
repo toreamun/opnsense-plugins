@@ -21,19 +21,6 @@ require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/VmacE
 
 use OPNsense\CarpVipDhcp\VmacEgressRules;
 
-$failures = 0;
-$checks = 0;
-
-function check($cond, $what)
-{
-    global $failures, $checks;
-    $checks++;
-    if (!$cond) {
-        $failures++;
-        echo "FAIL: $what\n";
-    }
-}
-
 /*
  * A keeper as the model gives it; "changed": the fields this save changes (true: the
  * option itself, false: none).
@@ -209,5 +196,4 @@ check(VmacEgressRules::unremovedNodes([$p . 'vmac_' . str_repeat('a', 27)]) === 
 check(VmacEgressRules::unremovedNodes([$p . 'vmac_wan-a0']) === ['vmac_wan-a0'], 'an interface name may hold a hyphen');
 check(VmacEgressRules::unremovedNodes(['/var/run/carpvipdhcp-vmac.LEFT.vmac_vtnet0', '/var/run/carpvipdhcp-xxxx.left.vmac_vtnet0']) === [], 'another prefix of the same length is not a marker');
 
-echo "$checks checks, $failures failures\n";
-exit($failures ? 1 : 0);
+finish();

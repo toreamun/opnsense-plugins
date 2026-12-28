@@ -5,7 +5,6 @@
   ],
   "reportUnnecessaryTypeIgnoreComment": "error",
   "strict": [
-    "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/dhcp/capture.py",
     "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/dhcp/capture_bpf.py",
     "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/dhcp/codec.py",
     "src/opnsense/scripts/OPNsense/CarpVipDhcp/leasekeeper/heartbeat.py",

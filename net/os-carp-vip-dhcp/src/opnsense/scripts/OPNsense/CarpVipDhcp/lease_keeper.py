@@ -86,9 +86,8 @@ from leasekeeper.util import MAC_RE, process_exists, read_pid
 
 LOG = logging.getLogger(LOGGER_NAME)
 
-# Rotating log-file sizing for _setup_logging. Logging infrastructure for the
-# entry point, not DHCP protocol or a daemon tunable, so it lives here with its
-# only consumer rather than in the shared constants module.
+# Rotating log-file sizing for _setup_logging: entry-point logging infrastructure, not a daemon
+# tunable, so it lives here and not in the shared constants module.
 LOG_MAX_BYTES = 512 * 1024
 LOG_BACKUP_COUNT = 3
 
@@ -404,9 +403,7 @@ def _clean_up_predecessor_leftovers(args, vmac_egress, backup_egress_config):
     # The gate (a master keeps its default, a backup withdraws; probe only when the
     # mode acts) lives in withdraw_unless_master. Skipped without a vhid.
     if args.vhid:
-        # args.default_route_mode is already coerced (in _load_settings), so both reconcilers
-        # take it verbatim; the backup set is cleaned before the 0/0 withdraw inside
-        # withdraw_unless_master, the one sequence that spans the two reconcilers.
+        # args.default_route_mode is already coerced (in _load_settings).
         withdraw_unless_master(
             DefaultRouteReconciler(args.default_route_mode),
             BackupEgressReconciler(args.default_route_mode, config=backup_egress_config),
@@ -447,12 +444,11 @@ def main():
     """CLI entry point: parse args, wire up the Keeper and signals, run."""
     args = _load_settings()
 
-    # Single-instance guard BEFORE any FIB mutation: the startup fail-stop withdraw
-    # below deletes a default, so a duplicate start (pidfile held by the live owner)
-    # must exit HERE -- already running -- rather than clobber the owner's default
-    # and only then discover it is the duplicate. Held across the withdraw and the
-    # backend/arg checks; the finally releases it on every exit. --once is a wiring
-    # test: no guard and no FIB mutation, so it takes neither (pidfile_path stays None).
+    # Single-instance guard BEFORE any FIB mutation: the startup fail-stop withdraw below deletes a
+    # default, so a duplicate start (pidfile held by the live owner) must exit HERE rather than
+    # clobber the owner's default. Held across the withdraw and the backend/arg checks; the finally
+    # releases it on every exit. --once is a wiring test: no guard and no FIB mutation
+    # (pidfile_path stays None).
     pidfile_path = None if args.once else acquire_pidfile(args.pidfile)
     try:
         # Built before the fail-stop so the startup reconciler can clean the backup-egress
@@ -497,11 +493,9 @@ def main():
                         vip_bits=args.vip_bits, wan_gateway=args.wan_gateway, shared_iface=shared_iface,
                         min_lease_time=args.min_lease_time, vmac_egress=vmac_egress)
 
-        # The Keeper is constructed, so its wake socketpair is now open: guarantee
-        # keeper.close() on EVERY path from here -- the --once return, a normal run,
-        # or an exception during signal setup -- via one outer finally, not a
-        # per-path close. Otherwise a path that skips it leaks the socketpair (a
-        # repeated in-process main() would leak two fds per call).
+        # The Keeper's wake socketpair is now open: one outer finally guarantees keeper.close() on
+        # EVERY path from here (the --once return, a normal run, an exception during signal setup).
+        # A path that skipped it would leak two fds per in-process main() call.
         try:
             if args.arp_listen_promisc:
                 LOG.warning("ARP listen: PROMISCUOUS capture enabled on %s -- the daemon now "
@@ -513,18 +507,16 @@ def main():
             if args.once:
                 return keeper.claim_once()   # --once never arms set_wakeup_fd; outer finally closes
 
-            # Wake the maintain-loop sleep the instant a signal is delivered: Python's
-            # C-level signal machinery writes the signal number to this fd, which is
-            # async-signal-safe and needs no work in the handler (the _sig_stop* handlers
-            # above only set a flag). The loop selects on the read end and drains it.
+            # Wake the maintain-loop sleep the instant a signal is delivered: Python's C-level
+            # signal machinery writes the signal number to this fd, which is async-signal-safe and
+            # needs no work in the handler. The loop selects on the read end and drains it.
             signal.set_wakeup_fd(keeper.wake_fileno())
             try:
                 return keeper.run()
             finally:
-                # Order matters: unregister the C-level signal wakeup fd BEFORE the
-                # outer finally closes the wake socket it points at. Otherwise a signal
-                # in the shutdown window makes the C machinery write to a closed (or, in
-                # the worst case, a reused) fd. This inner finally runs first.
+                # Order matters: unregister the C-level signal wakeup fd BEFORE the outer finally
+                # closes the wake socket it points at, or a signal in the shutdown window is
+                # written to a closed (or, in the worst case, a reused) fd.
                 signal.set_wakeup_fd(-1)
         finally:
             keeper.close()

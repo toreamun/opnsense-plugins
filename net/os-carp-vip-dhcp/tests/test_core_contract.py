@@ -32,7 +32,9 @@ _CONTRACT = [
     ("src/etc/inc/plugins.inc.d/dpinger.inc", r"'monitor' => \['dpinger_configure_do"),
     ("src/opnsense/service/conf/actions.d/actions_filter.conf", r"(?m)^\[reload\]$"),
     ("src/opnsense/service/conf/actions.d/actions_template.conf", r"(?m)^\[reload\]$"),
-    ("src/opnsense/service/conf/actions.d/actions_interface.conf", r"(?m)^\[routes\.configure\]$"),
+    ("src/etc/inc/system.inc", r"(?m)^function system_routing_configure\("),
+    # the keeper finds a DHCP client on its interface by this file
+    ("src/etc/inc/interfaces.inc", r"/var/run/dhclient\.\{\$device\}\.pid"),
     # the text our rc.d status prints, as core's service controller reads it
     ("src/opnsense/mvc/app/controllers/OPNsense/Base/ApiMutableServiceControllerBase.php",
      r"strpos\(\$response, 'not running'\).*strpos\(\$response, 'is running'\)"),
@@ -49,11 +51,24 @@ _CONTRACT = [
     ("src/opnsense/mvc/app/views/layout_partials/base_apply_button.volt", r"reconfigureAct"),
     ("src/opnsense/mvc/app/views/layout_partials/base_dialog.volt", r'id="show_advanced_'),
     ("src/opnsense/mvc/app/views/layout_partials/form_input_tr.volt", r'data-advanced="true"'),
+    # the follow update finds these as lists, also when there is only one
+    ("src/etc/inc/config.inc", r"function listtags\(\).*'gateway_item'.*'vip'"),
+    ("src/opnsense/www/js/opnsense.js", r"(?m)^function ajaxCall\("),
+    ("src/opnsense/www/js/opnsense.js", r"(?m)^function ajaxGet\("),
+    ("src/opnsense/www/js/widgets/BaseWidget.js", r"(?m)^    async onWidgetTick\("),
+    ("src/opnsense/www/js/widgets/BaseWidget.js", r"(?m)^    ajaxCall\("),
+    ("src/opnsense/www/js/widgets/BaseWidget.js", r"this\.tickTimeout ="),
+    ("src/opnsense/mvc/app/views/layout_partials/base_apply_button.volt", r"data_endpoint"),
     # the field names in models of core that the template and the follow update read
     ("src/opnsense/mvc/app/models/OPNsense/Routing/Gateways.xml", r"<disabled type="),
     ("src/opnsense/mvc/app/models/OPNsense/Routing/Gateways.xml", r"<monitor type="),
     ("src/opnsense/mvc/app/models/OPNsense/Interfaces/Vip.xml", r"<subnet_bits type="),
     ("src/opnsense/mvc/app/models/OPNsense/Interfaces/Vip.xml", r"<vhid type="),
+    ("src/opnsense/mvc/app/models/OPNsense/Interfaces/Vip.xml", r"<mount>/virtualip</mount>"),
+    ("src/opnsense/mvc/app/models/OPNsense/Interfaces/Vip.xml", r"<mode type="),
+    ("src/opnsense/mvc/app/models/OPNsense/Interfaces/Vip.xml", r"<subnet type="),
+    ("src/opnsense/mvc/app/models/OPNsense/Interfaces/Vip.xml", r"<interface type="),
+    ("src/opnsense/mvc/app/models/OPNsense/Routing/Gateways.xml", r"<mount>//OPNsense/Gateways</mount>"),
 ]
 
 

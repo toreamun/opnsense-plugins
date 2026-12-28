@@ -143,6 +143,17 @@ class _RecordingReconciler:
         self.resync_requests += 1
 
 
+def _route_keeper(lk, *, master: "bool | None" = True, yiaddr: "str | None" = "100.64.4.7",
+                  vhid: "int | None" = 254):
+    """A keeper in enforce mode and the recorder of its default-route reconciles. Its CARP
+    probe says `master`, and its lease (none when yiaddr is None) named the gateway 100.64.4.1."""
+    k = _keeper(lk, vhid=vhid, default_route_mode="enforce")
+    rec = k._default_reconciler = _RecordingReconciler()
+    k._probe_carp_master = lambda: master
+    k._dhcp.binding.yiaddr, k._dhcp.binding.lease_router = yiaddr, "100.64.4.1"
+    return k, rec
+
+
 def _rebind_window_keeper(lk, monkeypatch, window=60):
     # A master whose T1 RENEW fails and whose every REBIND goes unanswered (an ISP
     # that ignores them, #128), driven through the real loop on a fake clock that

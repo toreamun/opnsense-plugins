@@ -34,11 +34,6 @@ from .util import (
 
 LOG = logging.getLogger(LOGGER_NAME)
 
-# UNSET marks "CARP-master value not supplied by the caller": the maintain loop
-# passes the role it already probed this tick, but None is itself a valid probe
-# result (probe failed), so the sentinel means "probe it yourself". Shared via
-# util so the identity check is the same object everywhere (see util.UNSET).
-
 
 class ArpNudge:  # pylint: disable=too-many-instance-attributes
     """Keep the upstream gateway's ARP entry for the leased address fresh, for
@@ -330,20 +325,15 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
         # (for the retry watchdog) and fire before overwriting target.
         self._attempt.old_ip = self.target
         if not self._request_follow(got):
-            # The dispatch could not even be launched (e.g. fork/exec failure).
-            # Do NOT advance the target, adopt the binding, or arm the throttle
-            # below: leaving all three untouched means the next renewal ACK for
-            # `got` re-enters here and re-drives the follow promptly. The
-            # throttle is only for real, dispatched follows (a spoof/flap
-            # storm), so a never-dispatched attempt must not delay its own
-            # retry. Advancing would strand the daemon on `got` with the CARP
-            # VIP config still on the old address and no way to re-fire.
+            # The dispatch could not be launched (e.g. fork/exec failure). Do NOT advance the
+            # target, adopt the binding, or arm the throttle: with all three untouched the next
+            # renewal ACK for `got` re-drives the follow promptly. Advancing would strand the
+            # daemon on `got` with the CARP VIP config still on the old address and no way to
+            # re-fire.
             return False
 
-        # A real follow was dispatched: arm the spoof-storm throttle now (only
-        # on success -- arming before the dispatch would make a failed launch
-        # throttle its own retry). Persisted so it survives the follow-induced
-        # restart.
+        # Arm the spoof-storm throttle only now: arming before the dispatch would make a failed
+        # launch throttle its own retry. Persisted so it survives the follow-induced restart.
         self._record_follow_time()
         self.target = got
         self._net_candidate = None     # the follow carries the network args itself
@@ -502,15 +492,12 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
             self._record_follow_time()
 
     def _request_follow(self, new_ip):
-        """Ask configd to rewrite the CARP VIP (and this keeper's reference) from
-        the target to new_ip -- or, for a network-only update from reconcile_network,
-        to the same address with the gateway/prefix args -- then reconfigure.
-        Fire-and-forget: the resulting service restart replaces this daemon with
-        one bound to the new address.
-        Returns True once the request was dispatched (or was already asked for),
-        False if the dispatch failed -- launch failure or any other exception from
-        the dispatch hook -- in which case the caller defers without advancing the
-        target, so the next renewal re-drives (see on_changed_address)."""
+        """Ask configd to rewrite the CARP VIP (and this keeper's reference) from the target to
+        new_ip (or, for a network-only update from reconcile_network, to the same address with the
+        gateway/prefix args), then reconfigure. Returns True once the request was dispatched (or was
+        already asked for), False if the dispatch failed (a launch failure or any other exception
+        from the hook): the caller then defers without advancing the target, so the next renewal
+        re-drives (see on_changed_address)."""
         if new_ip == self._attempt.new_ip:
             return True   # already asked for this address
         try:

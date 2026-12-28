@@ -322,15 +322,13 @@ class CarpVipDhcp extends BaseModel
     {
         $config = Config::getInstance()->object();
         $vips = [];
-        if (isset($config->virtualip->vip)) {
-            foreach ($config->virtualip->vip as $vip) {
-                $vips[] = [
-                    'mode' => (string)$vip->mode,
-                    'subnet' => (string)$vip->subnet,
-                    'interface' => (string)$vip->interface,
-                    'vhid' => (string)$vip->vhid,
-                ];
-            }
+        foreach ($config->virtualip->vip ?? [] as $vip) {
+            $vips[] = [
+                'mode' => (string)$vip->mode,
+                'subnet' => (string)$vip->subnet,
+                'interface' => (string)$vip->interface,
+                'vhid' => (string)$vip->vhid,
+            ];
         }
         $ifaces = [];
         if (isset($config->interfaces)) {
@@ -369,7 +367,7 @@ class CarpVipDhcp extends BaseModel
                 $keeper->sendOptionsEncoded = self::UNPARSEABLE_SEND_ENCODED;
             }
             if (!$request['errors']) {
-                $keeper->requestOptionsEncoded = DhcpOptions::encodeRequestOptions($request['codes']);
+                $keeper->requestOptionsEncoded = implode(',', $request['codes']);
             } elseif ($loaded !== null && $loaded['request'] === (string)$keeper->requestOptions) {
                 $keeper->requestOptionsEncoded = $loaded['requestEncoded'] ?: self::UNPARSEABLE_REQUEST_ENCODED;
             } else {

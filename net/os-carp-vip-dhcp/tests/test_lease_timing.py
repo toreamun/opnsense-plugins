@@ -26,6 +26,8 @@ def _timed_client(lk, lease, t1=None, t2=None):
 
 
 @pytest.mark.parametrize("lease, t1, t2, expected", [
+    (1800, None, None, (900, 1575, "derived")),
+    (1800, 600, 1200, (600, 1200, "server")),
     (60, 50, 55, (50, 55, "server")),             # no room for the 15 s margin: the pair stands
     (3600, 3600, 3600, (1800, 3150, "derived")),  # both at the expiry
     (600, 400, 300, (300, 525, "derived")),       # T2 before T1
@@ -35,7 +37,7 @@ def test_timing_keeps_t1_before_t2_before_expiry(lk, lease, t1, t2, expected):
     c = _timed_client(lk, lease, t1, t2)
     got_t1, got_t2, src = c.binding.renewal_times()
     assert 0 < got_t1 < got_t2 < lease
-    assert (got_t1, got_t2, str(src)) == expected
+    assert (got_t1, got_t2, f"{src}") == expected    # the words status.py reads in the heartbeat's src=
 
 
 def test_timing_is_ordered_for_every_lease_and_server_timer(lk):

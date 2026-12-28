@@ -14,19 +14,6 @@ use OPNsense\CarpVipDhcp\WanGateway;
 const OLD_GW = '192.0.2.1';
 const NEW_GW = '198.51.100.1';
 
-$failures = 0;
-$checks = 0;
-
-function check($cond, $what)
-{
-    global $failures, $checks;
-    $checks++;
-    if (!$cond) {
-        $failures++;
-        echo "FAIL: $what\n";
-    }
-}
-
 function gw($gateway, $extra = [])
 {
     return array_merge(['interface' => 'wan', 'ipprotocol' => 'inet', 'gateway' => $gateway], $extra);
@@ -54,7 +41,6 @@ function repoint($model, $legacy)
 check(repoint([gw(OLD_GW)], null) === [true, false, [gw(NEW_GW)], null], 'the Gateways model');
 check(repoint(null, [gw(OLD_GW)]) === [true, false, null, [gw(NEW_GW)]], 'a configuration with the legacy list only');
 check(repoint('', [gw(OLD_GW)]) === [true, false, '', [gw(NEW_GW)]], 'an empty model means the legacy list');
-check(repoint(gw(OLD_GW), null)[2] === [gw(NEW_GW)], 'a single entry, not in a list');
 
 // The keeper.conf template reads the legacy list only when the model is empty; a leftover
 // legacy copy is dead configuration, and a follow must not edit or count it.
@@ -92,5 +78,4 @@ check(
     'the monitor of another gateway stays'
 );
 
-echo ($checks - $failures) . "/$checks checks passed\n";
-exit($failures === 0 ? 0 : 1);
+finish();

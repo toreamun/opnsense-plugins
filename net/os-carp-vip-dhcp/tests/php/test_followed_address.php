@@ -14,19 +14,6 @@ use OPNsense\CarpVipDhcp\FollowedAddress;
 const OLD_IP = '192.0.2.10';
 const NEW_IP = '198.51.100.10';
 
-$failures = 0;
-$checks = 0;
-
-function same($got, $want, $what)
-{
-    global $failures, $checks;
-    $checks++;
-    if ($got !== $want) {
-        $failures++;
-        echo "FAIL: $what: got " . json_encode($got) . ', want ' . json_encode($want) . "\n";
-    }
-}
-
 function vip($subnet, $extra = [])
 {
     return array_merge(['mode' => 'carp', 'interface' => 'wan', 'subnet' => $subnet, 'subnet_bits' => '24'], $extra);
@@ -42,7 +29,6 @@ function moveVip($vips, $newIp = NEW_IP, $newBits = null)
 $other = vip('192.0.2.100');
 $alias = vip(OLD_IP, ['mode' => 'ipalias']);
 same(moveVip([$other, vip(OLD_IP), $alias]), [[true, false], [$other, vip(NEW_IP), $alias]], 'only the CARP VIP moves');
-same(moveVip(vip(OLD_IP)), [[true, false], [vip(NEW_IP)]], 'a single VIP that is not in a list');
 same(
     moveVip([vip(OLD_IP)], NEW_IP, 23),
     [[true, true], [vip(NEW_IP, ['subnet_bits' => 23])]],
@@ -89,7 +75,6 @@ $interface = fn($vips, $ip) => FollowedAddress::vipInterface(['virtualip' => ['v
 same($interface([$other, vip(NEW_IP, ['interface' => 'opt1'])], NEW_IP), 'opt1', 'the interface of the VIP');
 same($interface([vip(NEW_IP, ['mode' => 'ipalias'])], NEW_IP), null, 'an IP alias is not the VIP');
 same($interface([['mode' => 'carp', 'subnet' => NEW_IP]], NEW_IP), '', 'a VIP that names no interface');
-same($interface(vip(NEW_IP), NEW_IP), 'wan', 'a single VIP that is not in a list');
 
 $conf = "# request=192.0.2.10\nrequest=192.0.2.100|vipbits=24|wangw=\nvipbits=23|request=198.51.100.10|wangw=192.0.2.1\n";
 $rendered = fn($wanted, $stale = []) => FollowedAddress::isRendered($conf, $wanted, $stale);
@@ -101,5 +86,4 @@ same($rendered(['request=198.51.100.10'], ['wangw=192.0.2.1']), false, 'the old 
 same($rendered(['request=192.0.2.100'], ['wangw=192.0.2.1']), true, 'the old gateway on another keeper');
 same(FollowedAddress::isRendered('', ['request=192.0.2.10'], []), false, 'an empty file');
 
-echo "$checks checks, $failures failures\n";
-exit($failures > 0 ? 1 : 0);
+finish();

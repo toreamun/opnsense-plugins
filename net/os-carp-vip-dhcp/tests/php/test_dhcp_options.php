@@ -12,19 +12,6 @@ require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/DhcpO
 
 use OPNsense\CarpVipDhcp\DhcpOptions;
 
-$failures = 0;
-$checks = 0;
-
-function check($cond, $what)
-{
-    global $failures, $checks;
-    $checks++;
-    if (!$cond) {
-        $failures++;
-        echo "FAIL: $what\n";
-    }
-}
-
 /* Send Options text -> keeper.conf "code:hex", with no errors. */
 function sends($text, $expected)
 {
@@ -45,17 +32,26 @@ function refuses($text, $fragment, array $extraReserved = [])
     );
 }
 
+/* The code Request Options gives a name, or null when it is refused. */
+function code($name)
+{
+    return DhcpOptions::parseRequestOptions($name)['codes'][0] ?? null;
+}
+
 /* ---- the option table: the code is the position in core's list ---- */
-check(DhcpOptions::code('subnet-mask') === 1, 'subnet-mask is 1');
-check(DhcpOptions::code('host-name') === 12, 'host-name is 12');
-check(DhcpOptions::code('dhcp-class-identifier') === 60, 'dhcp-class-identifier is 60');
-check(DhcpOptions::code('dhcp-client-identifier') === 61, 'dhcp-client-identifier is 61');
-check(DhcpOptions::code('user-class') === 77, 'user-class is 77');
-check(DhcpOptions::code('option-90') === 90, 'option-90 is 90');
-check(DhcpOptions::code('domain-search') === 119, 'domain-search is 119');
-check(DhcpOptions::code('classless-routes') === 121, 'classless-routes is 121');
-check(DhcpOptions::code('option-254') === 254, 'option-254 is 254');
-check(DhcpOptions::code('option-60') === null, 'option-60 is not a name (60 has one)');
+check(code('subnet-mask') === 1, 'subnet-mask is 1');
+check(code('host-name') === 12, 'host-name is 12');
+check(code('dhcp-class-identifier') === 60, 'dhcp-class-identifier is 60');
+check(code('dhcp-client-identifier') === 61, 'dhcp-client-identifier is 61');
+check(code('user-class') === 77, 'user-class is 77');
+check(code('option-90') === 90, 'option-90 is 90');
+check(code('domain-search') === 119, 'domain-search is 119');
+check(code('classless-routes') === 121, 'classless-routes is 121');
+check(code('option-254') === 254, 'option-254 is 254');
+check(code('option-60') === null, 'option-60 is not a name (60 has one)');
+foreach (['option-0', 'option-255', 'option-300', 'option-090', 'option-', 'option-9x', 'OPTION-90'] as $name) {
+    check(code($name) === null, "$name is not a name");
+}
 
 /* ---- Send Options that work, with the bytes dhclient sends for them ---- */
 sends('dhcp-class-identifier "sagem"', '60:' . bin2hex('sagem'));
@@ -132,8 +128,8 @@ $r = DhcpOptions::parseRequestOptions(
 );
 check($r['errors'] === [], 'request: no errors');
 check(
-    DhcpOptions::encodeRequestOptions($r['codes']) === '1,28,51,58,59,119,3,6,90,15,120,125',
-    'request: native order kept (got ' . DhcpOptions::encodeRequestOptions($r['codes']) . ')'
+    implode(',', $r['codes']) === '1,28,51,58,59,119,3,6,90,15,120,125',
+    'request: native order kept (got ' . implode(',', $r['codes']) . ')'
 );
 $r = DhcpOptions::parseRequestOptions("routers\nrouters\nsubnet-mask");
 check($r['codes'] === [3, 1], 'request: duplicates dropped, first position kept');
@@ -150,5 +146,4 @@ $r = DhcpOptions::parseRequestOptions('no-such-option');
 check($r['codes'] === [] && strpos($r['errors'][0], 'Unknown option name') !== false, 'request: unknown name');
 check(DhcpOptions::parseRequestOptions('') === ['codes' => [], 'errors' => []], 'request: empty');
 
-echo "$checks checks, $failures failed\n";
-exit($failures === 0 ? 0 : 1);
+finish();

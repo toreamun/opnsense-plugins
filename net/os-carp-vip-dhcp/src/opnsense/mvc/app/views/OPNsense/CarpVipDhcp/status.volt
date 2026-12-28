@@ -315,9 +315,7 @@
             if (data === undefined) {
                 return;
             }
-            $('#carp_demotion').text(
-                (data.carp_demotion === null || data.carp_demotion === undefined) ? '-' : data.carp_demotion
-            );
+            $('#carp_demotion').text(orDash(data.carp_demotion));
 
             let rows = noKeepersRow(data);
             const keepers = Array.isArray(data.keepers) ? data.keepers : [];

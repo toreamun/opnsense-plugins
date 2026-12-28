@@ -149,10 +149,8 @@ final class FollowUpdate
 
         if ($vipChanged || $keeperChanged || $this->gatewayChanged) {
             // Only a keeper change without a VIP change means a missing VIP (a gateway-only
-            // change on an already-moved VIP is fine). keeper.conf is rendered by resolving
-            // the keeper's carpVip against a matching VIP, so without one the keeper is
-            // dropped from the render (lease-keeping stops). Surface it rather than silently
-            // restart into an empty table.
+            // change on an already-moved VIP is fine). The template drops a keeper without a
+            // matching VIP, so lease-keeping stops: say so.
             if ($keeperChanged && !$vipChanged) {
                 ScriptLog::report(
                     LOG_WARNING,
@@ -163,11 +161,10 @@ final class FollowUpdate
             return null;
         }
 
-        // Nothing referenced the old address. Either there is genuinely nothing to do, or a
-        // previous run (or the peer node) already moved the configuration and this is a
-        // retry. If a CARP VIP already carries the new address, apply the derived state again
-        // (VIP assignment, keeper.conf, alias, and the hooks a crashed original may have died
-        // before), so that a half-finished follow is repaired.
+        // Nothing referenced the old address. If a CARP VIP already carries the new one, a
+        // previous run (or the peer node) moved the configuration and this is a retry: apply
+        // the derived state (VIP, keeper.conf, alias, hooks) again, to repair a follow that
+        // stopped half-way.
         if (FollowedAddress::vipInterface($config, $newIp) === null) {
             ScriptLog::report(LOG_WARNING, "no CARP VIP or keeper with address {$oldIp}");
             return 0;
@@ -231,21 +228,14 @@ final class FollowUpdate
     }
 
     /**
-     * Install the default route of the moved gateway (assigning the VIP does not touch it),
-     * and retarget its monitor, or dpinger keeps probing the OLD gateway and flags it down
-     * (core's post-address-change sequence fires monitor alongside newwanip when the gateway
-     * changes).
+     * Install the default route of the moved gateway (assigning the VIP does not touch it).
+     * Core's function ends with the monitor hook, so dpinger does not keep probing the OLD
+     * gateway and flag it down.
      */
     private function applyRouting(): void
     {
         require_once("system.inc");
-        if (function_exists('system_routing_configure')) {
-            system_routing_configure();
-        } else {
-            exec('/usr/local/sbin/configctl interface routes configure 2>&1');
-        }
-        require_once("plugins.inc");
-        plugins_configure('monitor');
+        system_routing_configure();
     }
 
     /**

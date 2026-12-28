@@ -43,11 +43,6 @@ final class FollowedAddress
     {
         $changed = false;
         $bitsChanged = false;
-        if (isset($config['virtualip']['vip']['mode'])) {
-            // write_config serializes a one-element list back to identical XML.
-            $config['virtualip']['vip'] = [$config['virtualip']['vip']];
-        }
-
         foreach (self::carpVips($config, $oldIp) as $i => $vip) {
             if ($oldIp !== $newIp) {
                 $config['virtualip']['vip'][$i]['subnet'] = $newIp;
@@ -154,8 +149,8 @@ final class FollowedAddress
     }
 
     /**
-     * The CARP VIPs on this address, with their index in the list. A single VIP that is not
-     * in a list is accepted too (config.inc makes it a list).
+     * The CARP VIPs on this address, with their index in the list (config.inc
+     * makes a single VIP a list too).
      *
      * @param array<string, mixed> $config
      * @return array<int|string, array<string, mixed>>
@@ -163,9 +158,6 @@ final class FollowedAddress
     private static function carpVips(array $config, string $ip): array
     {
         $vips = $config['virtualip']['vip'] ?? [];
-        if (isset($vips['mode'])) {
-            $vips = [$vips];
-        }
         return array_filter(
             is_array($vips) ? $vips : [],
             fn($vip) => ($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $ip

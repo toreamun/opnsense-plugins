@@ -57,16 +57,6 @@ namespace {
     $root = __DIR__ . '/../../src/';
     require $root . 'etc/inc/plugins.inc.d/carpvipdhcp.inc';
 
-    $failed = 0;
-    function check(string $name, mixed $got, mixed $want): void
-    {
-        global $failed;
-        if ($got !== $want) {
-            $failed++;
-            echo "FAIL $name: got " . var_export($got, true) . ', want ' . var_export($want, true) . "\n";
-        }
-    }
-
     /** What the function answers, or the name of what it let out. */
     function services(): mixed
     {
@@ -83,25 +73,24 @@ namespace {
     ];
 
     // First, while the class is not loaded: a file that is missing in the middle of an upgrade.
-    check('a class of the plugin that cannot be loaded', services(), []);
+    same(services(), [], 'a class of the plugin that cannot be loaded');
 
     require $root . 'opnsense/mvc/app/models/OPNsense/CarpVipDhcp/KeeperFiles.php';
 
     $services = services();
-    check('only the enabled keeper has a row', count($services), 1);
-    check('id', $services[0]['id'], '192_0_2_10');
-    check('pidfile', $services[0]['pidfile'], '/var/run/carpvipdhcp-192_0_2_10.pid');
-    check(
-        'restart acts on that keeper only',
+    same(count($services), 1, 'only the enabled keeper has a row');
+    same($services[0]['id'], '192_0_2_10', 'id');
+    same($services[0]['pidfile'], '/var/run/carpvipdhcp-192_0_2_10.pid', 'pidfile');
+    same(
         $services[0]['configd']['restart'],
-        ['carpvipdhcp restart_keeper 192_0_2_10']
+        ['carpvipdhcp restart_keeper 192_0_2_10'],
+        'restart acts on that keeper only'
     );
 
     CarpVipDhcp::$failure = new \Exception('model');
-    check('a model that throws', services(), []);
+    same(services(), [], 'a model that throws');
     CarpVipDhcp::$failure = new \Error('model class');
-    check('a model that cannot be loaded', services(), []);
+    same(services(), [], 'a model that cannot be loaded');
 
-    echo $failed ? "$failed failed\n" : "ok\n";
-    exit($failed ? 1 : 0);
+    finish();
 }

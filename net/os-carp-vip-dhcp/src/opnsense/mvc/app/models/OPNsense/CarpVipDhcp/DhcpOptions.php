@@ -72,7 +72,8 @@ class DhcpOptions
 
     /**
      * Option name => [code, dhclient format]; the code is the position in core's
-     * list. Copied from opnsense/core (Deciso B.V., BSD-2, see the header)
+     * list. A code without a row is named option-N, format X (see option()).
+     * Copied from opnsense/core (Deciso B.V., BSD-2, see the header)
      * src/opnsense/mvc/app/models/OPNsense/Interfaces/FieldTypes/Dhcp4SendOptionsField.php
      * at commit 05a5ab8f83a697cca893554e8ebd2c65764271e8, which lists the options
      * of FreeBSD dhclient (sbin/dhclient/tables.c).
@@ -141,8 +142,6 @@ class DhcpOptions
         'dhcp-rebinding-time' => [59, 'L'],
         'dhcp-class-identifier' => [60, 't'],
         'dhcp-client-identifier' => [61, 'X'],
-        'option-62' => [62, 'X'],
-        'option-63' => [63, 'X'],
         'nisplus-domain' => [64, 't'],
         'nisplus-servers' => [65, 'IA'],
         'tftp-server-name' => [66, 't'],
@@ -157,183 +156,12 @@ class DhcpOptions
         'streettalk-server' => [75, 'IA'],
         'streettalk-directory-assistance-server' => [76, 'IA'],
         'user-class' => [77, 't'],
-        'option-78' => [78, 'X'],
-        'option-79' => [79, 'X'],
-        'option-80' => [80, 'X'],
-        'option-81' => [81, 'X'],
-        'option-82' => [82, 'X'],
-        'option-83' => [83, 'X'],
-        'option-84' => [84, 'X'],
         'nds-servers' => [85, 'IA'],
         'nds-tree-name' => [86, 'X'],
         'nds-context' => [87, 'X'],
-        'option-88' => [88, 'X'],
-        'option-89' => [89, 'X'],
-        'option-90' => [90, 'X'],
-        'option-91' => [91, 'X'],
-        'option-92' => [92, 'X'],
-        'option-93' => [93, 'X'],
-        'option-94' => [94, 'X'],
-        'option-95' => [95, 'X'],
-        'option-96' => [96, 'X'],
-        'option-97' => [97, 'X'],
-        'option-98' => [98, 'X'],
-        'option-99' => [99, 'X'],
-        'option-100' => [100, 'X'],
-        'option-101' => [101, 'X'],
-        'option-102' => [102, 'X'],
-        'option-103' => [103, 'X'],
-        'option-104' => [104, 'X'],
-        'option-105' => [105, 'X'],
-        'option-106' => [106, 'X'],
-        'option-107' => [107, 'X'],
-        'option-108' => [108, 'X'],
-        'option-109' => [109, 'X'],
-        'option-110' => [110, 'X'],
-        'option-111' => [111, 'X'],
-        'option-112' => [112, 'X'],
-        'option-113' => [113, 'X'],
         'url' => [114, 't'],
-        'option-115' => [115, 'X'],
-        'option-116' => [116, 'X'],
-        'option-117' => [117, 'X'],
-        'option-118' => [118, 'X'],
         'domain-search' => [119, 't'],
-        'option-120' => [120, 'X'],
         'classless-routes' => [121, 'BA'],
-        'option-122' => [122, 'X'],
-        'option-123' => [123, 'X'],
-        'option-124' => [124, 'X'],
-        'option-125' => [125, 'X'],
-        'option-126' => [126, 'X'],
-        'option-127' => [127, 'X'],
-        'option-128' => [128, 'X'],
-        'option-129' => [129, 'X'],
-        'option-130' => [130, 'X'],
-        'option-131' => [131, 'X'],
-        'option-132' => [132, 'X'],
-        'option-133' => [133, 'X'],
-        'option-134' => [134, 'X'],
-        'option-135' => [135, 'X'],
-        'option-136' => [136, 'X'],
-        'option-137' => [137, 'X'],
-        'option-138' => [138, 'X'],
-        'option-139' => [139, 'X'],
-        'option-140' => [140, 'X'],
-        'option-141' => [141, 'X'],
-        'option-142' => [142, 'X'],
-        'option-143' => [143, 'X'],
-        'option-144' => [144, 'X'],
-        'option-145' => [145, 'X'],
-        'option-146' => [146, 'X'],
-        'option-147' => [147, 'X'],
-        'option-148' => [148, 'X'],
-        'option-149' => [149, 'X'],
-        'option-150' => [150, 'X'],
-        'option-151' => [151, 'X'],
-        'option-152' => [152, 'X'],
-        'option-153' => [153, 'X'],
-        'option-154' => [154, 'X'],
-        'option-155' => [155, 'X'],
-        'option-156' => [156, 'X'],
-        'option-157' => [157, 'X'],
-        'option-158' => [158, 'X'],
-        'option-159' => [159, 'X'],
-        'option-160' => [160, 'X'],
-        'option-161' => [161, 'X'],
-        'option-162' => [162, 'X'],
-        'option-163' => [163, 'X'],
-        'option-164' => [164, 'X'],
-        'option-165' => [165, 'X'],
-        'option-166' => [166, 'X'],
-        'option-167' => [167, 'X'],
-        'option-168' => [168, 'X'],
-        'option-169' => [169, 'X'],
-        'option-170' => [170, 'X'],
-        'option-171' => [171, 'X'],
-        'option-172' => [172, 'X'],
-        'option-173' => [173, 'X'],
-        'option-174' => [174, 'X'],
-        'option-175' => [175, 'X'],
-        'option-176' => [176, 'X'],
-        'option-177' => [177, 'X'],
-        'option-178' => [178, 'X'],
-        'option-179' => [179, 'X'],
-        'option-180' => [180, 'X'],
-        'option-181' => [181, 'X'],
-        'option-182' => [182, 'X'],
-        'option-183' => [183, 'X'],
-        'option-184' => [184, 'X'],
-        'option-185' => [185, 'X'],
-        'option-186' => [186, 'X'],
-        'option-187' => [187, 'X'],
-        'option-188' => [188, 'X'],
-        'option-189' => [189, 'X'],
-        'option-190' => [190, 'X'],
-        'option-191' => [191, 'X'],
-        'option-192' => [192, 'X'],
-        'option-193' => [193, 'X'],
-        'option-194' => [194, 'X'],
-        'option-195' => [195, 'X'],
-        'option-196' => [196, 'X'],
-        'option-197' => [197, 'X'],
-        'option-198' => [198, 'X'],
-        'option-199' => [199, 'X'],
-        'option-200' => [200, 'X'],
-        'option-201' => [201, 'X'],
-        'option-202' => [202, 'X'],
-        'option-203' => [203, 'X'],
-        'option-204' => [204, 'X'],
-        'option-205' => [205, 'X'],
-        'option-206' => [206, 'X'],
-        'option-207' => [207, 'X'],
-        'option-208' => [208, 'X'],
-        'option-209' => [209, 'X'],
-        'option-210' => [210, 'X'],
-        'option-211' => [211, 'X'],
-        'option-212' => [212, 'X'],
-        'option-213' => [213, 'X'],
-        'option-214' => [214, 'X'],
-        'option-215' => [215, 'X'],
-        'option-216' => [216, 'X'],
-        'option-217' => [217, 'X'],
-        'option-218' => [218, 'X'],
-        'option-219' => [219, 'X'],
-        'option-220' => [220, 'X'],
-        'option-221' => [221, 'X'],
-        'option-222' => [222, 'X'],
-        'option-223' => [223, 'X'],
-        'option-224' => [224, 'X'],
-        'option-225' => [225, 'X'],
-        'option-226' => [226, 'X'],
-        'option-227' => [227, 'X'],
-        'option-228' => [228, 'X'],
-        'option-229' => [229, 'X'],
-        'option-230' => [230, 'X'],
-        'option-231' => [231, 'X'],
-        'option-232' => [232, 'X'],
-        'option-233' => [233, 'X'],
-        'option-234' => [234, 'X'],
-        'option-235' => [235, 'X'],
-        'option-236' => [236, 'X'],
-        'option-237' => [237, 'X'],
-        'option-238' => [238, 'X'],
-        'option-239' => [239, 'X'],
-        'option-240' => [240, 'X'],
-        'option-241' => [241, 'X'],
-        'option-242' => [242, 'X'],
-        'option-243' => [243, 'X'],
-        'option-244' => [244, 'X'],
-        'option-245' => [245, 'X'],
-        'option-246' => [246, 'X'],
-        'option-247' => [247, 'X'],
-        'option-248' => [248, 'X'],
-        'option-249' => [249, 'X'],
-        'option-250' => [250, 'X'],
-        'option-251' => [251, 'X'],
-        'option-252' => [252, 'X'],
-        'option-253' => [253, 'X'],
-        'option-254' => [254, 'X'],
     ];
 
     /**
@@ -356,11 +184,12 @@ class DhcpOptions
             }
             $parts = preg_split('/\s+/', $line, 2);
             $name = $parts[0];
-            if (!isset(self::$optionsByName[$name])) {
+            $option = self::option($name);
+            if ($option === null) {
                 $errors[] = self::unknownNameError($name);
                 continue;
             }
-            list($code, $format) = self::$optionsByName[$name];
+            list($code, $format) = $option;
             $reason = self::REFUSED_CODES[$code] ?? $extraRefusedCodes[$code] ?? null;
             if ($reason !== null) {
                 $errors[] = sprintf('%s: %s.', $name, $reason);
@@ -395,13 +224,11 @@ class DhcpOptions
                 $errors[] = sprintf('%s: Request Options takes one option name per line, no commas.', $line);
                 continue;
             }
-            if (!isset(self::$optionsByName[$line])) {
+            $option = self::option($line);
+            if ($option === null) {
                 $errors[] = self::unknownNameError($line);
-                continue;
-            }
-            $code = self::$optionsByName[$line][0];
-            if (!in_array($code, $codes, true)) {
-                $codes[] = $code;
+            } elseif (!in_array($option[0], $codes, true)) {
+                $codes[] = $option[0];
             }
         }
         return ['codes' => $codes, 'errors' => $errors];
@@ -422,19 +249,22 @@ class DhcpOptions
     }
 
     /**
-     * keeper.conf form of parsed request options: "code,code".
+     * The code and format of an option name, or null when the name is unknown.
      *
-     * @param list<int> $codes
+     * @return array{int, string}|null
      */
-    public static function encodeRequestOptions(array $codes): string
+    private static function option(string $name): ?array
     {
-        return implode(',', $codes);
-    }
-
-    /** The option code for a name, or null when the name is unknown. */
-    public static function code(string $name): ?int
-    {
-        return isset(self::$optionsByName[$name]) ? self::$optionsByName[$name][0] : null;
+        if (isset(self::$optionsByName[$name])) {
+            return self::$optionsByName[$name];
+        }
+        // Core has option-N only for a code with no name of its own.
+        if (!preg_match('/^option-([1-9]\d{0,2})$/D', $name, $m)) {
+            return null;
+        }
+        $code = (int)$m[1];
+        $named = in_array($code, array_column(self::$optionsByName, 0), true);
+        return $code <= 254 && !$named ? [$code, 'X'] : null;
     }
 
     /**

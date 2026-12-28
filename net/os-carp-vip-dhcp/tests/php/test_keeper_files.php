@@ -12,19 +12,6 @@ require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/Keepe
 
 use OPNsense\CarpVipDhcp\KeeperFiles;
 
-$failures = 0;
-$checks = 0;
-
-function check($cond, $what)
-{
-    global $failures, $checks;
-    $checks++;
-    if (!$cond) {
-        $failures++;
-        echo "FAIL: $what\n";
-    }
-}
-
 $spec = json_decode(file_get_contents(__DIR__ . '/../keeper_files_cases.json'), true);
 check(KeeperFiles::RUN_DIR === $spec['run_dir'], 'the run directory');
 check(count($spec['cases']) >= 5, 'the cases are there');
@@ -39,5 +26,4 @@ foreach ($spec['cases'] as $case) {
     }
 }
 
-echo "$checks checks, $failures failures\n";
-exit($failures ? 1 : 0);
+finish();

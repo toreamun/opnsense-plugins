@@ -20,12 +20,9 @@
  * IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-// Dashboard widget: one row per CARP-VIP DHCP keeper. Key/value layout (VIP on
-// the left, a status line on the right) so it stays readable in a narrow
-// dashboard column and scales as a list -- like the built-in CARP Status
-// widget, whose MASTER/BACKUP pill it mirrors. Reuses the diagnostics status
-// API the plugin's Status page already polls; no widget-specific backend.
-// status.py judges the lease and the gateway for both, so the two always agree.
+// Dashboard widget: one row per CARP-VIP DHCP keeper, key/value so it stays readable in a
+// narrow column. status.py judges the lease and the gateway for this and the Status page, so
+// the two always agree.
 
 export default class CarpVipDhcp extends BaseTableWidget {
     constructor() {
@@ -99,9 +96,8 @@ export default class CarpVipDhcp extends BaseTableWidget {
         return html;
     }
 
-    // MASTER/BACKUP pill using the exact same markup as the built-in CARP Status
-    // widget (badge badge-pill carp-status-icon, green when master) so the same
-    // state reads identically across both dashboard widgets.
+    // Same markup as the pill of the built-in CARP Status widget, so the same state reads
+    // identically in both.
     _carpBadge(k) {
         const state = k.carp_state || '-';
         const $b = $('<span></span>').addClass('badge badge-pill carp-status-icon').text(state);

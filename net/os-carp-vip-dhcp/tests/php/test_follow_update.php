@@ -9,20 +9,6 @@
 
 require __DIR__ . '/strict.php';
 
-$checks = 0;
-$failures = 0;
-
-function same($got, $want, $what)
-{
-    global $checks, $failures;
-    $checks++;
-    if ($got !== $want) {
-        $failures++;
-        echo "FAIL: $what\n  got  " . json_encode($got, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
-            . "\n  want " . json_encode($want, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
-    }
-}
-
 const OLD = '192.0.2.10';
 const NEW_IP = '198.51.100.20';
 const OLD_GW = '192.0.2.1';
@@ -110,7 +96,7 @@ function follow($arguments, $case = [])
 const SAVE = 'locked: write_config carpvipdhcp: follow ISP address ' . OLD . ' -> ' . NEW_IP;
 const VIPS = 'locked: /usr/local/opnsense/scripts/interfaces/reconfigure_vips.php 2>&1';
 const UNALIAS = "locked: /sbin/ifconfig 'vtnet0' -alias '" . OLD . "' 2>&1";
-const ROUTING = ['locked: load system.inc', 'locked: system_routing_configure', 'locked: hooks monitor [null]', 'locked: hooks monitor []'];
+const ROUTING = ['locked: load system.inc', 'locked: system_routing_configure', 'locked: hooks monitor [null]'];
 const RENDER = 'locked: /usr/local/sbin/configctl template reload OPNsense/CarpVipDhcp 2>&1';
 const WAIT = 'locked: sleep 1';
 const STOP = "free: /usr/local/etc/rc.d/carpvipdhcp stop '192_0_2_10' 2>&1";
@@ -346,14 +332,6 @@ same(
 );
 
 same(follow([OLD, NEW_IP], ['devices' => []])[1], array_values(array_diff($addressOnly, [UNALIAS])), 'no device: no alias to remove');
-$byConfigd = $allSteps;
-array_splice(
-    $byConfigd,
-    array_search(ROUTING[1], $byConfigd),
-    2,
-    ['locked: /usr/local/sbin/configctl interface routes configure 2>&1']
-);
-same(follow($everything, ['no_routing_function' => true])[1], $byConfigd, 'an OPNsense without system_routing_configure()');
 
 // A VIP that names no interface: the address follows, what needs the interface is left out.
 $noInterface = config();
@@ -364,5 +342,4 @@ same(
     'a VIP without an interface'
 );
 
-echo "$checks checks, $failures failures\n";
-exit($failures ? 1 : 0);
+finish();

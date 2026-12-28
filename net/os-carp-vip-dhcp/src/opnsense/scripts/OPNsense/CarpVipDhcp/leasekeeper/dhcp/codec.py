@@ -35,10 +35,6 @@ from .wire import (
 
 
 # ---- raw wire codec (bpf backend) ----
-# Hand encoders/decoders for exactly the frames the keeper exchanges, so the
-# bpf backend needs no packet library. The decoders parse untrusted WAN input:
-# every access is bounds-checked and a malformed frame decodes to None
-# (dropped) rather than raising.
 
 ETHERTYPE_IPV4 = 0x0800
 ETHERTYPE_ARP = 0x0806
@@ -62,9 +58,8 @@ IPV4_TTL = 128
 IPV4_HDR_LEN = 20             # fixed IPv4 header we build (no options)
 UDP_HDR_LEN = 8             # UDP header (src/dst port, length, checksum)
 
-# The DHCP message types the keeper SENDS, keyed by the option name the outbound
-# option lists carry (a SendMsgType, which IS the lowercased MsgType name). Keyed
-# by that send type -> its wire code (the MsgType value); only these three are sent.
+# The DHCP message types the keeper SENDS: SendMsgType (which IS the lowercased MsgType name, as
+# the outbound option lists carry it) -> its wire code. Only these three are sent.
 _MTYPE_CODES = {t: MsgType[t.name] for t in SendMsgType}
 
 

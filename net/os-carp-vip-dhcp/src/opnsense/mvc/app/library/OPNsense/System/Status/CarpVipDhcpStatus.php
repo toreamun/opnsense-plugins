@@ -32,12 +32,10 @@ use OPNsense\System\AbstractStatus;
 use OPNsense\System\SystemStatusCode;
 
 /**
- * Raise a dashboard banner when a CARP-VIP DHCP lease keeper stops holding its
- * lease. Pull-based: core polls collectStatus(); the banner clears by itself
- * once every keeper is healthy again. The keeper daemon needs no changes -- we
- * read the heartbeat files it already writes (the same signals the CARP
- * service-status hook uses), plus a grace period so a reboot or a keeper
- * restart does not flash a false alarm.
+ * Raise a dashboard banner when a CARP-VIP DHCP lease keeper stops holding its lease, from
+ * the heartbeat files that the CARP service-status hook reads too. Core polls
+ * collectStatus(), so the banner clears by itself once every keeper is healthy again. A
+ * grace period keeps a reboot or a keeper restart from flashing a false alarm.
  */
 class CarpVipDhcpStatus extends AbstractStatus
 {
@@ -189,10 +187,8 @@ class CarpVipDhcpStatus extends AbstractStatus
             if ($line === '' || $line[0] === '#') {
                 continue;
             }
-            // keeper.conf is one keeper per line, pipe-separated key=value fields
-            // in no fixed order (see the template and keeperconf.py). A line with no
-            // request (or an empty one) is skipped, matching read_keeper_records and
-            // the rc.d reader.
+            // A line with no request (or an empty one) is skipped, as read_keeper_records
+            // (keeperconf.py) and the rc.d reader do.
             $record = [];
             foreach (explode('|', $line) as $field) {
                 $parts = explode('=', $field, 2);
@@ -315,40 +311,28 @@ class CarpVipDhcpStatus extends AbstractStatus
      */
     private function rewriteProblem(string $heartbeat, bool $unremovedReported): ?array
     {
-        // unknown on a confirmed master: the role was read but the CARP groups on the
-        // interface were not, so the keeper builds nothing and removes the rewrite after a
-        // few probes. (With an unreadable role the heartbeat has no master=1.)
-        if (preg_match('/\bvmac=unknown\b/', $heartbeat) && $this->heartbeatIsMaster($heartbeat)) {
-            return self::maybePassing(sprintf(
-                gettext('source MAC rewrite on the master cannot be verified (%s)'),
-                'unknown'
-            ));
+        if (!preg_match('/\bvmac=(unknown\b|(?:refused|failed|unavailable):\S+)/', $heartbeat, $m)) {
+            return null;
         }
-        if (preg_match('/\bvmac=(refused|failed|unavailable):(\S+)/', $heartbeat, $m)) {
-            if ($m[2] === 'teardown') {
-                // The keeper leaves a marker too, and the marker's line names the node:
-                // say it once. This line is for a marker that could not be written.
-                if (!$unremovedReported) {
-                    return self::maybePassing(
-                        gettext('source MAC rewrite could not be removed and may still be active')
-                    );
-                }
-            } elseif ($m[1] === 'unavailable' && $this->heartbeatIsMaster($heartbeat)) {
-                // unavailable: the keeper could not read the graph, and it keeps one that
-                // worked, so the rewrite may well be active; it cannot be confirmed.
-                return self::maybePassing(sprintf(
-                    gettext('source MAC rewrite on the master cannot be verified (%s)'),
-                    $m[1] . ':' . $m[2]
-                ));
-            } elseif ($this->heartbeatIsMaster($heartbeat)) {
-                return self::maybePassing(sprintf(
-                    gettext('source MAC rewrite not active on the master (%s); '
-                        . 'an ISP that checks the MAC drops its traffic'),
-                    $m[1] . ':' . $m[2]
-                ));
-            }
+        $state = $m[1];
+        [$category, $reason] = explode(':', $state, 2) + [1 => ''];
+        if ($reason === 'teardown') {
+            // The keeper leaves a marker too, and the marker's line names the node: say it
+            // once. This line is for a marker that could not be written.
+            return $unremovedReported ? null : self::maybePassing(
+                gettext('source MAC rewrite could not be removed and may still be active')
+            );
         }
-        return null;
+        if (!$this->heartbeatIsMaster($heartbeat)) {
+            return null;
+        }
+        // unknown: the role was read but the CARP groups on the interface were not, so the
+        // keeper builds nothing and removes the rewrite after a few probes. unavailable: it could
+        // not read the graph, and it keeps a rewrite that worked, so it may well be active.
+        $text = in_array($category, ['unknown', 'unavailable'], true)
+            ? gettext('source MAC rewrite on the master cannot be verified (%s)')
+            : gettext('source MAC rewrite not active on the master (%s); an ISP that checks the MAC drops its traffic');
+        return self::maybePassing(sprintf($text, $state));
     }
 
     /**
@@ -363,8 +347,7 @@ class CarpVipDhcpStatus extends AbstractStatus
             // A new master still has the reply from its last time as master, until the gateway answers.
             return $reason === null ? null : self::maybePassing($reason);
         }
-        // Not holding the requested lease is a fault only on the master (see
-        // heartbeatIsMaster): a passive CARP backup holds no lease of its own.
+        // A fault only on the master (see heartbeatIsMaster).
         // demote_now is the keeper's own verdict: master, and without a lease for longer than
         // an acquire takes. Until then a master with no address is still acquiring. One with
         // another address has followed the ISP, and the VIP must soon have that address too.
@@ -377,12 +360,10 @@ class CarpVipDhcpStatus extends AbstractStatus
     }
 
     /**
-     * Whether the keeper's heartbeat reports it is the CARP master (master=1).
-     * Lease-holding faults (a not-held lease, a gateway that stopped answering ARP)
-     * are judged only on the master: a passive backup transmits no DHCP, nudges
-     * nothing and holds no lease of its own, so those states are its normal, healthy
-     * condition. An absent marker (an older keeper, or before the first CARP probe)
-     * reads as "not confirmed master" and is likewise not faulted.
+     * Whether the heartbeat says that the keeper is the CARP master. Lease and ARP faults are
+     * judged only there: a passive backup sends no DHCP and no nudges and holds no lease of its
+     * own, so those states are normal for it. An absent marker (an older keeper, or before the
+     * first CARP probe) counts as not master.
      */
     private function heartbeatIsMaster(string $heartbeat): bool
     {
@@ -390,25 +371,18 @@ class CarpVipDhcpStatus extends AbstractStatus
     }
 
     /**
-     * The keeper holds its lease -- but if it is also driving ARP nudges and the
-     * gateway, having answered before (arpok>0), has since gone silent for
-     * several nudges (KeeperHealth::arpReplyStaleSecs), the return path is likely blackholed. That is the flagship
-     * failure mode the nudge exists to prevent, and it is otherwise invisible on
-     * the dashboard (CARP still masters, the lease is still held). We ignore
-     * arpok==0 (never seen): freshly acquired, or a NIC that drops the unicast
-     * reply (the promiscuous-listen fallback) -- flagging it would cry wolf.
+     * The keeper holds its lease, but the gateway, having answered before (arpok>0), has been
+     * silent for several nudges (KeeperHealth::arpReplyStaleSecs): the return path is likely
+     * blackholed, which nothing else on the dashboard shows. arpok==0 (never seen) is ignored:
+     * freshly acquired, or a NIC that drops the unicast reply, so it would cry wolf.
      *
-     * Only judged on the CARP master (heartbeat master=1). Only the master nudges,
-     * so on a backup arpok freezes at its last master-era reply; a stale value
-     * there is not a fault (the backup is healthy and failover-ready), and judging
-     * it raised a false banner on every node that had once been master. An absent
-     * master token (an older keeper, or before the first CARP probe) is likewise
-     * treated as "not confirmed master" and not judged.
+     * Only the master nudges, so on a backup arpok freezes at its last reply as master; that
+     * is not a fault.
      */
     private function arpReachabilityReason(string $heartbeat, int $nudgeInterval): ?string
     {
         if (!$this->heartbeatIsMaster($heartbeat)) {
-            return null;   // not the CARP master -> arpok is not a return-path signal here
+            return null;
         }
         if (strpos($heartbeat, ' nudge=') === false) {
             return null;   // ARP nudge not enabled for this keeper -> no signal to judge

@@ -199,20 +199,17 @@ BUG_TRACEBACK_LOG_INTERVAL = 300
 FOLLOW_FAIL_LOG_INTERVAL = 300
 LEASE_PULSE_INTERVAL = 3600    # emit a throttled "lease healthy" INFO pulse at most this often while bound
 
-# Steady-state default-route decision (owning / no-default) is DEBUG-logged at most
-# this often while unchanged. Any actual change logs immediately at INFO; this only
-# throttles the per-tick "still the same" heartbeat so it does not dominate the log
-# file (which is written at DEBUG regardless of the GUI view level) and churn the
-# rotation, flushing real events out of the retained backups.
+# The unchanged default-route decision (owning / no-default) is DEBUG-logged at most this often; a
+# change logs at once at INFO. A per-tick line would dominate the log file (written at DEBUG
+# regardless of the GUI view level) and flush real events out of the retained backups.
 RECONCILE_LOG_INTERVAL = 300
 
 # How often the default-route reconciler (mode enforce) re-asserts an already-correct default via
-# `route change` (a zebra-resync safety net; see DefaultRouteReconciler._resync_default).
-# A CARP promotion re-asserts at once and covers the common case (a real WAN flap
-# demotes the CARP role, so recovery rides the promotion); this only bounds the
-# residual case -- a desync that never moved the CARP role -- to at most one
-# interval of stale advertising. Checked every HEARTBEAT_REFRESH_INTERVAL tick, and idempotent (no
-# redistribute flap when already in sync), so a short interval is nearly free.
+# `route change` (a zebra-resync safety net; see DefaultRouteReconciler._resync_default). A CARP
+# promotion re-asserts at once and covers the common case (a real WAN flap demotes the CARP role);
+# this only bounds a desync that never moved the CARP role to at most one interval of stale
+# advertising. Checked every HEARTBEAT_REFRESH_INTERVAL tick, and idempotent (no redistribute flap
+# when already in sync), so a short interval is nearly free.
 DEFAULT_ROUTE_RESYNC_INTERVAL = 60
 
 # Follow (VIP-rewrite) throttle + apply-retry.

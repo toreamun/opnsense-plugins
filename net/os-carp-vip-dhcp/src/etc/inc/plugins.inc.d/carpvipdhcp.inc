@@ -1,9 +1,8 @@
 <?php
 
 /**
- * Register each enabled keeper as a system service so they show up individually
- * in the Services overview and can be (re)started from the GUI / pluginctl.
- * One entry per keeper (like OpenVPN instances), each with its own pidfile/id.
+ * Register each enabled keeper as a system service of its own, so it shows up in the
+ * Services overview and can be (re)started from the GUI / pluginctl.
  *
  * @return list<array<string, mixed>>
  */
@@ -40,8 +39,7 @@ function carpvipdhcp_keeper_services(): array
             'description' => gettext('CARP-VIP DHCP keeper') . ' (' . $ip . ')',
             'pidfile' => \OPNsense\CarpVipDhcp\KeeperFiles::runFile($id, 'pid'),
             'id' => $id,
-            // Per-keeper actions (id passed through), so each Services overview
-            // row controls only its own keeper -- not all of them.
+            // With the id, so each row controls only its own keeper, not all of them.
             'configd' => [
                 'restart' => ['carpvipdhcp restart_keeper ' . $id],
                 'start' => ['carpvipdhcp start_keeper ' . $id],
@@ -55,32 +53,22 @@ function carpvipdhcp_keeper_services(): array
 /**
  * Expose the keeper config as an OPTIONAL HA (XMLRPC) sync item.
  *
- * This only ADDS a checkbox under System > High Availability > Settings; nothing
- * is synchronised until the operator ticks it. Keeper config is node-agnostic
- * and therefore safe to replicate: carpVip stores the VIP's ADDRESS (not a
- * per-node UUID), and interface / VHID-chaddr / request-IP are DERIVED from that
- * address at render time, so the same keeper row renders correctly on both nodes.
+ * This only adds a checkbox under System > High Availability > Settings. The config is
+ * safe to replicate: carpVip stores the VIP's ADDRESS (not a per-node UUID), and the
+ * template derives interface, VHID, chaddr and request IP from it on each node.
  *
- * Nothing syncs by itself. Saving on the master changes nothing on the backup;
- * OPNsense pushes config only from System > High Availability > Status (the
- * per-service "Synchronize and Restart" button, or "Synchronize and reconfigure
- * all") and from the cron job "HA update and reconfigure backup". The
- * 'services' list below is inert: core normalises it and pluginctl -x prints
- * it, but no sync path acts on it. Whether the backup's keepers pick up the
- * new config depends on the path:
- *  - per-service "Synchronize and Restart": syncs, reloads the templates and
- *    restarts that keeper by id. The right button after a keeper change.
- *  - "Synchronize and reconfigure all": same, but restarts every service on
- *    the backup, and it reads the backup's service list BEFORE syncing, so a
- *    keeper added or enabled on the master is not started; start it from its
- *    own row afterwards.
- *  - the cron job: runs only while this node is master on every CARP VIP,
- *    then syncs, reloads the templates and restarts each backup service by
- *    its id, the keepers included, so they pick up the new config.
+ * Nothing syncs by itself: OPNsense pushes config only from System > High Availability >
+ * Status and from the cron job "HA update and reconfigure backup"; both reload the
+ * backup's templates and restart its keepers by id. "Synchronize and reconfigure all"
+ * reads the backup's service list BEFORE it syncs, so a keeper added or enabled on the
+ * master is not started there; start it from its own row afterwards.
  *
- * The CARP virtual IPs themselves are intentionally NOT synced (advskew differs
- * per node); with follow mode each node also updates its own VIP independently
- * and converges on the shared lease, so the synced carpVip matches.
+ * The 'services' list below is inert: core normalises it and pluginctl -x prints it, but
+ * no sync path acts on it.
+ *
+ * The CARP virtual IPs are intentionally NOT part of this, and should not be synced: a sync
+ * overwrites the VIP's address on the other node. With the follow policy each node updates
+ * its own VIP and converges on the shared lease, so the synced carpVip matches.
  *
  * @return list<array<string, mixed>>
  */

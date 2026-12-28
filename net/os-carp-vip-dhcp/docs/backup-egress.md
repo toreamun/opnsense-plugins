@@ -174,7 +174,7 @@ active locally, so the recommended VIP gateway is not caught by this guard.
   toward each other and briefly loop. The **recommended CARP-VIP gateway avoids
   this**: with no master the VIP is answered by no one, so the route black-holes
   harmlessly instead of looping. Prefer the CARP-VIP gateway; an install-time
-  liveness gate (as on the `0/0` side) is a possible follow-up.
+  liveness gate is a possible follow-up.
 - **prefixes-list change across a crash:** the master-side cleanup removes the
   `/1`-split plus the **current** configured prefixes, so a `prefixes`-form list
   changed **after an ungraceful exit** that left an old prefix installed can

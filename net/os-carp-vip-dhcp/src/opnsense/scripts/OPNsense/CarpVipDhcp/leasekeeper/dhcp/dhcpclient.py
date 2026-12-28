@@ -59,13 +59,11 @@ class DhcpHooks:
 
 
 class DhcpClient:  # pylint: disable=too-many-instance-attributes
-    """RFC 2131 client for one chaddr: owns the held binding (a Lease)
-    and the stateful protocol sequences
-    (INIT-REBOOT / DORA / RENEW / REBIND / RELEASE) with their send/await
-    machinery (exchange). It does NOT own the packet capture: sends travel through the
-    injected capture backend, and the capture owner hands xid-matched replies
-    to feed(). Policy stays with the caller through the injected DhcpHooks
-    (is_stopping / is_backup / ensure_capture / on_changed_address; see that type)."""
+    """RFC 2131 client for one chaddr: owns the held binding (a Lease) and the stateful protocol
+    sequences (INIT-REBOOT / DORA / RENEW / REBIND / RELEASE) with their send/await machinery
+    (exchange). It does NOT own the packet capture: sends travel through the injected capture
+    backend, and the capture owner hands xid-matched replies to feed(). Policy stays with the
+    caller through the injected DhcpHooks."""
 
     def __init__(self, capture, chaddr, eth_src, options: ClientOptions, *, hooks: DhcpHooks):
         self.chaddr = chaddr
@@ -276,13 +274,6 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.acquired_by = Phase.DORA
         return True
 
-    def dora(self, request_ip=None):
-        """Acquire a lease via the DHCP DORA handshake: the SELECTING phase
-        (DISCOVER until an OFFER arrives) then the REQUESTING phase (REQUEST
-        the offer until the ACK lands). Returns True once BOUND, False on
-        failure/NAK."""
-        return self._discover_and_request(request_ip)
-
     def rediscover(self, may_change_address, until):
         """Ask for a new lease with DISCOVER while the old one is still held: some lines
         answer that and no renewal. The binding changes only when an ACK is adopted, so an
@@ -292,12 +283,12 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         over, as its ACK would be refused. until: see HeldLease."""
         held = HeldLease(until, may_change_address)
         with self.exchange.secs_kept():
-            return self._discover_and_request(self.binding.yiaddr, held)
+            return self.dora(self.binding.yiaddr, held)
 
-    def _discover_and_request(self, request_ip, held=None):
-        """One exchange of its own (xid, secs): DISCOVER, then the REQUEST for the OFFER.
-        `held` (a HeldLease) when a lease is still held, else None. The OFFER is no lease
-        and never touches the binding: a set yiaddr reads as bound."""
+    def dora(self, request_ip=None, held=None):
+        """Acquire a lease in one exchange of its own (xid, secs): DISCOVER, then the REQUEST
+        for the OFFER. True once bound. `held` (a HeldLease) when a lease is still held, else
+        None. The OFFER is no lease and never touches the binding: a set yiaddr reads as bound."""
         self.exchange.begin()
         offer = self._discover(request_ip, held)
         if offer is None:
@@ -404,13 +395,11 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             self._back_off(attempt, held)
         return False
 
-    # init_reboot() and renew() share _request_offer's REQUEST->ACK shape: they are
-    # the RFC 2131 REBOOTING and RENEWING/REBINDING states next to REQUESTING.
-    # They stay separate linear loops on purpose -- the three differ on nine
-    # axes (options, ciaddr, attempts, timeout, backoff, send-failure policy,
-    # expected address, changed-address phase, bind action), so a shared
-    # parametrized engine would turn each into config that is harder to audit
-    # against the RFC than the plain loop it replaces.
+    # init_reboot() and renew() share _request_offer's REQUEST->ACK shape: they are the RFC 2131
+    # REBOOTING and RENEWING/REBINDING states next to REQUESTING. They stay separate linear loops
+    # on purpose: the three differ on nine axes (options, ciaddr, attempts, timeout, backoff,
+    # send-failure policy, expected address, changed-address phase, bind action), so a shared
+    # parametrized engine would be harder to audit against the RFC than the plain loops.
     def init_reboot(self, request_ip):
         """INIT-REBOOT (RFC 2131 4.3.2): we already know the address we want
         (request_ip), so REQUEST it directly instead of a full DISCOVER -- one

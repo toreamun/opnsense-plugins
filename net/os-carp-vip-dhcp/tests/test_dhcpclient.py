@@ -27,33 +27,6 @@ from keeper_helpers import (
 )
 
 
-def test_timing_derived(lk):
-    c = _client(lk)
-    c.binding.lease_time = 1800
-    assert c.binding.renewal_times() == (900, 1575, lk.TimingSource.DERIVED)
-
-
-def test_timing_honours_server(lk):
-    c = _client(lk)
-    c.binding.lease_time = 1800
-    c.binding.server_t1 = 600
-    c.binding.server_t2 = 1200
-    assert c.binding.renewal_times() == (600, 1200, lk.TimingSource.SERVER)
-
-
-def test_timing_source_tokens_are_wire_stable(lk):
-    # The heartbeat 'src=' token and log label: the StrEnum must format to the
-    # exact wire strings status.py parses (server/derived), not "TimingSource.X".
-    assert f"{lk.TimingSource.SERVER}" == "server"
-    assert f"{lk.TimingSource.DERIVED}" == "derived"
-
-
-def test_dhcpreply_giaddr_defaults_none(lk):
-    # the new giaddr field defaults, so shorter DhcpReply constructions stay valid.
-    rx = _reply(lk, 5, "1.2.3.4", server="1.2.3.1")
-    assert rx.giaddr is None
-
-
 def test_reboot_request_shape_and_bind(lk):
     c = _client(lk)
     c.exchange.wait_for_reply = lambda want, timeout, *a: _reply(lk, lk.ACK, "100.64.4.7")
@@ -233,14 +206,6 @@ def test_parse_reply_extracts_fields_and_relay(lk):
     assert lk.parse_reply(directly_attached).giaddr is None
 
 
-def test_client_id_mac_follows_the_chaddr_override(lk):
-    # The keeper's chaddr IS the override when one is set (the template passes it as
-    # --chaddr), so "mac" must follow it, never the NIC's own MAC.
-    override = "02:aa:bb:cc:dd:ee"
-    keeper = lk.Keeper("eth0", override, "100.64.4.7", heartbeat_path=None, client_id="mac")
-    assert keeper._dhcp.exchange.client_id == b"\x01" + bytes.fromhex("02aabbccddee")
-
-
 def test_fmt_client_id(lk):
     assert lk.fmt_client_id(None) == "none"
     assert lk.fmt_client_id(b"\x01" + CHADDR) == "type 1 + " + CHADDR_STR
@@ -259,16 +224,6 @@ def test_dhcp_options_include_param_req_list(lk):
     assert 1 in lk.OWN_REQUEST_CODES and 3 in lk.OWN_REQUEST_CODES
     assert ("requested_addr", "100.64.4.7") in opts
     assert opts[-1] == "end"
-
-
-def test_absorb_reply_captures_gw_and_mask(lk):
-    # The PRL asks for opt 3 (router) + opt 1 (mask); _absorb_ack keeps both: the
-    # router as the sticky hint for the nudge and follow, the mask for follow mode.
-    c = _client(lk)
-    rx = _reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1", mask="255.255.255.0")
-    c._absorb_ack(rx, lk.FALLBACK_LEASE_TIME)
-    assert c.binding.last_router == "100.64.4.1"
-    assert c.binding.last_mask_bits == 24
 
 
 def test_renew_omits_server_id_and_requested_addr(lk):
@@ -312,14 +267,6 @@ def test_lease_router_reset_on_fresh_bind_without_option3(lk):
     c.adopt(_reply(lk, lk.ACK, "100.64.5.7", server="100.64.5.1"))  # new addr, no opt 3
     assert c.binding.lease_router is None      # reset -> reconciler withdraws, does not install stale
     assert c.binding.last_router == "100.64.4.1"    # the sticky nudge/log hint is untouched
-
-
-def test_lease_router_kept_across_option3_less_renew(lk):
-    # A RENEW of the SAME lease that omits option 3 keeps the current gateway.
-    c = _client(lk)
-    c.adopt(_reply(lk, lk.ACK, "100.64.4.7", router="100.64.4.1"))
-    c._absorb_ack(_reply(lk, lk.ACK, "100.64.4.7"), 1800)
-    assert c.binding.lease_router == "100.64.4.1"
 
 
 def test_failed_dora_clears_unconfirmed_offer(lk):

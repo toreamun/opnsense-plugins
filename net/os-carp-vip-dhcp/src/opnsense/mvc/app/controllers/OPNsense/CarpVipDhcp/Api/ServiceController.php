@@ -30,10 +30,8 @@ use OPNsense\Core\Backend;
 /**
  * Service API: control the keeper daemons (start/stop/restart/reconfigure/status).
  *
- * On reconfigure the base renders the configd template and then starts/stops the
- * daemons based on serviceEnabled(). Since keepers are a list, the service counts
- * as "enabled" when at least one keeper is enabled. Backend actions are defined in
- * src/opnsense/service/conf/actions.d/actions_carpvipdhcp.conf.
+ * The base's reconfigure renders the configd template and starts/stops the daemons by
+ * serviceEnabled(). The actions are in actions_carpvipdhcp.conf.
  */
 class ServiceController extends ApiMutableServiceControllerBase
 {
@@ -69,7 +67,7 @@ class ServiceController extends ApiMutableServiceControllerBase
     }
 
     /**
-     * The service is enabled when at least one keeper is enabled.
+     * Keepers are a list: the service is enabled when at least one of them is.
      * @return bool
      */
     protected function serviceEnabled()

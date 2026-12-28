@@ -332,7 +332,7 @@ def lk():
 
     # In flatten order (a later module's re-export of an earlier one's name is fine).
     _flatten(ns, [importlib.import_module(f"leasekeeper.{name}") for name in (
-        "constants", "util", "dhcp.wire", "dhcp.codec", "dhcp.capture", "dhcp.capture_bpf", "host.carp",
+        "constants", "util", "dhcp.wire", "dhcp.codec", "dhcp.capture_bpf", "host.carp",
         "dhcp.lease", "dhcp.identity", "dhcp.nexthop", "dhcp.exchange", "dhcp.dhcpclient", "heartbeat",
         "policy", "renewal", "host.route", "host.backup_egress", "host.vmac",
         "keeper")])

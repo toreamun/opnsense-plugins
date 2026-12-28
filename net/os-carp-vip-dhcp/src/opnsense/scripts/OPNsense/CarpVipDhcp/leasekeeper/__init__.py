@@ -9,7 +9,6 @@ wires up and runs the Keeper defined here. Modules, leaf-first:
 dhcp/, the conversation with the DHCP server:
   wire        -- neutral BootpFrame/ArpFrame, DhcpReply/OutboundDhcpMessage, reply parse/format/build
   codec       -- raw wire encode/decode + the embedded BPF filter
-  capture     -- the Capture protocol (the single-backend seam)
   capture_bpf -- the raw /dev/bpf capture backend
   identity    -- the client-id, vendor class and host name
   lease       -- the binding and its clock, and the tally of a renewal round

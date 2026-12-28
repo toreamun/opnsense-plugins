@@ -2,10 +2,29 @@
 'lease healthy' pulse."""
 # pylint: disable=protected-access, missing-function-docstring
 import itertools
+import os
+import pathlib
 import time
 
 import pytest
 from keeper_helpers import _ack, _fake_clock, _keeper, _nudge_keeper, _rebind_window_keeper, _RecordingVmac, _wall_clock
+from leasekeeper.heartbeat import write_heartbeat
+
+
+def test_a_heartbeat_is_never_seen_half_written(tmp_path, monkeypatch):
+    # The CARP hook demotes the node on an empty heartbeat, so the old line must stand until the new one is whole.
+    path = tmp_path / "keeper.hb"
+    path.write_text("the old line")
+    seen = []
+
+    def replace(source, target, _replace=os.replace):
+        seen.append((path.read_text(), pathlib.Path(source).read_text(encoding="utf-8")))
+        _replace(source, target)
+    monkeypatch.setattr(os, "replace", replace)
+    write_heartbeat(str(path), "the new line")
+
+    assert seen == [("the old line", path.read_text())]
+    assert "the new line" in path.read_text() and list(tmp_path.iterdir()) == [path]
 
 
 def test_enforce_mismatch_refused(lk, caplog):

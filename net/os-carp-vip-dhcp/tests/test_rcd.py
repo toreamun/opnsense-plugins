@@ -55,6 +55,17 @@ def test_start_launches_every_keeper(tmp_path):
     assert len(_launches(tmp_path)) == 2
 
 
+def test_a_keeper_gets_the_files_that_belong_to_it(tmp_path):
+    # With the supervisor's pidfile as its own the keeper would see itself as running already.
+    _rcd(tmp_path, "start", "192_0_2_10")
+    [launch] = _launches(tmp_path)
+    run_file = f"{tmp_path}/carpvipdhcp-192_0_2_10"
+
+    assert f" -P {run_file}.pid " in launch
+    assert launch.endswith(f" --keeper-id 192_0_2_10 --pidfile {run_file}.child.pid --hbfile {run_file}.hb "
+                           "--logfile /var/log/carpvipdhcp-192_0_2_10.log")
+
+
 @pytest.mark.parametrize("args", [("start",), ("start", "192_0_2_10")])
 def test_a_keeper_daemon_could_not_launch_is_not_counted_and_fails_the_start(tmp_path, args):
     # daemon(8) exits non-zero when it cannot open the pidfile; the start said "Started"
@@ -121,12 +132,19 @@ _PIDFILE_READER = "4243 1 tail -F /var/run/carpvipdhcp-192_0_2_10.child.pid"
 _WORKER_DAEMON = "4242 1 /usr/sbin/daemon -f -r /usr/local/bin/worker -t carpvipdhcp-audit"
 
 
-def _rcd_with_processes(tmp_path, args, dies_on, *processes):
-    """Run rc.d with a fake process table and the two pidfiles of keeper 192_0_2_10."""
+def _write_processes(tmp_path, *processes, pid="4243"):
+    """The process table and the two pidfiles of keeper 192_0_2_10, which has `pid`. Returns the
+    table's path."""
     (tmp_path / "carpvipdhcp-192_0_2_10.pid").write_text("4242\n")
-    (tmp_path / "carpvipdhcp-192_0_2_10.child.pid").write_text("4243\n")
+    (tmp_path / "carpvipdhcp-192_0_2_10.child.pid").write_text(f"{pid}\n")
     table = tmp_path / "processes"
     table.write_text("".join(f"{line}\n" for line in processes))
+    return table
+
+
+def _rcd_with_processes(tmp_path, args, dies_on, *processes):
+    """Run rc.d with a fake process table and the two pidfiles of keeper 192_0_2_10."""
+    table = _write_processes(tmp_path, *processes)
     return _rcd(tmp_path, *args, prelude=f"TABLE={table}\nDIES_ON={dies_on}\n{_FAKE_PROCESSES}")
 
 
@@ -169,10 +187,7 @@ def test_a_restart_does_not_start_beside_a_keeper_that_survived(tmp_path, args):
 def test_a_restart_of_all_starts_the_keepers_that_did_stop(tmp_path, survivor, pidfile_lost):
     # One hung keeper left every other lease without a keeper, also after a package upgrade.
     lost = f"rm -f {tmp_path}/carpvipdhcp-192_0_2_10.*\n" if pidfile_lost else ""
-    table = tmp_path / "processes"
-    table.write_text(f"{survivor}\n")
-    (tmp_path / "carpvipdhcp-192_0_2_10.pid").write_text("4242\n")
-    (tmp_path / "carpvipdhcp-192_0_2_10.child.pid").write_text("4243\n")
+    table = _write_processes(tmp_path, survivor)
     res = _rcd(tmp_path, "restart", prelude=f"{lost}TABLE={table}\nDIES_ON=never\n{_FAKE_PROCESSES}")
     assert res.returncode != 0
     assert ["192_0_2_20" in line for line in _launches(tmp_path)] == [True]
@@ -311,9 +326,7 @@ def _signalling_script(tmp_path, path, args, *processes, pid="4243"):
         script = f.read()
     script = script.replace("/usr/local/opnsense/scripts/OPNsense/CarpVipDhcp", _SCRIPTS)
     script = script.replace("$(dirname \"$0\")", _SCRIPTS)
-    (tmp_path / "carpvipdhcp-192_0_2_10.child.pid").write_text(f"{pid}\n")
-    table = tmp_path / "processes"
-    table.write_text("".join(f"{line}\n" for line in processes))
+    table = _write_processes(tmp_path, *processes, pid=pid)
     env = {**os.environ, "CARPVIPDHCP_RUN_DIR": str(tmp_path), "CARPVIPDHCP_KLDSTAT": "false"}
     res = subprocess.run(["sh", "-c", f"TABLE={table}\nDIES_ON=never\n{_FAKE_PROCESSES}\n{script}", "script", *args],
                          env=env, capture_output=True, text=True, check=True, timeout=30)
@@ -346,7 +359,7 @@ def test_the_nudge_script_leaves_a_process_that_got_an_old_pid(tmp_path, process
 @pytest.mark.parametrize("process, signals", [(_KEEPER, ["-USR2 4243"]), (_REUSED_PID, []),
                                               (_REUSED_BY_ITS_SUPERVISOR, [])])
 def test_the_carp_hook_wakes_only_a_keeper(tmp_path, process, signals):
-    assert _signalling_script(tmp_path, _CARP_HOOK, ["1@vtnet0", "MASTER"], process)[1] == signals
+    assert _signalling_script(tmp_path, _CARP_HOOK, ["1@vtnet0", "MASTER"], _SUPERVISOR, process)[1] == signals
 
 
 def test_stopping_a_keeper_that_is_gone_succeeds(tmp_path):

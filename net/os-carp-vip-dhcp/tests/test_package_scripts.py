@@ -1,5 +1,5 @@
-"""What the package scripts remove when the plugin is uninstalled, run under sh on a copy of the
-file tree. Removing the source-MAC rewrite is in test_vmac_shell.py."""
+"""What the package scripts start, stop and remove, run under sh on a copy of the file tree.
+Removing the source-MAC rewrite is in test_vmac_shell.py."""
 # pylint: disable=missing-function-docstring
 import os
 import re
@@ -15,12 +15,13 @@ _SCRIPTS = "usr/local/opnsense/scripts/OPNsense/CarpVipDhcp"
 pytestmark = pytest.mark.skipif(not shutil.which("sh") and os.environ.get("CI") != "true", reason="needs a POSIX sh")
 
 
-def _run(script, root):
-    """The package script, run in root with every absolute path of the firewall made relative."""
+def _run(script, root, prelude=""):
+    """The package script, run in root with every absolute path of the firewall made relative.
+    `prelude`: shell functions that stand in for commands."""
     with open(os.path.join(_PLUGIN, script), encoding="utf-8") as f:
         text = f.read()
     text = re.sub(r"(?<![\w.])/(?=(?:usr|var|sbin)/)", "./", text)
-    subprocess.run(["sh", "-c", text], cwd=root, check=True, timeout=30)
+    subprocess.run(["sh", "-c", prelude + text], cwd=root, check=True, timeout=30)
 
 
 def test_no_bytecode_is_left_in_any_script_directory(tmp_path):
@@ -74,3 +75,40 @@ def test_every_run_file_is_removed_and_nothing_else(tmp_path):
     _run("+POST_DEINSTALL.post", tmp_path)
 
     assert sorted(p.name for p in run.iterdir()) == ["another.hb", "carpvipdhcp-192_0_2_10.hb.saved"]
+
+
+def _fake_command(root, path, exit_status=0):
+    """A command at `path` that adds its name and arguments to root/calls."""
+    command = root / path
+    command.parent.mkdir(parents=True, exist_ok=True)
+    command.write_text(f'#!/bin/sh\necho "{command.name} $*" >> "{root}/calls"\nexit {exit_status}\n')
+    command.chmod(0o755)
+
+
+def _calls(root):
+    calls = root / "calls"
+    return calls.read_text().splitlines() if calls.exists() else []
+
+
+@pytest.mark.parametrize("render_status, restarts", [(0, ["carpvipdhcp restart"]), (1, [])])
+def test_an_install_restarts_the_keepers_only_when_keeper_conf_was_rendered(tmp_path, render_status, restarts):
+    # This version may not read the file the previous one wrote: a restart would then stop
+    # every keeper and start none.
+    _fake_command(tmp_path, "usr/local/etc/rc.d/carpvipdhcp")
+    _fake_command(tmp_path, "usr/local/sbin/configctl", render_status)
+
+    _run("+POST_INSTALL.post", tmp_path)
+
+    assert _calls(tmp_path) == ["configctl template reload OPNsense/CarpVipDhcp", *restarts]
+
+
+def test_an_install_closes_the_directory_of_keeper_conf_to_other_users(tmp_path):
+    # keeper.conf can hold what a provider uses as a login, and gets its mode from the directory.
+    _run("+POST_INSTALL.post", tmp_path, prelude='install() { echo "install $*" >> calls; }\n')
+    assert _calls(tmp_path) == ["install -d -o root -g wheel -m 0750 ./usr/local/etc/carpvipdhcp"]
+
+
+def test_an_uninstall_stops_the_keepers(tmp_path):
+    _fake_command(tmp_path, "usr/local/etc/rc.d/carpvipdhcp")
+    _run("+PRE_DEINSTALL.post", tmp_path)
+    assert _calls(tmp_path) == ["carpvipdhcp stop"]

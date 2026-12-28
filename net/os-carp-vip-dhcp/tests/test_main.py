@@ -1,9 +1,13 @@
 """lease_keeper.main(): keeper.conf, the command line, the pidfile guard, and the
 agreement between the model, the status page and the daemon."""
 # pylint: disable=protected-access, missing-function-docstring
+import logging
 import os
+import pathlib
 import re
+import subprocess
 import sys
+from logging.handlers import RotatingFileHandler
 from xml.etree import ElementTree
 
 import lease_keeper
@@ -219,6 +223,52 @@ def test_main_command_line_wins_over_keeper_conf(monkeypatch, tmp_path):
     assert built["kwargs"]["client_id"] == "other" and built["kwargs"]["arp_nudge_interval"] == 30
     assert built["kwargs"]["vlan_pcp"] == 3
     assert built["kwargs"]["hostname"] == "fw1"   # the rest still from the record
+
+
+@pytest.mark.parametrize("argv", [["--chaddr", "00:00:5e:00:01"], ["--chaddr", CHADDR_STR, "--eth-src", "nonsense"]])
+def test_main_with_an_invalid_mac_is_a_config_error(monkeypatch, caplog, argv):
+    built = _spy_main(monkeypatch, "--iface", "eth0", *argv)
+    assert lease_keeper.main() == ExitCode.CONFIG_ERROR
+    assert "args" not in built and "MAC address" in caplog.text
+
+
+@pytest.fixture(name="file_handler")
+def _file_handler(monkeypatch, tmp_path):
+    """The file handler _setup_logging makes, with the root logger as it was afterwards."""
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    level = root.level
+    lease_keeper._setup_logging(str(tmp_path / "keeper.log"))
+    [handler] = [h for h in root.handlers if isinstance(h, RotatingFileHandler)]
+    yield handler
+    handler.close()
+    root.setLevel(level)   # not by monkeypatch: the loggers cache the level they use
+
+
+def test_the_log_file_rotates_and_keeps_old_files(file_handler):
+    # A size or a count of 0 would let the file grow for ever, or lose the history at each turn.
+    assert file_handler.maxBytes == lease_keeper.LOG_MAX_BYTES > 0
+    assert file_handler.backupCount == lease_keeper.LOG_BACKUP_COUNT > 0
+
+
+def test_the_log_file_gets_the_debug_lines(file_handler):
+    # The Log page can show them without a restart of the keeper.
+    lease_keeper.LOG.debug("a detail")
+    assert "DEBUG a detail" in pathlib.Path(file_handler.baseFilename).read_text(encoding="utf-8")
+
+
+@pytest.mark.real_time   # a real start of the program
+def test_an_unexpected_fault_at_the_start_is_in_the_keepers_log(tmp_path):
+    # daemon(8) sends stderr to /dev/null: without this the keeper restarts over and over, and nothing says why.
+    conf, log = tmp_path / "keeper.conf", tmp_path / "keeper.log"
+    conf.write_bytes(b"request=192.0.2.10|hostname=\xff\n")
+
+    res = subprocess.run([sys.executable, lease_keeper.__file__, "--conf", str(conf), "--keeper-id", "192_0_2_10",
+                          "--logfile", str(log)], capture_output=True, text=True, check=False, timeout=30)
+
+    assert res.returncode == 1 and "UnicodeDecodeError" in res.stderr
+    text = log.read_text(encoding="utf-8")
+    assert "CRITICAL unexpected error" in text and "UnicodeDecodeError" in text
 
 
 def test_main_empty_and_zero_fields_mean_not_set(monkeypatch, tmp_path):

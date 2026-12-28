@@ -33,6 +33,15 @@ def test_an_action_that_changes_something_is_not_for_every_local_user(name):
     assert groups == ({"wheel"} if name in _DAEMON_ONLY else {"wheel", "wwwonly"})
 
 
+@pytest.mark.parametrize("verb", ["start", "stop", "restart"])
+@pytest.mark.parametrize("suffix, parameters", [("", ""), ("_keeper", "%s")])
+def test_a_service_action_does_what_its_name_says(verb, suffix, parameters):
+    # Without the parameter the action for one keeper would act on all of them.
+    action = _actions()[verb + suffix]
+    assert action["command"] == f"/usr/local/etc/rc.d/carpvipdhcp one{verb}"
+    assert action["parameters"] == parameters
+
+
 # ---- a failed alias sync ----
 
 def _code(*parts):

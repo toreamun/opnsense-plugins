@@ -75,11 +75,9 @@ namespace {
     same(count($services), 1, 'only the enabled keeper has a row');
     same($services[0]['id'], '192_0_2_10', 'id');
     same($services[0]['pidfile'], '/var/run/carpvipdhcp-192_0_2_10.pid', 'pidfile');
-    same(
-        $services[0]['configd']['restart'],
-        ['carpvipdhcp restart_keeper 192_0_2_10'],
-        'restart acts on that keeper only'
-    );
+    foreach (['start', 'stop', 'restart'] as $verb) {
+        same($services[0]['configd'][$verb], ["carpvipdhcp {$verb}_keeper 192_0_2_10"], "$verb acts on that keeper only");
+    }
 
     CarpVipDhcp::$failure = new \Exception('model');
     same(services(), [], 'a model that throws');

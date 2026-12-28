@@ -22,6 +22,7 @@ from .constants import (
     LINK_POLL_INTERVAL,
     LOGGER_NAME,
     LOOP_ERROR_BACKOFF,
+    POLICY_PROBLEM_LOG_INTERVAL,
     REDORA_BACKOFF_MAX,
     REDORA_BACKOFF_MIN,
     RFC2131_SAFE_REQUEST_BYTES,
@@ -131,6 +132,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # Main-loop-only state (set by the loop itself, never by a handler):
         self._pulse_log = RateLimit(LEASE_PULSE_INTERVAL)  # throttles the "lease healthy" INFO
 
+        self._capture_down_log = RateLimit(POLICY_PROBLEM_LOG_INTERVAL)
+
         # The client owns the lease state; the keeper feeds it xid-matched replies from the capture.
         id_opts = identity_options(vendor_class, client_id, hostname, self._cfg.chaddr)
         self._dhcp = DhcpClient(
@@ -192,15 +195,19 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
     # ---- capture (resilient) ----
     def _ensure_capture(self):
         if not self._capture.is_alive():
-            LOG.warning("DHCP-reply capture down on %s -- (re)starting", self._cfg.iface)
-            if not self._capture.start():
+            # An interface that is gone is tried again for as long as it is gone.
+            say, _ = self._capture_down_log.take()
+            if say:
+                LOG.warning("DHCP-reply capture down on %s -- (re)starting", self._cfg.iface)
+            if self._capture.start():
+                # So that a flap-and-recover is not silent, and the next fault is said at once.
+                LOG.info("DHCP-reply capture restarted on %s", self._cfg.iface)
+                self._capture_down_log = RateLimit(POLICY_PROBLEM_LOG_INTERVAL)
+            elif say:
                 # The backend logged why at ERROR. Say that the "(re)starting" above did not
                 # succeed: until the capture recovers, every exchange times out.
                 LOG.error("DHCP-reply capture restart failed -- exchanges will "
                           "time out until it recovers")
-            else:
-                # So that a flap-and-recover is not silent.
-                LOG.info("DHCP-reply capture restarted on %s", self._cfg.iface)
             time.sleep(1)
 
     def _on_arp_reply(self, frame):
@@ -649,8 +656,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         # Start the packet capture, retrying forever: a keeper must self-heal, not
         # die, if the interface is briefly unavailable at startup.
         while not self._signals.stopping and not self._capture.start():
-            LOG.warning("capture start failed -- retrying in %ds", CAPTURE_RETRY_DELAY)
+            self._capture_down_log.emit(LOG.warning, "capture start failed -- retrying every %ds",
+                                        CAPTURE_RETRY_DELAY)
             self._sleep_unless_stopped(CAPTURE_RETRY_DELAY)
+        self._capture_down_log = RateLimit(POLICY_PROBLEM_LOG_INTERVAL)
 
         # eth-src matters for L2 debugging but only when it differs from the chaddr.
         ethsrc = f", eth-src {self._cfg.eth_src}" if self._cfg.eth_src != self._cfg.chaddr else ""

@@ -863,10 +863,10 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Shows**: a demotion counts for every VIP of the node, not only the WAN's. A direct write
   drifts. A failover test in the first minutes after a boot says little.
 - **Did**: the plugin never writes the counter; it only answers OPNsense's hook. The status page
-  shows the value.
-- **Where**: `status.py`.
+  shows the value, and from 1.22.0 it warns when the value is below zero.
+- **Where**: `status.py`, `status.volt` (`demotionCell`).
 - **Certainty**: measured.
-- **Open**: the page does not warn about a negative value. OPNsense's own script reads the counter
+- **Open**: OPNsense's own script reads the counter
   as bits, and takes such a value to mean that the service demotion is set: with all services well
   it then lowers the counter further (read in the source, not tried).
 

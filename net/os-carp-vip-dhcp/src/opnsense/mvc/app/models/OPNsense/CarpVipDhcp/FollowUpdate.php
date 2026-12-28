@@ -54,7 +54,15 @@ final class FollowUpdate
     /** Follow, and return the exit code of the script. */
     public function run(): int
     {
-        if (!$this->takeLock()) {
+        $lock = @fopen(self::LOCK_FILE, 'c');
+        if ($lock === false) {
+            ScriptLog::report(
+                LOG_ERR,
+                'the lock file ' . self::LOCK_FILE . ' could not be opened; nothing is changed'
+            );
+            return 1;
+        }
+        if (!$this->takeLock($lock)) {
             ScriptLog::report(LOG_WARNING, 'another follow_update is already running; skipping');
             return 0;
         }
@@ -97,11 +105,12 @@ final class FollowUpdate
      * and clobber each other. When another run holds the lock, that run converges to the same
      * address (both nodes share the chaddr, so the ISP hands out one lease), so this one can
      * bow out. The lock is released at the exit too.
+     *
+     * @param resource $lock the open lock file
      */
-    private function takeLock(): bool
+    private function takeLock($lock): bool
     {
-        $lock = fopen(self::LOCK_FILE, 'c');
-        if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+        if (!flock($lock, LOCK_EX | LOCK_NB)) {
             return false;
         }
         $this->lock = $lock;
@@ -330,6 +339,7 @@ final class FollowUpdate
             . "{$this->request->oldIp} -> {$this->request->newIp}");
         require_once("plugins.inc");
         plugins_configure('newwanip', false, [[$this->vipInterface], 'inet']);
+        openlog('carpvipdhcp', LOG_ODELAY, LOG_USER);   // a hook (Unbound's) may have opened it under its own name
         syslog(LOG_NOTICE, "newwanip hooks for {$this->vipInterface} completed");
     }
 

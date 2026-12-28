@@ -40,6 +40,8 @@ use OPNsense\System\SystemStatusCode;
 class CarpVipDhcpStatus extends AbstractStatus
 {
     private const PROBLEM_SINCE_FILE = '/var/run/carpvipdhcp-notice.state';
+    /** What the leftover source-MAC rewrite is noted as there; the keepers are noted by address. */
+    private const REWRITE = 'rewrite';
     // A healthy keeper rewrites its heartbeat every ~30s; the largest legitimate
     // gap is a failed acquire and its backoff, a few minutes at worst. 600s
     // reliably means a stalled daemon (the CARP hook uses the same limit).
@@ -100,7 +102,7 @@ class CarpVipDhcpStatus extends AbstractStatus
                 if ($problem['certain']) {
                     $problems[] = $text;
                 } else {
-                    $maybePassing[] = $text;
+                    $maybePassing[$requestIp] = $text;
                 }
             }
         }
@@ -111,16 +113,15 @@ class CarpVipDhcpStatus extends AbstractStatus
             );
         }
         if ($unremoved !== []) {
-            $maybePassing[] = sprintf(
+            $maybePassing[self::REWRITE] = sprintf(
                 gettext('source MAC rewrite %s could not be removed and may still be active; '
                     . 'Apply on the Settings page tries again'),
                 implode(', ', $unremoved)
             );
         }
 
-        if ($this->hasLasted($maybePassing !== [])) {
-            $problems = array_merge($problems, $maybePassing);
-        }
+        $lasted = array_intersect_key($maybePassing, array_flip($this->thoseThatLasted(array_keys($maybePassing))));
+        $problems = array_merge($problems, array_values($lasted));
         if ($problems !== []) {
             $this->warn(sprintf(
                 gettext('CARP-VIP DHCP lease keeper problem: %s. HA failover may not work until resolved. '
@@ -131,22 +132,36 @@ class CarpVipDhcpStatus extends AbstractStatus
     }
 
     /**
-     * Whether a problem that may pass by itself has been there for ALERT_GRACE_SECS, counted
-     * from the first time it was seen. No problem forgets that time.
+     * Those of the keepers (and the leftover rewrite) whose problem may pass by itself, but has
+     * been there for ALERT_GRACE_SECS, each counted from the first time it was seen. One without
+     * a problem is forgotten.
+     *
+     * @param list<string> $present
+     * @return list<string>
      */
-    private function hasLasted(bool $present): bool
+    private function thoseThatLasted(array $present): array
     {
-        if (!$present) {
+        if ($present === []) {
             @unlink(self::PROBLEM_SINCE_FILE);
-            return false;
+            return [];
         }
         $now = time();
-        $since = (int)@file_get_contents(self::PROBLEM_SINCE_FILE);   // missing file -> 0
-        if ($since <= 0 || $since > $now) {   // in the future: the clock was set back
-            @file_put_contents(self::PROBLEM_SINCE_FILE, (string)$now);
-            return false;
+        // A missing or damaged file, or the bare number of an older version: nothing is noted.
+        $noted = json_decode((string)@file_get_contents(self::PROBLEM_SINCE_FILE), true);
+        $since = [];
+        foreach ($present as $who) {
+            $at = is_array($noted) ? ($noted[$who] ?? null) : null;
+            // In the future: the clock was set back.
+            $since[$who] = is_int($at) && $at > 0 && $at <= $now ? $at : $now;
         }
-        return $now - $since >= self::ALERT_GRACE_SECS;
+        if ($since !== $noted) {
+            // Renamed into place: another page load must not read a half-written note.
+            $new = self::PROBLEM_SINCE_FILE . '.' . getmypid();
+            if (@file_put_contents($new, json_encode($since)) !== false) {
+                @rename($new, self::PROBLEM_SINCE_FILE);
+            }
+        }
+        return array_keys(array_filter($since, fn(int $at): bool => $now - $at >= self::ALERT_GRACE_SECS));
     }
 
     /**

@@ -61,6 +61,10 @@ function follow($arguments, $case = [])
         $lock = fopen("$dir/carpvipdhcp-follow_update.lock", 'c');
         flock($lock, LOCK_EX);
     }
+    if ($case['no_lock_file'] ?? false) {
+        @unlink("$dir/carpvipdhcp-follow_update.lock");
+        mkdir("$dir/carpvipdhcp-follow_update.lock");
+    }
     $command = [
         PHP_BINARY, '-d', 'disable_functions=exec,sleep,openlog,syslog,system,shell_exec,passthru,popen,proc_open', '-d', 'include_path=' . __DIR__ . '/follow',
         '-d', 'display_errors=stderr', "$dir/follow_update.php", ...$arguments,
@@ -70,6 +74,9 @@ function follow($arguments, $case = [])
     $output = trim(stream_get_contents($pipes[1]));
     $errors = stream_get_contents($pipes[2]);
     $status = proc_close($process);
+    if ($case['no_lock_file'] ?? false) {
+        rmdir("$dir/carpvipdhcp-follow_update.lock");
+    }
 
     $trace = file("$dir/trace", FILE_IGNORE_NEW_LINES);
     // The lock is kept to the end of the script, unless it was given up for the keeper.
@@ -185,6 +192,18 @@ same(
     follow([OLD, NEW_IP], ['another_run' => true]),
     [0, ['locked: ' . LOG . 'warning: another follow_update is already running; skipping'], '', [OLD, '24', OLD, OLD_GW, OLD_GW]],
     'another run has the lock'
+);
+
+same(
+    follow([OLD, NEW_IP], ['no_lock_file' => true]),
+    [1, ['free: ' . LOG . 'error: the lock file ' . "$dir/carpvipdhcp-follow_update.lock could not be opened; nothing is changed"],
+        '', [OLD, '24', OLD, OLD_GW, OLD_GW]],
+    'a lock that cannot be opened is no other run'
+);
+same(
+    follow([OLD, NEW_IP], ['hooks_rename_log' => true]),
+    [0, $addressOnly, MOVED, $movedConfig],
+    'a hook that opens the log under its own name does not take our last line'
 );
 
 // Only the address of a keeper follows the ISP.

@@ -21,8 +21,8 @@ spl_autoload_register(function ($class) {
 /** Note one step, and whether the follow lock is held while it runs. */
 function trace($step)
 {
-    $lock = fopen(getenv('FOLLOW_DIR') . '/carpvipdhcp-follow_update.lock', 'c');
-    $held = !flock($lock, LOCK_EX | LOCK_NB);
+    $lock = @fopen(getenv('FOLLOW_DIR') . '/carpvipdhcp-follow_update.lock', 'c');
+    $held = $lock && !flock($lock, LOCK_EX | LOCK_NB);
     file_put_contents(getenv('FOLLOW_DIR') . '/trace', ($held ? 'locked: ' : 'free: ') . $step . "\n", FILE_APPEND);
 }
 
@@ -100,6 +100,10 @@ function get_real_interface($interface)
 
 function plugins_configure($hook, $verbose = false, $args = [])
 {
+    global $case;
+    if ($case['hooks_rename_log'] ?? false) {
+        openlog('unbound', LOG_ODELAY, LOG_DAEMON);
+    }
     trace("hooks $hook " . json_encode($args) . ($verbose ? ' verbose' : ''));
 }
 

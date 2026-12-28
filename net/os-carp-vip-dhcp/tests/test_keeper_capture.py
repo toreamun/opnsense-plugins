@@ -1,9 +1,11 @@
 """The keeper's capture callbacks: ARP replies, the capture filter and restart."""
 # pylint: disable=protected-access, missing-function-docstring
+import time
 import types
 
 import pytest
 from keeper_helpers import _keeper, _nudge_keeper
+from leasekeeper import util
 
 
 # ---- ARP-reply listening (reachability confirmation) ----
@@ -52,6 +54,30 @@ def test_ensure_capture_logs_when_restart_fails(lk, monkeypatch, caplog):
     with caplog.at_level("ERROR", logger="lease-keeper"):
         keeper._ensure_capture()
     assert any("capture restart failed" in r.getMessage() for r in caplog.records)
+
+
+def test_a_capture_that_stays_down_is_not_logged_at_every_try(lk, monkeypatch, caplog):
+    # An interface that is gone is tried again about every 30 s, for as long as it is gone.
+    keeper = _keeper(lk)
+    works = []
+    keeper._capture = types.SimpleNamespace(is_alive=lambda: False, start=lambda: bool(works))
+    monkeypatch.setattr(lk.time, "sleep", lambda *_a: None)
+
+    def lines(tries):
+        caplog.clear()
+        with caplog.at_level("INFO", logger="lease-keeper"):
+            for _ in range(tries):
+                keeper._ensure_capture()
+        return [r.levelname for r in caplog.records]
+
+    now = time.monotonic()
+    assert lines(5) == ["WARNING", "ERROR"]
+    monkeypatch.setattr(util.time, "monotonic", lambda: now + 301)
+    assert lines(5) == ["WARNING", "ERROR"]   # it is still said now and then
+    works.append(True)
+    assert lines(1) == ["INFO"]
+    works.clear()
+    assert lines(1) == ["WARNING", "ERROR"]   # a new fault is said at once
 
 
 @pytest.mark.parametrize("master, frames", [(True, ["start", "nudge"]), (False, ["start"])])

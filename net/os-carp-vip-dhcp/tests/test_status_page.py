@@ -159,6 +159,13 @@ def test_the_page_has_a_row_of_ten_cells_for_every_keeper(tmp_path):
     assert "undefined" not in shown["#keeper_rows"]
 
 
+@pytest.mark.parametrize("demotion, warns", [(0, False), (240, False), (-240, True), (None, False)])
+def test_a_demotion_below_zero_is_a_warning(demotion, warns):
+    cell = _shown_by_the_page({"carp_demotion": demotion, "keepers": []})["#carp_demotion"]
+    assert re.sub(r"<[^>]*>", "", cell).startswith("-" if demotion is None else str(demotion))
+    assert ("text-warning" in cell) is warns
+
+
 def test_the_page_shows_failed_diagnostics_instead_of_rows():
     shown = _shown_by_the_page({"error": "no data"})
     assert "Could not read the keeper status" in shown["#keeper_rows"]

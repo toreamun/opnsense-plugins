@@ -25,6 +25,7 @@
 namespace OPNsense\CarpVipDhcp\Api;
 
 use OPNsense\Base\ApiControllerBase;
+use OPNsense\Base\UserException;
 use OPNsense\Core\Backend;
 
 /**
@@ -53,12 +54,13 @@ class DiagnosticsController extends ApiControllerBase
      * Return parsed daemon log records for a searchable/sortable bootgrid,
      * optionally filtered by level.
      * @return array<string, mixed>
+     * @throws UserException when the log could not be read, which is not an empty log
      */
     public function logAction()
     {
         $records = json_decode(trim((new Backend())->configdRun('carpvipdhcp log')), true);
         if (!is_array($records)) {
-            $records = [];
+            throw new UserException(gettext('The keeper log could not be read.'), gettext('Keeper log'));
         }
         // A severity threshold ("this level and above"); empty shows everything.
         $level = $this->request->getPost('level', 'striptags', '');
@@ -83,6 +85,7 @@ class DiagnosticsController extends ApiControllerBase
     /**
      * Clear the keeper logs and their rotated files (POST-only, state-changing).
      * @return array<string, mixed>
+     * @throws UserException when a log could not be cleared, or the user may only read
      */
     public function clearLogAction()
     {
@@ -90,7 +93,9 @@ class DiagnosticsController extends ApiControllerBase
             return ['status' => 'failed'];
         }
         $this->throwReadOnly();
-        (new Backend())->configdRun('carpvipdhcp clear_log');
+        if (trim((string)(new Backend())->configdRun('carpvipdhcp clear_log')) !== 'OK') {
+            throw new UserException(gettext('The keeper logs could not be cleared.'), gettext('Keeper log'));
+        }
         return ['status' => 'ok'];
     }
 

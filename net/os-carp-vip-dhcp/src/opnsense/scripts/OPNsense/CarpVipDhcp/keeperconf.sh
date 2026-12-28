@@ -37,7 +37,7 @@ carpvipdhcp_run_file()
 
 # carpvipdhcp_read_pid <pidfile>: print the process id the file records; fail, printing
 # nothing, when there is no regular file or it does not hold a positive decimal number. 0 and
-# below are no process: kill -0 0 reaches our process group and kill -0 -1 every
+# below are no process: a signal to 0 reaches our own process group, and one to -1 every
 # process. The Python counterpart is util.read_pid (tests/test_pidfiles.py). A
 # subshell body, so its variable does not leak into the caller.
 carpvipdhcp_read_pid()

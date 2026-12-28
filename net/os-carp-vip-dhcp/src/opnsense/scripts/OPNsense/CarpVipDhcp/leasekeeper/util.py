@@ -200,7 +200,8 @@ def read_pid(path):
 def process_exists(pid):
     """True while process `pid` (from read_pid) exists, whoever owns it: kill(pid, 0)
     refused with EPERM still proves it does. The one liveness probe of the plugin's
-    Python (tests/test_seams.py); the shell's is carpvipdhcp_read_pid + kill -0."""
+    Python (tests/test_seams.py). It does not ask what the process is; the shell's
+    carpvipdhcp_keeper_pid does."""
     try:
         os.kill(pid, 0)
     except PermissionError:

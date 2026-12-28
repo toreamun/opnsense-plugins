@@ -14,10 +14,11 @@ raw /dev/bpf backend (pure Python stdlib, no packet library).
 Robustness:
   * Full DHCP lifecycle: DORA (Discover/Offer/Request/Ack) -> BOUND, RENEW at
     T1, REBIND and DISCOVER by turns from T2, re-DORA at expiry.
-  * Single instance via pidfile; heartbeat file (fresh = the lease is renewing).
+  * Single instance via pidfile; heartbeat file (fresh = the keeper is
+    alive, with or without a lease).
   * Resilient capture: restarted if its thread dies (e.g. the interface flaps).
-  * All I/O wrapped in try/except so the main loop never crashes; a non-zero
-    exit lets the supervisor restart it.
+  * The main loop logs an unexpected error and goes on. One before the loop ends
+    the process, and the supervisor starts it again.
   * RELEASE is NOT sent on a normal stop (SIGTERM) -- only with
     --once/--release-on-exit -- so the address is not given up needlessly.
 

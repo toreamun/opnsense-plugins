@@ -127,11 +127,25 @@ remove_all() {
     done < "$1"
 }
 
+# A crash of pkg leaves its temporary files beside the ones it was to write, and OPNsense runs every
+# file in the folder of the CARP hook, hidden ones too: an old copy of the hook would run as well.
+crash_leftovers() {
+    while IFS= read -r path; do
+        for left in "${path%/*}/.pkgtemp.${path##*/}."*; do
+            if [ -f "${left}" ]; then printf '%s\n' "${left}"; fi
+        done
+    done < "$1"
+}
+
 pkg query '%Fp' "${PLUGIN}" > "${WORK}/old" 2>/dev/null || true
-pkg query -F "${WORK}/${pkgfile}" '%Fp' > "${WORK}/new" 2>/dev/null || true
+listed=1
+pkg query -F "${WORK}/${pkgfile}" '%Fp' > "${WORK}/new" 2>/dev/null || listed=0
 unowned "${WORK}/new" > "${WORK}/before"
 tar -cPf "${WORK}/kept.tar" -T "${WORK}/before"
 remove_all "${WORK}/before"
+crash_leftovers "${WORK}/new" > "${WORK}/left"
+unowned "${WORK}/left" > "${WORK}/crash"
+remove_all "${WORK}/crash"
 
 if [ -n "${prev}" ]; then verb="Updating"; else verb="Installing"; fi
 echo ">>> ${verb} ${PLUGIN}..."
@@ -144,9 +158,12 @@ fi
 rm -f "${WORK}/kept.tar"
 new="$(pkg query '%v' "${PLUGIN}" 2>/dev/null || true)"
 
-grep -vxF -f "${WORK}/new" "${WORK}/old" > "${WORK}/gone" || true
-unowned "${WORK}/gone" > "${WORK}/after"
-remove_all "${WORK}/after"
+# Without the whole list of the new package there is no telling which files only the old one had.
+if [ "${listed}" = 1 ] && [ -s "${WORK}/new" ]; then
+    grep -vxF -f "${WORK}/new" "${WORK}/old" > "${WORK}/gone" || true
+    unowned "${WORK}/gone" > "${WORK}/after"
+    remove_all "${WORK}/after"
+fi
 
 if [ -z "${prev}" ]; then
     detail="installed"

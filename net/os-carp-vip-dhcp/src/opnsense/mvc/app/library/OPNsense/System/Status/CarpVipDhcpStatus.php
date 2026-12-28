@@ -271,8 +271,9 @@ class CarpVipDhcpStatus extends AbstractStatus
 
     /**
      * null if the keeper is healthy, otherwise what is wrong and whether that is certain.
-     * Mirrors the CARP service-status hook's heartbeat semantics (MISMATCH / bound==)
-     * and adds staleness detection for a dead or stuck daemon.
+     * Judges what the CARP service-status hook judges (a stale heartbeat, MISMATCH, cfgerr,
+     * demote_now), but for every keeper, not only one that fails over on loss. Besides that
+     * the VLAN priority, a missing VIP, the source-MAC rewrite and a silent gateway.
      *
      * @return array{reason: string, certain: bool}|null
      */

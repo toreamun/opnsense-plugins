@@ -300,10 +300,8 @@ carpvipdhcp_status()
 
 load_rc_config "${name}"
 : "${carpvipdhcp_enable:=YES}"
-# Optional 2nd arg = a single keeper id to act on (start/stop/restart just that
-# one, e.g. the Services overview per-row buttons and follow_update's re-bounce).
-# Empty = act on all keepers, exactly as before -- this is what boot (syshook)
-# and the service reconfigure use, so their path is unchanged.
+# Optional 2nd arg: the one keeper to act on (the per-row buttons of the Services overview,
+# and follow_update). Empty: all keepers (boot, Apply and the package scripts).
 only_keeper_id="$2"
 case "${only_keeper_id}" in
     *[!A-Za-z0-9_]*)    # never a keeper's id, and it becomes part of a search pattern

@@ -49,6 +49,19 @@ foreach ([[], ['virtualip' => ''], ['virtualip' => ['vip' => '']]] as $config) {
     same(FollowedAddress::vipInterface($config, OLD_IP), null, 'nor is an interface found');
 }
 
+$named = fn($ip, $alias, $enabled = '1') => ['enabled' => $enabled, 'carpVip' => $ip, 'aliasName' => $alias];
+foreach (
+    [
+        'each name once' => [[$named(OLD_IP, 'a'), $named(OLD_IP, ' c '), $named(OLD_IP, 'a'), $named(OLD_IP, '')], ['a', 'c']],
+        'not of another address, nor of a keeper that is off' => [[$named(NEW_IP, 'b'), $named(OLD_IP, 'd', '0')], []],
+        'a single keeper' => [$named(OLD_IP, 'a'), ['a']],
+        'no keepers' => ['', []],
+    ] as $message => [$keepers, $names]
+) {
+    $config = ['OPNsense' => ['CarpVipDhcp' => ['keepers' => ['keeper' => $keepers]]]];
+    same(FollowedAddress::aliasNames($config, OLD_IP), $names, "the aliases of an address: $message");
+}
+
 function moveKeepers($keepers, $newIp = NEW_IP)
 {
     $config = ['OPNsense' => ['CarpVipDhcp' => ['keepers' => ['keeper' => $keepers]]]];

@@ -31,10 +31,6 @@ def _kill_refused(monkeypatch):
     monkeypatch.setattr(os, "kill", refuse)
 
 
-def _status_alive(path):
-    return status.live_pid(path) is not None
-
-
 def _dhclient_alive(path, monkeypatch):
     monkeypatch.setattr(vm, "_DHCLIENT_PIDFILE", path.replace("vtnet0", "{}"))
     return vm._dhclient_running("vtnet0")   # pylint: disable=protected-access

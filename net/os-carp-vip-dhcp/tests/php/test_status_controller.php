@@ -35,13 +35,6 @@ namespace {
         rmdir($dir);
     });
 
-    if (!function_exists('gettext')) {
-        function gettext(string $text): string
-        {
-            return $text;
-        }
-    }
-
     $controller = __DIR__ . '/../../src/opnsense/mvc/app/controllers/OPNsense/CarpVipDhcp/StatusController.php';
     $copy = "$dir/StatusController.php";
     file_put_contents($copy, str_replace("'/usr/local/opnsense/version/", "'$dir/", file_get_contents($controller)));

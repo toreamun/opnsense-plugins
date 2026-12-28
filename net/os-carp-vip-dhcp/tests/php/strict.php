@@ -3,7 +3,7 @@
 /*
  * Required first by every PHP test: a warning or a deprecation fails the test, as it does
  * in the Python tests. A call silenced with @ stays silent. A test makes its checks with
- * check() and same(), which print each failure, and ends with finish().
+ * check() and same(), which print each failure, and ends with finish(). PHP without the gettext extension gets one.
  */
 
 error_reporting(E_ALL);
@@ -13,6 +13,13 @@ set_error_handler(function ($level, $message, $file, $line) {
     }
     return true;
 });
+
+if (!function_exists('gettext')) {
+    function gettext(string $text): string
+    {
+        return $text;
+    }
+}
 
 $checks = 0;
 $failures = 0;

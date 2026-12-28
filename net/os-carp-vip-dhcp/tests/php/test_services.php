@@ -46,12 +46,6 @@ namespace {
 
     use OPNsense\CarpVipDhcp\CarpVipDhcp;
 
-    if (!function_exists('gettext')) {
-        function gettext(string $text): string
-        {
-            return $text;
-        }
-    }
     ini_set('error_log', '/dev/null');   // what the function logs is not this test's output
 
     $root = __DIR__ . '/../../src/';

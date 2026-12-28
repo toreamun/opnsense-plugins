@@ -25,7 +25,7 @@ _STATUS_PREFIX = "status: "          # a status line is present at all (up or do
 
 class CarpRole(StrEnum):
     """The CARP states ifconfig(8) reports. StrEnum (like constants.Phase) so a
-    member is its own ifconfig token; used as the typed MASTER constant below."""
+    member is its own ifconfig token."""
     MASTER = "MASTER"
     BACKUP = "BACKUP"
     INIT = "INIT"

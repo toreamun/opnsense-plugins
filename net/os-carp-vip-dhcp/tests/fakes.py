@@ -10,7 +10,7 @@ stand-in for /usr/sbin/ngctl and /sbin/kldload (the source-MAC rewrite, leasekee
 import types
 from dataclasses import dataclass, field
 
-from leasekeeper.host.route import RouteCommand
+from leasekeeper.host.syscmd import RouteCommand
 from leasekeeper.host.vmac import _parse_getconfig
 
 

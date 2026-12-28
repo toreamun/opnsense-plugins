@@ -39,7 +39,7 @@ class RenewalHooks:
     maintenance_tick: Callable[..., object]  # the maintenance tick (its result is not used here)
     role_tick: Callable[[], object]          # poll the CARP role and commit a change
     lease_facts: Callable[[], tuple]         # what a renew may change, before it
-    on_lease_extended: Callable[[str, tuple], None]  # an exchange (its Phase) landed a lease
+    on_lease_extended: Callable[[Phase, tuple], None]  # an exchange landed a lease
     may_change_address: Callable[[], bool]   # whether a lease of another address can be taken (follow mode)
 
 
@@ -150,20 +150,20 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         t1, t2, _src = self._dhcp.binding.renewal_times()
         deadlines = self._dhcp.binding.deadlines()
         now = time.monotonic()
-        if deadlines is not None and now >= deadlines[2]:
+        if deadlines is not None and now >= deadlines.expiry_at:
             LOG.error("DHCP lease expired before its renewal began (the loop woke %ds after the "
-                      "expiry) -- re-acquiring (back to %s)", now - deadlines[2], Phase.DORA)
+                      "expiry) -- re-acquiring (back to %s)", now - deadlines.expiry_at, Phase.DORA)
             self._dhcp.forget_binding()
             return
         plan = self._retry_plan(deadlines, t2 - t1)   # before the RENEW: its time counts too
         prior = self._hooks.lease_facts()   # snapshot to report what a renew changed
 
-        if deadlines is not None and now >= deadlines[1]:
+        if deadlines is not None and now >= deadlines.t2_at:
             # Past T2 (a stalled loop), still valid until the expiry: REBIND at once.
             # RENEW first would spend an exchange the lease may not have left.
             self._dhcp.begin_renewal()
             LOG.warning("DHCP lease of %s is past T2 (the loop woke late) -- %s at once; it "
-                        "expires ~%s", self._dhcp.binding.yiaddr, Phase.REBIND, clock_at(deadlines[2] - now))
+                        "expires ~%s", self._dhcp.binding.yiaddr, Phase.REBIND, clock_at(deadlines.expiry_at - now))
         else:
             if self._dhcp.renew():
                 self._hooks.on_lease_extended(Phase.RENEW, prior)
@@ -269,7 +269,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
         until the expiry the lease had before the spell when that is later, with DISCOVER from
         the start. A moment, never a sum of sleeps: each unanswered exchange takes time too."""
         if deadlines is not None:
-            return _RetryPlan(discover_from=deadlines[1], give_up_at=deadlines[2])
+            return _RetryPlan(discover_from=deadlines.t2_at, give_up_at=deadlines.expiry_at)
         now = time.monotonic()
         give_up_at = now + window_secs
         earliest_expiry_at = self._dhcp.binding.earliest_expiry_at

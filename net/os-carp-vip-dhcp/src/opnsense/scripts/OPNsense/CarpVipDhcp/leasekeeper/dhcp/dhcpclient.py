@@ -472,7 +472,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
         self.exchange.new_xid()
 
         deadlines = self.binding.deadlines()
-        expiry_at = deadlines[2] if deadlines is not None else None
+        expiry_at = deadlines.expiry_at if deadlines is not None else None
         sent_at = None
         unicast_route = self._unicast_route(yiaddr, deadlines)
         for attempt in range(1, RENEW_ATTEMPTS + 1):
@@ -528,7 +528,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     def _past_t2(deadlines):
         """Whether the lease's T2 has passed: from then on RFC 2131 4.4.5 asks any server,
         by broadcast. False when the lease's age is unknown."""
-        return deadlines is not None and time.monotonic() >= deadlines[1]
+        return deadlines is not None and time.monotonic() >= deadlines.t2_at
 
     def _attempt_route(self, attempt, unicast_route, deadlines):
         """The way this attempt goes: to the server for the first ones before T2, else None

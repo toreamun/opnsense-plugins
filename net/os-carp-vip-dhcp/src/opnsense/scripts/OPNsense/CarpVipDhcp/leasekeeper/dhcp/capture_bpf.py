@@ -286,7 +286,7 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         except Exception as e:  # pylint: disable=broad-exception-caught
             # The decoders bounds-check untrusted bytes and return None for a malformed
             # frame: whatever escapes them is a bug, which may hit every frame.
-            self._decode_error_log.emit(  # pyright: ignore[reportUnknownMemberType]
+            self._decode_error_log.emit(
                 LOG.warning, "bpf frame decode error -- dropping this frame: %s", e, exc_info=True)
             return
 

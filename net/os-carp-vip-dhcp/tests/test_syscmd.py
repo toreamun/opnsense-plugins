@@ -66,6 +66,20 @@ def test_run_none_on_timeout(monkeypatch):
     assert syscmd.run(["/slow"]) is None
 
 
+@pytest.mark.parametrize("ask, command", [
+    (lambda: syscmd.route_get("default"), "get"),
+    *((lambda command=command: syscmd.route_command(command, "default"), command.value)
+      for command in (syscmd.RouteCommand.ADD, syscmd.RouteCommand.CHANGE, syscmd.RouteCommand.DELETE)),
+])
+def test_a_route_command_that_times_out_is_logged_as_plain_text(monkeypatch, caplog, ask, command):
+    def boom(cmd, **_k):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=5)
+    monkeypatch.setattr(syscmd.subprocess, "run", boom)
+    with caplog.at_level("WARNING", logger=syscmd.LOG.name):
+        assert ask() is None
+    assert f"'-n', '{command}', '-inet'" in caplog.text and "RouteCommand" not in caplog.text
+
+
 def test_run_quiet_suppresses_the_warning(monkeypatch, caplog):
     def boom(*_a, **_k):
         raise OSError("nope")
@@ -286,7 +300,7 @@ def test_the_command_building_rule_sees_what_it_should():
            "from .host.syscmd import NGCTL\n"
            "from leasekeeper.host.syscmd import spawn\n"
            "from .notsyscmd import run as other\n"
-           "from .route import RouteCommand\n")
+           "from .syscmd import RouteCommand\n")
     assert command_building_imports(src) == {"ROUTE", "NGCTL", "run", "spawn"}
     assert command_building_imports("from leasekeeper import syscmd\n") == {"syscmd"}
     assert command_building_imports("from . import syscmd\n") == {"syscmd"}

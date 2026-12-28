@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from ..constants import (
     ETHER_ZERO,
+    HTYPE_ETHERNET,
     MAX_REQUEST_BYTES,
     RESERVED_SEND_CODES,
     ArpOp,
@@ -19,7 +20,7 @@ from ..constants import (
     DhcpOptCode,
     MsgType,
 )
-from ..util import mac_to_bytes  # pyright: ignore[reportUnknownVariableType]
+from ..util import mac_to_bytes
 from .wire import (
     ArpFrame,
     BootpFrame,
@@ -74,9 +75,9 @@ def encode_bootp_request(chaddr: bytes, xid: int, ciaddr: str, flags: int,  # py
     clamped to the 16-bit field here, so a long exchange can never make the pack
     raise and stop the sends."""
     # BOOTP header, network byte order: op/htype/hlen/hops as 4 u8 (4B), xid as
-    # u32 (I), secs and flags as u16 each (HH). htype=1 (Ethernet), hlen=6 (MAC
+    # u32 (I), secs and flags as u16 each (HH). hlen=6 (MAC
     # length), hops=0.
-    hdr = struct.pack("!4BIHH", BootpOp.REQUEST, 1, 6, 0, xid, max(0, min(int(secs), 0xFFFF)), flags)
+    hdr = struct.pack("!4BIHH", BootpOp.REQUEST, HTYPE_ETHERNET, 6, 0, xid, max(0, min(int(secs), 0xFFFF)), flags)
     hdr += ip4_bytes(ciaddr) + b"\x00" * 12                  # ciaddr, then yiaddr/siaddr/giaddr zero
     hdr += chaddr.ljust(16, b"\x00")[:16]                    # chaddr field (16 bytes)
     hdr += b"\x00" * 192                                     # sname (64) + file (128), unused
@@ -174,7 +175,7 @@ def encode_ether(dst: str, src: str, ethertype: int, payload: bytes) -> bytes:
 
 # The fixed Ethernet/IPv4 ARP header prefix (htype/ptype/hlen/plen), shared by
 # the encoder and the decoder so the two cannot drift.
-_ARP_ETH_IPV4_PREFIX = struct.pack("!HHBB", 1, ETHERTYPE_IPV4, 6, 4)
+_ARP_ETH_IPV4_PREFIX = struct.pack("!HHBB", HTYPE_ETHERNET, ETHERTYPE_IPV4, 6, 4)
 ARP_PKT_LEN = 28             # a full Ethernet/IPv4 ARP packet (6-byte prefix + op + 2 MACs + 2 IPs)
 
 

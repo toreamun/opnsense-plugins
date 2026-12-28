@@ -17,6 +17,7 @@ packet IO, not a command.
 """
 import logging
 import subprocess
+from enum import StrEnum
 
 from ..constants import LOGGER_NAME
 from . import ifparse, routeparse
@@ -38,6 +39,15 @@ CONFIGCTL = "/usr/local/sbin/configctl"
 # route(8) flags on every route command line.
 _ROUTE_NUMERIC = "-n"   # numeric output, no name resolution
 _ROUTE_INET = "-inet"   # IPv4 address family modifier; the v6 twin: -inet6
+
+
+class RouteCommand(StrEnum):
+    """The `/sbin/route` commands we issue. StrEnum so a member logs as its bare value; the argv takes
+    str(member), since the text of a TimeoutExpired shows the repr of what it holds."""
+    ADD = "add"
+    CHANGE = "change"
+    DELETE = "delete"
+    GET = "get"
 
 
 def run(cmd, *, timeout=COMMAND_TIMEOUT, quiet=False, stdin=None):
@@ -101,7 +111,7 @@ def route_command(command, dest, gateway=None):
     only debug-logged: the callers confirm the resulting FIB state instead of guessing from
     route(8)'s wording. Only _resync_default, whose read-back cannot tell success, checks the
     exit status."""
-    cmd = [ROUTE, _ROUTE_NUMERIC, command, _ROUTE_INET, dest]
+    cmd = [ROUTE, _ROUTE_NUMERIC, str(command), _ROUTE_INET, dest]
     if gateway is not None:
         cmd.append(gateway)
     res = run(cmd)
@@ -113,7 +123,7 @@ def route_command(command, dest, gateway=None):
 def route_get(dest):
     """The route to `dest` as {field: value} (`route -n get -inet <dest>`), or None if route could
     not run or exited non-zero (no route: an empty table exits non-zero)."""
-    res = run([ROUTE, _ROUTE_NUMERIC, "get", _ROUTE_INET, dest])
+    res = run([ROUTE, _ROUTE_NUMERIC, str(RouteCommand.GET), _ROUTE_INET, dest])
     return routeparse.route_fields(res.stdout) if res is not None and res.returncode == 0 else None
 
 

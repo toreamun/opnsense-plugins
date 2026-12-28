@@ -150,6 +150,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [Core does not check every right for us](#core-does-not-check-every-right-for-us) | source | settled |
 | [A keeper must be found by what it is, not by its pidfile](#a-keeper-must-be-found-by-what-it-is-not-by-its-pidfile) | bench | settled |
 | [A keeper's last heartbeat can be from another run](#a-keepers-last-heartbeat-can-be-from-another-run) | source | open |
+| [A fault at the start left the keeper's log empty](#a-fault-at-the-start-left-the-keepers-log-empty) | bench, source | open |
 | [Packages and FreeBSD versions](#packages-and-freebsd-versions) | bench, source | settled |
 | **Test bench** | | |
 | [A green run can prove nothing](#a-green-run-can-prove-nothing) | bench | settled |
@@ -1233,6 +1234,21 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Certainty**: read in the source and shown in tests, not seen on a node.
 - **Open**: when a keeper crashes and `daemon(8)` starts it again, the start
   time stays the old one, so its last heartbeat still counts, for ten minutes at most.
+
+### A fault at the start left the keeper's log empty
+
+- **Seen**: found in a review. With one damaged byte in `keeper.conf` the keeper stopped at once,
+  was started again every five seconds, and wrote nothing in its log.
+- **Shows**: `daemon -f` sends stderr to `/dev/null`, so a Python traceback is lost there. Only what
+  the keeper writes to its own log can be found afterwards.
+- **Did**: from 1.22.0 an unexpected fault is logged with its traceback before the keeper stops. The
+  exit status is the same, and `daemon(8)` still tries again.
+- **Where**: the end of `lease_keeper.py`;
+  `test_main.py::test_an_unexpected_fault_at_the_start_is_in_the_keepers_log`.
+- **Certainty**: tried on the bench with a damaged file. The fault was in the log at each of five
+  attempts, and the keeper got going by itself when the file was whole again.
+- **Open**: a fault while Python loads the program's files comes before the log is opened, and is
+  still lost.
 
 ### Packages and FreeBSD versions
 

@@ -75,8 +75,8 @@ class VmacEgressRules
         ));
     }
 
-    /** The fields a keeper's own refusal may sit on, the first one the save changed. */
-    private const MESSAGE_FIELDS = ['vmacEgress', 'carpVip', 'enabled', 'chaddrOverride'];
+    /** The fields these rules judge. A keeper's own refusal sits on the first of them the save changed. */
+    public const MESSAGE_FIELDS = ['vmacEgress', 'carpVip', 'enabled', 'chaddrOverride'];
 
     /**
      * The fields of a keeper this save changes that are judged: all of 'changed',

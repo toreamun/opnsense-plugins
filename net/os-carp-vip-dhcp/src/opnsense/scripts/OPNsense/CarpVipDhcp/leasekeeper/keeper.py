@@ -167,11 +167,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             net=NetConfig(vip_bits, wan_gateway or None, shared_iface))
 
         # Default-route ownership (opt-in; off and observe never touch the FIB), driven from the main
-        # loop only (_reconcile_routes). The mode is coerced once and shared, so an unrecognised mode
-        # string warns once, not twice.
-        mode = DefaultRouteMode.coerce(default_route_mode)
-        self._default_reconciler = DefaultRouteReconciler(mode)
-        self._backup_reconciler = BackupEgressReconciler(mode, config=backup_egress_config)
+        # loop only (_reconcile_routes).
+        self._default_reconciler = DefaultRouteReconciler(default_route_mode)
+        self._backup_reconciler = BackupEgressReconciler(default_route_mode, config=backup_egress_config)
 
         # Source-MAC rewrite while master (experimental; vmac.py), built by main(). Inert when off.
         self._vmac_egress = (vmac_egress if vmac_egress is not None
@@ -219,7 +217,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
     def _on_dhcp_reply(self, frame):
         # Runs on the capture thread under the backend's handler guard
-        # (deliver_guarded), so an unexpected failure here is logged and dropped there.
+        # (BpfCapture._dispatch), so an unexpected failure here is logged and dropped there.
         if frame.op != BootpOp.REPLY:
             return
 
@@ -404,15 +402,15 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             return True
         return False
 
-    def _reconcile_routes(self, master=UNSET, *, reprobe_for_backup_egress=False):
+    def _reconcile_routes(self, master, *, reprobe_for_backup_egress=False):
         """Drive the IPv4 default route toward its CARP-role-owned desired state (see
         leasekeeper/host/route.py). Level-triggered and idempotent, so it rides every point that
         changes the inputs -- the per-tick role probe, the bound loop head (which also covers the
         first pass after a successful acquire), the unbound arm after an acquire that did not bind,
         and the SIGUSR2 CARP edge -- without having to catch every transition. The fail-stop
         withdraws at startup and on shutdown go through route.withdraw_unless_master instead. No-op
-        unless a vhid is configured and the mode is observe/enforce. `master` reuses the tick's
-        probe when the caller has it.
+        unless a vhid is configured and the mode is observe/enforce. `master` is the role
+        to act on: True, False, or None when it could not be read.
 
         The gateway passed is binding.lease_router (the CURRENT lease's own opt-3 gateway, not the
         sticky binding.last_router hint), so a new lease that omits option 3 never installs a
@@ -420,8 +418,6 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         inferred from it."""
         if not self._cfg.vhid or not self._default_reconciler.enabled:
             return
-        if master is UNSET:
-            master = self._probe_carp_master()
         binding = self._dhcp.binding
         self._default_reconciler.reconcile(master, binding.yiaddr is not None, binding.lease_router)
 

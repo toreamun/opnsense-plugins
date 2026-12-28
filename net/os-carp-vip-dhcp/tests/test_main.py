@@ -10,7 +10,7 @@ import lease_keeper
 import pytest
 import status
 from conftest import CHADDR_STR
-from leasekeeper.constants import ARP_NUDGE_INTERVAL_MIN, MIN_LEASE_TIME_DEFAULT, DhcpOptCode, DhcpOptName, ExitCode
+from leasekeeper.constants import ARP_NUDGE_INTERVAL_MIN, MIN_LEASE_TIME_DEFAULT, ExitCode
 from leasekeeper.dhcp.codec import outbound_option_problem
 from leasekeeper.dhcp.identity import fmt_client_id, identity_options
 
@@ -334,23 +334,6 @@ def test_main_without_conf_still_needs_iface_and_chaddr(monkeypatch):
     assert exc.value.code == 2 and not built
 
 
-def test_model_client_identifier_choices_match_the_daemon():
-    # The model's Client identifier choices (and its default for new keepers) must be
-    # exactly the cidmode values the daemon knows, or a keeper would start with a
-    # configuration error instead of its identity.
-    model = os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "mvc", "app",
-                         "models", "OPNsense", "CarpVipDhcp", "CarpVipDhcp.xml")
-    with open(model, encoding="utf-8") as f:
-        text = f.read()
-
-    field = re.search(r'<clientIdentifier type="OptionField">(.*?)</clientIdentifier>', text, re.DOTALL)
-    assert field is not None
-    default = re.search(r"<Default>([^<]*)</Default>", field.group(1))
-    assert default is not None and default.group(1) == "default"
-    choices = re.findall(r"<(\w+)>[^<]*</\1>", field.group(1).split("<OptionValues>")[1])
-    assert tuple(choices) == lease_keeper.keeperconf.CLIENT_ID_MODES
-
-
 def _model_field(name):
     """The field `name` of the keeper model (CarpVipDhcp.xml)."""
     model = os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "mvc", "app",
@@ -364,6 +347,16 @@ def _model_text(field, tag):
     text = field.findtext(tag)
     assert text is not None, tag
     return text
+
+
+def test_model_client_identifier_choices_match_the_daemon():
+    # The model's Client identifier choices (and its default for new keepers) must be
+    # exactly the cidmode values the daemon knows, or a keeper would start with a
+    # configuration error instead of its identity.
+    field = _model_field("clientIdentifier")
+    assert field.get("type") == "OptionField"
+    assert _model_text(field, "Default") == "default"
+    assert tuple(choice.tag for choice in field.findall("OptionValues/*")) == lease_keeper.keeperconf.CLIENT_ID_MODES
 
 
 def test_model_minimum_lease_time_matches_the_daemon():
@@ -432,14 +425,12 @@ _AGREEMENT_RECORDS = [
 def _daemon_identity(kwargs):
     """(configuration error or None, option 61 bytes or None) for a keeper the daemon
     built: its own configuration error, else the option check it runs at start
-    (keeper.request_options_report), and the 61 it then sends (as Exchange.client_id:
-    the identity field's, else the one in Send Options)."""
+    (keeper.request_options_report), and the 61 it then sends."""
     id_opts = identity_options(kwargs["vendor_class"], kwargs["client_id"], kwargs["hostname"],
                                "00:00:5e:00:01:fe")
     problem = kwargs["config_error"] or outbound_option_problem(id_opts, kwargs["send_opts"])
-    sent = next((v for n, v in id_opts if n == DhcpOptName.CLIENT_ID), None) or next(
-        (v for code, v in kwargs["send_opts"] if code == DhcpOptCode.CLIENT_ID), None)
-    return problem, sent
+    sent = [value for code, value in [*id_opts, *kwargs["send_opts"]] if code == 61]
+    return problem, sent[0] if sent else None
 
 
 @pytest.mark.parametrize("fields", _AGREEMENT_RECORDS)

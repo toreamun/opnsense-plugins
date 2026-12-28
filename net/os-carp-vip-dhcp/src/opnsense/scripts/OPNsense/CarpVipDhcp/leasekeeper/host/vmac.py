@@ -45,7 +45,7 @@ from enum import StrEnum
 from typing import NamedTuple
 
 from ..constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
-from ..util import MAC_RE, RateLimit, process_exists, read_pid
+from ..util import MAC_RE, RateLimit, mac_to_bytes, process_exists, read_pid
 from .ifparse import carp_roles
 from .route import UNREADABLE_ROLE_STRIKE_LIMIT, UnreadableRoleStrikes, pick_log
 from .syscmd import ifconfig, kldload_module, kldstat_module, ngctl
@@ -168,7 +168,7 @@ def carp_vmac(vhid):
 def _patch_ops(mac):
     """The two ng_patch SET operations for `mac`, as (offset, length, mode, value): bytes
     6 to 9 and 10 to 11 of the frame (the Ethernet source), values in network order."""
-    raw = bytes.fromhex(re.sub(r"[:-]", "", mac))
+    raw = mac_to_bytes(mac)
     return ((6, 4, 1, int.from_bytes(raw[0:4], "big")),
             (10, 2, 1, int.from_bytes(raw[4:6], "big")))
 

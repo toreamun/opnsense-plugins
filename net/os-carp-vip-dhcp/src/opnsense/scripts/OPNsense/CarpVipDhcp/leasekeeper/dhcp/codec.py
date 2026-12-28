@@ -9,7 +9,6 @@ import contextlib
 import ipaddress
 import struct
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from typing import Any
 
 from ..constants import (
     ETHER_ZERO,
@@ -18,9 +17,7 @@ from ..constants import (
     ArpOp,
     BootpOp,
     DhcpOptCode,
-    DhcpOptName,
     MsgType,
-    SendMsgType,
 )
 from ..util import mac_to_bytes  # pyright: ignore[reportUnknownVariableType]
 from .wire import (
@@ -31,6 +28,7 @@ from .wire import (
     ReceivedOptionValue,
     build_outbound_options,
     build_param_req_list,
+    ip4_bytes,
 )
 
 
@@ -58,59 +56,15 @@ IPV4_TTL = 128
 IPV4_HDR_LEN = 20             # fixed IPv4 header we build (no options)
 UDP_HDR_LEN = 8             # UDP header (src/dst port, length, checksum)
 
-# The DHCP message types the keeper SENDS: SendMsgType (which IS the lowercased MsgType name, as
-# the outbound option lists carry it) -> its wire code. Only these three are sent.
-_MTYPE_CODES = {t: MsgType[t.name] for t in SendMsgType}
-
-
-def _ip4_bytes(ip: str | None) -> bytes:
-    """Dotted-quad string (None -> 0.0.0.0) -> 4 raw bytes."""
-    return ipaddress.IPv4Address(ip or "0.0.0.0").packed
-
 
 def _ip4_str(raw: bytes) -> str:
     """4 raw bytes -> dotted-quad string."""
     return str(ipaddress.IPv4Address(bytes(raw)))
 
 
-def _text_opt_bytes(v: str | bytes) -> bytes:
-    """Text-ish option value -> bytes (client-id arrives pre-encoded)."""
-    return v if isinstance(v, bytes) else str(v).encode()
-
-
-# Outbound option encoders: option name -> (wire code, value encoder) for
-# exactly the options the keeper sends (build_outbound_options uses these names; a received
-# frame's BootpFrame.options carries the names _OPT_DECODERS gives).
-_OPT_ENCODERS: dict[str, tuple[DhcpOptCode, Callable[[Any], bytes]]] = {
-    DhcpOptName.MESSAGE_TYPE: (DhcpOptCode.MESSAGE_TYPE, lambda v: bytes([_MTYPE_CODES[v]])),
-    DhcpOptName.PARAM_REQ_LIST: (DhcpOptCode.PARAM_REQ_LIST, bytes),  # list of option codes
-    DhcpOptName.REQUESTED_ADDR: (DhcpOptCode.REQUESTED_ADDR, _ip4_bytes),
-    DhcpOptName.SERVER_ID: (DhcpOptCode.SERVER_ID, _ip4_bytes),
-    DhcpOptName.HOSTNAME: (DhcpOptCode.HOSTNAME, _text_opt_bytes),
-    DhcpOptName.VENDOR_CLASS_ID: (DhcpOptCode.VENDOR_CLASS_ID, _text_opt_bytes),
-    DhcpOptName.CLIENT_ID: (DhcpOptCode.CLIENT_ID, _text_opt_bytes),
-}
-
-
 def _encode_dhcp_options(options: Iterable[OutboundOption]) -> bytes:
-    """An option list (name/value tuples + "end") -> the raw options field.
-    A tuple whose name is an int is a raw (code, bytes) option, sent as is (the
-    operator's Send Options). Options with a None value are dropped (a broadcast
-    RELEASE carries no server-id); the end option is always appended."""
-    code: int
-    raw: bytes
-    out = bytearray()
-    for o in options:
-        if not isinstance(o, tuple) or o[1] is None:
-            continue   # the "end" marker (appended below) or a valueless option
-        if isinstance(o[0], int):
-            code, raw = o  # pyright: ignore[reportAssignmentType]
-        else:
-            code, encode = _OPT_ENCODERS[o[0]]
-            raw = encode(o[1])
-        out += bytes([code, len(raw)]) + raw
-    out.append(DhcpOptCode.END)
-    return bytes(out)
+    """The raw options field, closed by the end option."""
+    return b"".join(bytes([code, len(value)]) + value for code, value in options) + bytes([DhcpOptCode.END])
 
 
 def encode_bootp_request(chaddr: bytes, xid: int, ciaddr: str, flags: int,  # pylint: disable=too-many-arguments
@@ -123,15 +77,14 @@ def encode_bootp_request(chaddr: bytes, xid: int, ciaddr: str, flags: int,  # py
     # u32 (I), secs and flags as u16 each (HH). htype=1 (Ethernet), hlen=6 (MAC
     # length), hops=0.
     hdr = struct.pack("!4BIHH", BootpOp.REQUEST, 1, 6, 0, xid, max(0, min(int(secs), 0xFFFF)), flags)
-    hdr += _ip4_bytes(ciaddr) + b"\x00" * 12                 # ciaddr, then yiaddr/siaddr/giaddr zero
+    hdr += ip4_bytes(ciaddr) + b"\x00" * 12                  # ciaddr, then yiaddr/siaddr/giaddr zero
     hdr += chaddr.ljust(16, b"\x00")[:16]                    # chaddr field (16 bytes)
     hdr += b"\x00" * 192                                     # sname (64) + file (128), unused
     payload = hdr + DHCP_MAGIC_COOKIE + _encode_dhcp_options(options)
     return payload.ljust(BOOTP_MIN_MSG_LEN, b"\x00")
 
 
-def outbound_option_problem(id_opts: Iterable[tuple[str, str | bytes]],
-                            send_opts: Iterable[tuple[int, bytes]]) -> "str | None":
+def outbound_option_problem(id_opts: Iterable[OutboundOption], send_opts: Iterable[OutboundOption]) -> "str | None":
     """Why the keeper's own options cannot go out as they are, or None: an
     identity option (vendor class, client-id, hostname) or a Send Option over 255
     bytes, a reserved code, or a code given twice (also against an identity
@@ -139,10 +92,9 @@ def outbound_option_problem(id_opts: Iterable[tuple[str, str | bytes]],
     hand-edited config or one synced from another version. Messages name codes
     and sizes, never values."""
     seen: set[int] = set()
-    for name, value in id_opts:
-        code, encode = _OPT_ENCODERS[name]
-        if (size := len(encode(value))) > 255:
-            return f"option {code} is {size} bytes (1-255)"
+    for code, value in id_opts:
+        if len(value) > 255:
+            return f"option {code} is {len(value)} bytes (1-255)"
         seen.add(code)
     for code, value in send_opts:
         if code in RESERVED_SEND_CODES:
@@ -155,17 +107,17 @@ def outbound_option_problem(id_opts: Iterable[tuple[str, str | bytes]],
     return None
 
 
-def largest_request_bytes(id_opts: Iterable[tuple[str, str | bytes]], send_opts: Iterable[tuple[int, bytes]],
+def largest_request_bytes(id_opts: Iterable[OutboundOption], send_opts: Iterable[OutboundOption],
                           request_codes: Iterable[int]) -> int:
     """The IP datagram size of the keeper's largest request: a REQUEST that
     carries every option it can (requested address and server identifier too)."""
-    extra = [(DhcpOptName.REQUESTED_ADDR, "0.0.0.0"), (DhcpOptName.SERVER_ID, "0.0.0.0")]
-    options = build_outbound_options(SendMsgType.REQUEST, extra, id_opts, send_opts,
+    addresses = [(DhcpOptCode.REQUESTED_ADDR, "0.0.0.0"), (DhcpOptCode.SERVER_ID, "0.0.0.0")]
+    options = build_outbound_options(MsgType.REQUEST, addresses, id_opts, send_opts,
                                      build_param_req_list(request_codes))
     return IPV4_HDR_LEN + UDP_HDR_LEN + len(encode_bootp_request(b"\x00" * 6, 0, "0.0.0.0", 0, options))
 
 
-def request_options_report(id_opts: Sequence[tuple[str, str | bytes]], send_opts: Sequence[tuple[int, bytes]],
+def request_options_report(id_opts: Sequence[OutboundOption], send_opts: Sequence[OutboundOption],
                            request_codes: Iterable[int]) -> "tuple[str | None, int]":
     """(configuration problem or None, largest request size): an unusable request
     option (outbound_option_problem), or a request too large for one frame. The
@@ -198,7 +150,7 @@ def encode_ipv4_udp(src: str, dst: str, sport: int, dport: int, payload: bytes) 
 
     # UDP checksum pseudo-header (RFC 768): src+dst IPs, then a zero byte, the
     # protocol number and the UDP length -- u8/u8/u16 (BBH).
-    pseudo = _ip4_bytes(src) + _ip4_bytes(dst) + struct.pack("!BBH", 0, IPPROTO_UDP, udp_len)
+    pseudo = ip4_bytes(src) + ip4_bytes(dst) + struct.pack("!BBH", 0, IPPROTO_UDP, udp_len)
 
     # UDP header: src port, dst port, length, checksum -- four u16 (4H). Built
     # once with a zero checksum to sum over, then rebuilt with the real one.
@@ -210,7 +162,7 @@ def encode_ipv4_udp(src: str, dst: str, sport: int, dport: int, payload: bytes) 
     # IPv4 header, u8/u8/u16*3/u8/u8/u16 (BBHHHBBH): version/ihl, tos, total
     # length, id, flags/frag, ttl, proto, checksum (zeroed here, patched below).
     ip_hdr = (struct.pack("!BBHHHBBH", 0x45, IPV4_TOS, IPV4_HDR_LEN + udp_len, 0, 0, IPV4_TTL, IPPROTO_UDP, 0)
-              + _ip4_bytes(src) + _ip4_bytes(dst))
+              + ip4_bytes(src) + ip4_bytes(dst))
     ip_hdr = ip_hdr[:10] + _inet_checksum(ip_hdr).to_bytes(2, "big") + ip_hdr[12:]
     return ip_hdr + udp_hdr + payload
 
@@ -230,7 +182,7 @@ def encode_arp_request(sender_mac: str, sender_ip: str, target_ip: str) -> bytes
     """An ARP who-has target_ip tell sender_ip from sender_mac (the nudge
     frame; the shaping rationale lives at the ArpNudge call site)."""
     return (_ARP_ETH_IPV4_PREFIX + struct.pack("!H", ArpOp.REQUEST)
-            + mac_to_bytes(sender_mac) + _ip4_bytes(sender_ip) + mac_to_bytes(ETHER_ZERO) + _ip4_bytes(target_ip))
+            + mac_to_bytes(sender_mac) + ip4_bytes(sender_ip) + mac_to_bytes(ETHER_ZERO) + ip4_bytes(target_ip))
 
 
 def _u32(v: bytes) -> int:
@@ -247,18 +199,18 @@ def _first_ip(v: bytes) -> str:
     return _ip4_str(v[:4])
 
 
-# Inbound option decoders: wire code -> (option name, value decoder) for
+# Inbound option decoders: option code -> value decoder, for
 # exactly the options parse_reply acts on; everything else is skipped unread
 # (untrusted input, narrow surface).
-_OPT_DECODERS: dict[int, tuple[DhcpOptName, Callable[[bytes], ReceivedOptionValue]]] = {
-    DhcpOptCode.SUBNET_MASK: (DhcpOptName.SUBNET_MASK, _first_ip),
-    DhcpOptCode.ROUTER: (DhcpOptName.ROUTER, _first_ip),
-    DhcpOptCode.LEASE_TIME: (DhcpOptName.LEASE_TIME, _u32),
-    DhcpOptCode.MESSAGE_TYPE: (DhcpOptName.MESSAGE_TYPE, lambda v: v[0]),
-    DhcpOptCode.SERVER_ID: (DhcpOptName.SERVER_ID, _first_ip),
-    DhcpOptCode.MESSAGE: (DhcpOptName.MESSAGE, bytes),
-    DhcpOptCode.RENEWAL_TIME: (DhcpOptName.RENEWAL_TIME, _u32),
-    DhcpOptCode.REBINDING_TIME: (DhcpOptName.REBINDING_TIME, _u32),
+_OPT_DECODERS: dict[int, Callable[[bytes], ReceivedOptionValue]] = {
+    DhcpOptCode.SUBNET_MASK: _first_ip,
+    DhcpOptCode.ROUTER: _first_ip,
+    DhcpOptCode.LEASE_TIME: _u32,
+    DhcpOptCode.MESSAGE_TYPE: lambda v: v[0],
+    DhcpOptCode.SERVER_ID: _first_ip,
+    DhcpOptCode.MESSAGE: bytes,
+    DhcpOptCode.RENEWAL_TIME: _u32,
+    DhcpOptCode.REBINDING_TIME: _u32,
 }
 
 
@@ -288,13 +240,11 @@ def _decode_dhcp_options(data: bytes) -> list[ReceivedOption]:
         if len(value) < length:         # the value runs past the end of the buffer
             break
 
-        decoder = _OPT_DECODERS.get(code)
-        if decoder is not None:
-            name, decode_value = decoder
-
+        decode_value = _OPT_DECODERS.get(code)
+        if decode_value is not None:
             # A malformed value in a known option is skipped; the walk goes on.
             with contextlib.suppress(ValueError, IndexError):
-                options.append((name, decode_value(value)))
+                options.append((code, decode_value(value)))
         pos += 2 + length
     return options
 

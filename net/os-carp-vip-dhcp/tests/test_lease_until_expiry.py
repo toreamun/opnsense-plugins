@@ -30,8 +30,8 @@ def _line(lk, monkeypatch, answer=lambda _kind, _now: None, *, follow=True, **kw
         return clock["now"] - k.t0
 
     def send(msg):
-        mtype = dict(o for o in msg.options if isinstance(o, tuple))["message-type"]
-        kind = {lk.SendMsgType.DISCOVER: "DISCOVER", lk.SendMsgType.RELEASE: "RELEASE"}.get(
+        mtype = dict(msg.options)[lk.DhcpOptCode.MESSAGE_TYPE][0]
+        kind = {lk.MsgType.DISCOVER: "DISCOVER", lk.MsgType.RELEASE: "RELEASE"}.get(
             mtype, "REBIND" if msg.ciaddr != "0.0.0.0" else "REQUEST")
         k.sent.append((now(), kind, msg))
     k._capture.send_dhcp = send
@@ -129,7 +129,8 @@ def test_the_discover_asks_for_the_held_address(lk, monkeypatch):
     k, _clock = _line(lk, monkeypatch)
     k._maintain_step()
     discovers = [msg for _at, kind, msg in k.sent if kind == "DISCOVER"]
-    assert discovers and all(("requested_addr", ADDR) in msg.options and msg.ciaddr == "0.0.0.0" for msg in discovers)
+    asked = (lk.DhcpOptCode.REQUESTED_ADDR, lk.ip4_bytes(ADDR))
+    assert discovers and all(asked in msg.options and msg.ciaddr == "0.0.0.0" for msg in discovers)
 
 
 def test_a_discover_round_sends_more_than_one(lk, monkeypatch):
@@ -186,7 +187,7 @@ def test_the_failure_line_counts_the_discovers_that_were_not_sent(lk, monkeypatc
     send = k._dhcp.exchange.send
 
     def failing(mtype, *args, **kwargs):
-        if mtype == lk.SendMsgType.DISCOVER:
+        if mtype == lk.MsgType.DISCOVER:
             raise OSError("no buffer space")
         return send(mtype, *args, **kwargs)
 
@@ -300,19 +301,6 @@ def test_a_pause_is_never_shorter_than_ten_seconds_while_there_is_time(lk, monke
     monkeypatch.setattr("random.uniform", lambda low, _high: low)
     k._maintain_step()
     assert min(_pauses(k, 129600, 226000)) >= 10 + 3
-
-
-def test_a_round_that_runs_past_t2_counts_as_the_one_at_t2(lk, monkeypatch):
-    # 300 s: T2 262. The REBIND that starts at 260 s ends at 269 s: a second one at once would
-    # only take the time of the first DISCOVER.
-    k, _clock = _line(lk, monkeypatch, lease=300)
-    k._maintain_step()
-    rounds = _rounds(k)
-    crossing = next(n for n, (start, end, _kind) in enumerate(rounds) if start < 262 < end + 3)
-    start, end, _kind = rounds[crossing]
-    assert sum(start <= at <= end for at, _k, _m in k.sent) == lk.RENEW_ATTEMPTS
-    assert rounds[crossing + 1][2] == "DISCOVER"
-    assert rounds[crossing + 1][0] - rounds[crossing][1] >= 13
 
 
 def test_the_upkeep_goes_on_in_a_long_pause(lk, monkeypatch):

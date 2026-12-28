@@ -167,18 +167,6 @@ def test_promotion_wakes_passive_sleep(lk, monkeypatch):
     assert time.monotonic() - start < 5            # returned promptly, not after 30s
 
 
-def test_default_route_probes_role_when_not_supplied(lk):
-    k = _keeper(lk, vhid=254, default_route_mode="observe")
-    rec = _RecordingReconciler()
-    k._default_reconciler = rec
-    k._probe_carp_master = lambda: False
-    k._dhcp.binding.yiaddr = "100.64.4.7"
-    k._dhcp.binding.lease_router = "100.64.4.1"
-
-    k._reconcile_routes()                    # no master arg -> probe it
-    assert rec.calls == [(False, True, "100.64.4.1")]
-
-
 def test_carp_master_decision_from_ifconfig_text(lk):
     # The pure decision: MASTER for the vhid -> True, BACKUP/absent -> False, missing
     # text (probe failed) -> None, no vhid -> True (nothing to gate on).

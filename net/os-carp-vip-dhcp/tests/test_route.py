@@ -11,14 +11,14 @@ import types
 
 import pytest
 from fakes import CGNAT_GW, GW, GW2, fake_route
-from leasekeeper.host.route import RouteCommand
+from leasekeeper.host.route import UNREADABLE_ROLE_STRIKE_LIMIT, RouteCommand
 
 
 def _rec(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-arguments
-         broken=(), lying=(), none=(), ifaces=None, netstat_fails=False, local_ips=(), **kw):
+         broken=(), lying=(), none=(), ifaces=None, netstat_fails=False, local_ips=()):
     fake = fake_route(lk, monkeypatch, initial, broken=broken, lying=lying, none=none, ifaces=ifaces,
                       netstat_fails=netstat_fails, local_ips=local_ips)
-    return lk.DefaultRouteReconciler(mode=mode, **kw), fake
+    return lk.DefaultRouteReconciler(mode=mode), fake
 
 
 # ---- off / observe never mutate ----
@@ -245,7 +245,7 @@ def test_a_lost_lease_also_removes_a_default_through_another_line(lk, monkeypatc
 # ---- unreadable role: fail-safe install, fail-closed withdraw ----
 
 def test_unreadable_role_never_installs(lk, monkeypatch):
-    rec, fake = _rec(lk, monkeypatch, "enforce", unreadable_role_strike_limit=3)
+    rec, fake = _rec(lk, monkeypatch, "enforce")
     for _ in range(10):
         rec.reconcile(None, True, GW)
     assert fake.gw is None
@@ -253,7 +253,7 @@ def test_unreadable_role_never_installs(lk, monkeypatch):
 
 
 def test_unreadable_role_withdraws_after_strike_limit(lk, monkeypatch):
-    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW, unreadable_role_strike_limit=3)
+    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW)
     rec.reconcile(None, True, GW)
     rec.reconcile(None, True, GW)
     assert fake.gw == GW              # held for the first strike_limit-1 checks
@@ -265,7 +265,7 @@ def test_unreadable_role_withdraws_after_strike_limit(lk, monkeypatch):
 
 
 def test_definite_role_resets_strikes(lk, monkeypatch):
-    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW, unreadable_role_strike_limit=3)
+    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW)
     rec.reconcile(None, True, GW)
     rec.reconcile(None, True, GW)
     rec.reconcile(True, True, GW)     # definite read resets the counter
@@ -276,7 +276,7 @@ def test_definite_role_resets_strikes(lk, monkeypatch):
 def test_unreadable_role_warns_once_per_episode_and_rearms(lk, monkeypatch, caplog):
     # the fail-closed warning fires once per unreadable EPISODE (not per tick, and
     # not once ever): a definite read re-arms it so a later episode warns again.
-    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW, unreadable_role_strike_limit=2)
+    rec, fake = _rec(lk, monkeypatch, "enforce", initial=GW)
     with caplog.at_level("WARNING", logger="lease-keeper"):
         for _ in range(5):            # first episode, well past the strike limit
             rec.reconcile(None, True, GW)
@@ -296,10 +296,10 @@ def test_unreadable_warning_deferred_until_a_default_is_present(lk, monkeypatch,
     # None exactly when the limit is crossed (a transient route-get failure, or no
     # default yet), the warn-once stays for the tick that actually withdraws. Starts
     # with NO default, so have is None at the limit-hit tick.
-    rec, fake = _rec(lk, monkeypatch, "enforce", unreadable_role_strike_limit=2)
+    rec, fake = _rec(lk, monkeypatch, "enforce")
     with caplog.at_level("WARNING", logger="lease-keeper"):
-        rec.reconcile(None, True, GW)   # strike 1
-        rec.reconcile(None, True, GW)   # strike 2 -> limit, but have is None -> cannot act
+        for _ in range(UNREADABLE_ROLE_STRIKE_LIMIT):   # the limit, but have is None -> cannot act
+            rec.reconcile(None, True, GW)
     assert not any("failing closed" in r.getMessage() for r in caplog.records)
 
     fake.gw = GW                        # a default is now present in the FIB
@@ -347,22 +347,7 @@ def test_run_swallows_subprocess_exception(lk, monkeypatch):
     rec.reconcile(True, True, GW)  # must not raise out of the maintain loop
 
 
-# ---- unknown / invalid construction ----
-
-def test_unknown_mode_coerces_to_off_and_warns(lk, monkeypatch, caplog):
-    with caplog.at_level("WARNING", logger="lease-keeper"):
-        rec, fake = _rec(lk, monkeypatch, "bogus")
-    assert rec.mode is lk.DefaultRouteMode.OFF and rec.enabled is False
-    assert any("unknown default-route mode" in r.getMessage() for r in caplog.records)
-
-    rec.reconcile(True, True, GW)
-    assert not fake.calls  # off is inert: never even reads the FIB
-
-
-def test_valid_mode_maps_through_verbatim(lk, monkeypatch):
-    rec, _ = _rec(lk, monkeypatch, "enforce")
-    assert rec.mode is lk.DefaultRouteMode.ENFORCE and rec.enabled is True
-
+# ---- the mode ----
 
 def test_mode_is_read_only(lk, monkeypatch):
     rec, _ = _rec(lk, monkeypatch, "observe")
@@ -386,11 +371,6 @@ def test_strenum_coerce(  # pylint: disable=too-many-arguments,too-many-position
     with caplog.at_level("WARNING", logger="lease-keeper"):
         assert cls.coerce("bogus") is getattr(cls, fallback)
     assert any(warn_needle in r.getMessage() for r in caplog.records)
-
-
-def test_strike_limit_must_be_positive(lk):
-    with pytest.raises(ValueError):
-        lk.DefaultRouteReconciler(mode="enforce", unreadable_role_strike_limit=0)
 
 
 # ---- a bogus / rogue option-3 gateway is never installed ----

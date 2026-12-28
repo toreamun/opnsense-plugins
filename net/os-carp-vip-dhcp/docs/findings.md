@@ -1095,15 +1095,17 @@ and that no address has slipped in. It cannot check that the text is still true.
   in the same moment as the WAN got its address, was back after 0.8 seconds on 26.1 and 0.6 on 26.7,
   and the node was master again after four. On 26.7, with CARP switched off
   (`net.inet.carp.allow=0`), it went away in the same way and did not come back when CARP was switched
-  on again 47 seconds later.
+  on again 47 seconds later. On 28 December, on 26.7 with no keeper at all, it did not come back either
+  when `configd` was down as the address came: it was still gone a minute after `configd` had started.
 - **Shows**: OPNsense's `dhclient-script` sets the address with `ifconfig <if> inet <address>`,
   without `alias`. That replaces the first address on the interface, which is the VIP when the WAN
   has none of its own. `rc.newwanip` then sets the virtual IPs up again, but
-  `interface_carp_configure` skips them while CARP is off. Without the VIP the node cannot be master,
-  and the keeper sends no DHCP.
+  `interface_carp_configure` skips them while CARP is off, and `rc.newwanip` does not run when
+  `configd` is not there to start it. Without the VIP the node cannot be master, and the keeper sends
+  no DHCP.
 - **Did**: nothing in the plugin. A bench test had started the DHCP server while CARP was off, and
-  its keeper never got a lease: it now switches CARP on first. Another waits until the WAN has its
-  address.
+  its keeper never got a lease: it now switches CARP on first. Two others wait until the WAN has its
+  address, one of them because it restarts `configd` itself.
 - **Where**: OPNsense's `dhclient-script`, `rc.newwanip` and `interfaces.inc`.
 - **Certainty**: each case measured once. That `ifconfig` without `alias` is
   what removes the VIP is read in the script and fits the time to the second; it was not tried by
@@ -1259,9 +1261,12 @@ and that no address has slipped in. It cannot check that the text is still true.
   the modules that have moved. A module that is moved or removed later must be added there.
   Since then `install.sh` removes the files of the new and the old package that no package owns,
   before and after it installs, and says which. If the installation fails or is stopped, those it
-  removed before it are put back. A plain `pkg add -f` still leaves them.
-- **Where**: `Makefile`, `install.sh`, `+POST_INSTALL.post`, `+PRE_DEINSTALL.post`; `test_install_script.py`,
-  `test_package_scripts.py`.
+  removed before it are put back. A plain `pkg add -f` still leaves them, so the installation also
+  removes the script that asked `pkg` for the version up to 1.21.0. The Status page now reads it from
+  `/usr/local/opnsense/version/carp-vip-dhcp`, which every plugin package brings, and not from `pkg`.
+  After an interrupted installation it shows the version of the files, not of the package database.
+- **Where**: `Makefile`, `install.sh`, `+POST_INSTALL.post`, `+PRE_DEINSTALL.post`,
+  `StatusController.php`; `test_install_script.py`, `test_package_scripts.py`, `test_status_controller.php`.
 - **Certainty**: measured, with a backtrace of the crash. The upgrades between versions were
   compared by their lists of files; 1.19.3 to 1.20.0 was also run.
 

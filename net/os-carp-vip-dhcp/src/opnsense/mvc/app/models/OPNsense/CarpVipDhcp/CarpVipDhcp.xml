@@ -18,7 +18,6 @@
                 </carpVip>
 
                 <chaddrOverride type="MacAddressField">
-                    <Required>N</Required>
                 </chaddrOverride>
 
                 <!-- The template turns this into the follow and demote keys of keeper.conf. -->
@@ -35,7 +34,6 @@
                 <aliasName type="TextField">
                     <Mask>/^([a-zA-Z][a-zA-Z0-9_]{0,30})?$/u</Mask>
                     <ValidationMessage>Alias name must start with a letter and contain only letters, digits and underscore (max 31).</ValidationMessage>
-                    <Required>N</Required>
                 </aliasName>
 
                 <arpNudgeInterval type="IntegerField">
@@ -43,7 +41,6 @@
                     <MinimumValue>0</MinimumValue>
                     <MaximumValue>3600</MaximumValue>
                     <ValidationMessage>ARP nudge interval must be 0 (off) or 1-3600 seconds; values below 30 are raised to 30.</ValidationMessage>
-                    <Required>N</Required>
                 </arpNudgeInterval>
 
                 <arpListenPromisc type="BooleanField">
@@ -69,19 +66,16 @@
                     <MinimumValue>0</MinimumValue>
                     <MaximumValue>3600</MaximumValue>
                     <ValidationMessage>Ignore leases shorter than: 0 (off) to 3600 seconds.</ValidationMessage>
-                    <Required>N</Required>
                 </minLeaseTime>
 
                 <!-- The mask forbids a pipe so the rendered keeper.conf line stays parseable. -->
                 <hostname type="TextField">
                     <Mask>/^[A-Za-z0-9.-]{0,63}$/u</Mask>
                     <ValidationMessage>Hostname: letters, digits, dot and dash only (max 63).</ValidationMessage>
-                    <Required>N</Required>
                 </hostname>
 
                 <!-- Same field and values as core's NetworkInterface dhcpvlanprio. -->
                 <vlanPriority type="OptionField">
-                    <Required>N</Required>
                     <BlankDesc>Disabled</BlankDesc>
                     <OptionValues>
                         <pcp1 value="1">Background (1, lowest)</pcp1>
@@ -98,22 +92,17 @@
                 <!-- DhcpOptions (CarpVipDhcp.php) validates the texts and, on every save, sets the derived
                      *Encoded fields the template writes to keeper.conf ("code:hex,..." / "code,..."). -->
                 <sendOptions type="TextField">
-                    <Required>N</Required>
                 </sendOptions>
                 <requestOptions type="TextField">
-                    <Required>N</Required>
                 </requestOptions>
                 <sendOptionsEncoded type="TextField">
                     <Mask>/^[0-9a-f:,]*$/</Mask>
-                    <Required>N</Required>
                 </sendOptionsEncoded>
                 <requestOptionsEncoded type="TextField">
                     <Mask>/^[0-9,]*$/</Mask>
-                    <Required>N</Required>
                 </requestOptionsEncoded>
 
                 <defaultRouteMode type="OptionField">
-                    <Required>N</Required>
                     <Default>off</Default>
                     <OptionValues>
                         <off>Off (default)</off>
@@ -126,7 +115,6 @@
                     <Default>0</Default>
                 </backupEgress>
                 <backupEgressForm type="OptionField">
-                    <Required>N</Required>
                     <Default>split</Default>
                     <OptionValues>
                         <split>/1-split (full internet, recommended)</split>
@@ -140,10 +128,8 @@
                     <NetMaskAllowed>N</NetMaskAllowed>
                     <WildcardEnabled>N</WildcardEnabled>
                     <ValidationMessage>Backup egress gateway: a valid IPv4 address, or blank to derive the peer from the interface.</ValidationMessage>
-                    <Required>N</Required>
                 </backupEgressGateway>
                 <backupEgressInterface type="InterfaceField">
-                    <Required>N</Required>
                 </backupEgressInterface>
                 <backupEgressPrefixes type="NetworkField">
                     <AddressFamily>ipv4</AddressFamily>
@@ -151,7 +137,6 @@
                     <WildcardEnabled>N</WildcardEnabled>
                     <AsList>Y</AsList>
                     <ValidationMessage>Backup egress prefixes: IPv4 CIDR destinations (CIDR notation like 10.0.0.0/24).</ValidationMessage>
-                    <Required>N</Required>
                 </backupEgressPrefixes>
 
                 <!-- Experimental (#131). The save checks the requirements (performValidation in

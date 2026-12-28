@@ -23,6 +23,7 @@ _CONTRACT = [
     # core finds these of ours by name
     ("src/etc/inc/plugins.inc", r"/usr/local/etc/inc/plugins\.inc\.d/"),
     ("src/etc/inc/plugins.inc", r"'%s_services'"),
+    ("src/etc/inc/config.inc", r"'/usr/local/opnsense/version/core'"),       # ours is beside it
     ("src/etc/inc/plugins.inc", r"'%s_xmlrpc_sync'"),
     ("src/opnsense/mvc/app/library/OPNsense/System/SystemStatus.php", r"glob\(__DIR__ \. '/Status/\*\.php'\)"),
     ("src/opnsense/mvc/app/controllers/OPNsense/Core/Api/DashboardController.php", r"www/js/widgets/Metadata"),

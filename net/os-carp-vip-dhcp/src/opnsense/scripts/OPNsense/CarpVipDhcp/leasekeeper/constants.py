@@ -12,8 +12,7 @@ LOGGER_NAME = "lease-keeper"
 
 class MsgType(IntEnum):
     """DHCP message types (RFC 2131 option 53). One table serves the wire code,
-    the readable name (logging, via mtype_name) and equality checks; codec's
-    send-side code map derives its values from here too."""
+    the readable name (logging, via mtype_name) and equality checks."""
     DISCOVER = 1
     OFFER = 2
     REQUEST = 3
@@ -26,17 +25,6 @@ class MsgType(IntEnum):
 
 # Aliases for the types the code compares against by bare name.
 OFFER, ACK, NAK = MsgType.OFFER, MsgType.ACK, MsgType.NAK
-
-
-class SendMsgType(StrEnum):
-    """The message types the keeper SENDS, as the lowercased-name strings the
-    option list and codec's send map carry. Derived from MsgType so nothing is
-    hand-duplicated; a member IS its string, so it flows through wire/codec
-    unchanged while making the send-site values typo-proof instead of bare
-    literals."""
-    DISCOVER = MsgType.DISCOVER.name.lower()
-    REQUEST = MsgType.REQUEST.name.lower()
-    RELEASE = MsgType.RELEASE.name.lower()
 
 
 class BootpOp(IntEnum):
@@ -66,11 +54,14 @@ CLIENT_ID_MAC = "mac"
 HTYPE_ETHERNET = 1    # RFC 1700 hardware type, the first byte of a type-1 client-id
 
 
+# The 802.1p priorities (PCP); 0 sets none of its own.
+VLAN_PCP_VALUES = range(8)
+
+
 class DhcpOptCode(IntEnum):
     """DHCP option codes (RFC 2132) for exactly the options the keeper sends or
-    reads, plus the two options-field markers (PAD/END). Names the wire numbers
-    that would otherwise be magic literals in the codec's encoder/decoder tables
-    and the parameter request list."""
+    reads, plus the two options-field markers (PAD/END). An option is
+    a (code, value) pair everywhere in the keeper."""
     PAD = 0
     SUBNET_MASK = 1
     ROUTER = 3
@@ -86,29 +77,6 @@ class DhcpOptCode(IntEnum):
     VENDOR_CLASS_ID = 60
     CLIENT_ID = 61
     END = 255
-
-
-class DhcpOptName(StrEnum):
-    """The keeper's option-name vocabulary: the (name, value) keys in
-    BootpFrame.options, built by build_outbound_options and read by parse_reply. These
-    are internal identifiers (not on the wire -- codec maps them to numeric DHCP
-    option codes); a StrEnum (each member IS the string) gives one typo-proof
-    source instead of the literals repeated across the codec tables, parse_reply
-    and the client. The member spellings are historical, so they stay fixed to
-    match codec's _OPT_ENCODERS keys and the names _OPT_DECODERS gives option codes."""
-    MESSAGE_TYPE = "message-type"
-    PARAM_REQ_LIST = "param_req_list"
-    REQUESTED_ADDR = "requested_addr"
-    SERVER_ID = "server_id"
-    HOSTNAME = "hostname"
-    VENDOR_CLASS_ID = "vendor_class_id"
-    CLIENT_ID = "client_id"
-    SUBNET_MASK = "subnet_mask"
-    ROUTER = "router"
-    LEASE_TIME = "lease_time"
-    RENEWAL_TIME = "renewal_time"
-    REBINDING_TIME = "rebinding_time"
-    MESSAGE = "message"
 
 
 def mtype_name(code):

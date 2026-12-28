@@ -44,7 +44,7 @@ class DiagnosticsController extends ApiControllerBase
         $raw = trim((new Backend())->configdRun('carpvipdhcp diag'));
         $data = json_decode($raw, true);
         if (!is_array($data)) {
-            return ['running' => false, 'log' => [], 'error' => 'no data'];
+            return ['error' => 'no data'];
         }
         return $data;
     }

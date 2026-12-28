@@ -76,7 +76,7 @@ def _ack(lk, yiaddr, server="100.64.4.1"):
 
 def _dhcp_frame(lk, xid, options, *, yiaddr="100.64.4.7",  # pylint: disable=too-many-arguments
                 chaddr=CHADDR, op=None, giaddr="0.0.0.0"):
-    """A backend-neutral BootpFrame as the capture backend would hand it
+    """A BootpFrame as the capture would hand it
     to the keeper."""
     return lk.BootpFrame(lk.BootpOp.REPLY if op is None else op, xid, yiaddr, chaddr, giaddr, options)
 
@@ -84,8 +84,8 @@ def _dhcp_frame(lk, xid, options, *, yiaddr="100.64.4.7",  # pylint: disable=too
 def _peer_ack(lk, yiaddr, xid=0x22222222, server="100.64.4.1",
               chaddr=CHADDR):
     """A DHCP ACK on our shared chaddr but a DIFFERENT xid -- i.e. the peer's."""
-    return _dhcp_frame(lk, xid, [("message-type", lk.ACK), ("server_id", server),
-                                 ("lease_time", 1800), "end"], yiaddr=yiaddr, chaddr=chaddr)
+    return _dhcp_frame(lk, xid, [(lk.DhcpOptCode.MESSAGE_TYPE, lk.ACK), (lk.DhcpOptCode.SERVER_ID, server),
+                                 (lk.DhcpOptCode.LEASE_TIME, 1800)], yiaddr=yiaddr, chaddr=chaddr)
 
 
 class _FakeCapture:

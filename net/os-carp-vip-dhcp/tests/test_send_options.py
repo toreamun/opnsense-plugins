@@ -26,14 +26,10 @@ def _keeper(lk, **kw):
     return keeper
 
 
-def _wire(options):
-    return [o for o in options if isinstance(o, tuple)]
-
-
 # ---- codec and the request list ----
 
 def test_raw_option_is_sent_as_code_and_bytes(lk):
-    assert lk._encode_dhcp_options([(90, b"\x01\x02"), "end"]) == bytes([90, 2, 1, 2, 255])
+    assert lk._encode_dhcp_options([(90, b"\x01\x02")]) == bytes([90, 2, 1, 2, 255])
 
 
 def test_request_list_puts_the_operators_order_first(lk):
@@ -53,16 +49,16 @@ def test_request_list_drops_duplicates(lk):
 
 def test_requests_carry_the_send_options_and_request_list(lk):
     keeper = _keeper(lk, send_opts=[SAGEM, TOKEN], request_codes=[119, 6])
-    keeper._dhcp.exchange.send(lk.SendMsgType.DISCOVER, [])
-    opts = _wire(keeper.sent[0].options)
+    keeper._dhcp.exchange.send(lk.MsgType.DISCOVER, [])
+    opts = keeper.sent[0].options
     assert SAGEM in opts and TOKEN in opts
-    assert (lk.DhcpOptName.PARAM_REQ_LIST, [119, 6, 1, 3, 51, 54, 58, 59]) in opts
+    assert (lk.DhcpOptCode.PARAM_REQ_LIST, bytes([119, 6, 1, 3, 51, 54, 58, 59])) in opts
 
 
 def test_release_carries_no_send_options(lk):
     keeper = _keeper(lk, send_opts=[TOKEN])
     keeper._dhcp.release("100.64.4.7", "100.64.4.1")
-    assert not [o for o in _wire(keeper.sent[0].options) if isinstance(o[0], int)]
+    assert [code for code, _ in keeper.sent[0].options] == [lk.DhcpOptCode.MESSAGE_TYPE, lk.DhcpOptCode.SERVER_ID]
 
 
 def test_send_options_summary_shows_codes_and_lengths_only(lk):
@@ -76,7 +72,7 @@ def test_send_options_summary_shows_codes_and_lengths_only(lk):
 
 def test_option_problem(lk):
     no_ids = []
-    vendor = [(lk.DhcpOptName.VENDOR_CLASS_ID, "acme")]
+    vendor = [(lk.DhcpOptCode.VENDOR_CLASS_ID, b"acme")]
     assert lk.outbound_option_problem(no_ids, [SAGEM, TOKEN]) is None
     assert "reserved option 53" in lk.outbound_option_problem(no_ids, [(53, b"\x01")])
     assert "twice" in lk.outbound_option_problem(no_ids, [TOKEN, TOKEN])
@@ -97,7 +93,7 @@ def test_release_carries_a_client_id_from_send_options(lk):
     cid = (61, b"\x01\x00\x00\x5e\x00\x01\x08")
     keeper = _keeper(lk, send_opts=[cid])
     keeper._dhcp.release("100.64.4.7", "100.64.4.1")
-    assert (lk.DhcpOptName.CLIENT_ID, cid[1]) in _wire(keeper.sent[0].options)
+    assert (lk.DhcpOptCode.CLIENT_ID, cid[1]) in keeper.sent[0].options
     assert keeper._dhcp.exchange.client_id == cid[1]
 
 

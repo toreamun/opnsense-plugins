@@ -79,7 +79,7 @@ def test_every_reader_of_a_patch_node_name_takes_the_keepers_prefix():
 
     # The status page accepts a marker's node name only in this form.
     php = _read(os.path.join(_MODELS, "VmacEgressRules.php"))
-    assert re.fullmatch(_one(r"preg_match\('/(\^vmac_[^/]+)/'", php), node)
+    assert re.fullmatch(_one(r"'\((vmac_[^/]+)\)\$/D'", php), node)
 
     # vmac.sh and deinstall pick our nodes out of `ngctl list` by the prefix.
     assert _one(r'\$2 ~ /\^([A-Za-z_]+)/', _read(_VMAC_SH)) == prefix

@@ -27,9 +27,9 @@ from keeperconf import (
     read_keeper_records,
     run_file,
 )
-from leasekeeper.constants import DhcpOptCode, DhcpOptName
+from leasekeeper.constants import VLAN_PCP_VALUES
 from leasekeeper.dhcp.codec import outbound_option_problem
-from leasekeeper.dhcp.identity import fmt_client_id, fmt_send_option, identity_options
+from leasekeeper.dhcp.identity import client_id_sent, fmt_client_id, fmt_send_option, identity_options
 from leasekeeper.host.ifparse import CarpRole, carp_roles_by_iface
 from leasekeeper.host.syscmd import ifconfig, sysctl
 from leasekeeper.util import process_exists, read_pid
@@ -76,13 +76,6 @@ def live_pid(path):
     return pid if pid is not None and process_exists(pid) else None
 
 
-def _epoch_and_age(value):
-    """Parse a heartbeat epoch token into (epoch, age): age = now - epoch, or None
-    when the epoch is 0 ('never'). Raises ValueError on a non-integer value."""
-    epoch = int(value)
-    return epoch, (int(time.time()) - epoch if epoch else None)
-
-
 def _int_or_none(value):
     try:
         return int(value)
@@ -90,13 +83,11 @@ def _int_or_none(value):
         return None
 
 
-def _epoch_and_age_or_nones(value):
+def _epoch_and_age(value):
     """(epoch, age) for the nudge=/arpok= tokens; a 0 epoch means 'never yet'
     and a garbled value parses to nothing -- age stays None either way."""
-    try:
-        return _epoch_and_age(value)
-    except ValueError:
-        return None, None
+    epoch = _int_or_none(value)
+    return epoch, (int(time.time()) - epoch if epoch else None)
 
 
 # Heartbeat token dispatch: token -> (result fields, value parser). The parser
@@ -108,8 +99,8 @@ _HEARTBEAT_TOKEN_PARSERS = {
     "t1": (("t1",), lambda v: (_int_or_none(v),)),
     "t2": (("t2",), lambda v: (_int_or_none(v),)),
     "src": (("timing_source",), lambda v: (v,)),
-    "nudge": (("nudge_epoch", "nudge_age"), _epoch_and_age_or_nones),
-    "arpok": (("arp_reply_epoch", "arp_reply_age"), _epoch_and_age_or_nones),
+    "nudge": (("nudge_epoch", "nudge_age"), _epoch_and_age),
+    "arpok": (("arp_reply_epoch", "arp_reply_age"), _epoch_and_age),
     "gw": (("nudge_gateway",), lambda v: (v,)),
     "pcperr": (("vlan_pcp_error",), lambda v: (v,)),
     "cfgerr": (("config_error",), lambda v: (v == "1",)),
@@ -270,10 +261,7 @@ def _client_id_and_send_options(rec):
     id_opts = identity_options(vendor_class, client_id, rec.get("hostname", ""), rec.get("chaddr", ""))
     if outbound_option_problem(id_opts, send_opts) is not None:
         raise ValueError("unusable DHCP options")
-
-    sources = [v for n, v in id_opts if n == DhcpOptName.CLIENT_ID]
-    sources += [v for code, v in send_opts if code == DhcpOptCode.CLIENT_ID]
-    return next(iter(sources), None), send_opts
+    return client_id_sent(id_opts, send_opts), send_opts
 
 
 def lease_policy(rec):
@@ -322,7 +310,7 @@ def vlan_pcp_value(setting):
     and for a value outside 0-7, which the keeper drops. 0 sets none of its own
     either; the GUI shows nothing for None or 0."""
     pcp = _int_or_none(setting)
-    return pcp if pcp in range(8) else None
+    return pcp if pcp in VLAN_PCP_VALUES else None
 
 
 def read_keeper_statuses(carp_roles, descriptions_by_device, keeper_conf=KEEPER_CONF, run_dir=RUN_DIR):

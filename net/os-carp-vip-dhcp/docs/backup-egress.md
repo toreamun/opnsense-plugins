@@ -43,14 +43,6 @@ master is essential, because the default route form (a `/1`-split) is more
 specific than `0/0` and would otherwise beat the master's own default and loop
 its egress back at itself.
 
-## Prerequisites
-
-- `Own default route by CARP role` must be **observe** or **enforce** on this
-  keeper. Backup egress rides the same reconcile loop; in **off** the loop is
-  inert and backup egress does nothing.
-- **observe** logs what it would install/remove without touching the routing
-  table; **enforce** actually installs and removes.
-
 ## Route form
 
 What gets installed on the backup. Two options; the `/1`-split is the default.
@@ -213,5 +205,4 @@ a route-map that permits only exact `0.0.0.0/0`, which filters out anything that
 is not exactly `0/0` (a `/1` and any specific prefix are dropped). The plugin
 does not read or manage your FRR configuration, so keeping that exact-match
 route-map in place is an operator responsibility, the same guardrail the
-default-route feature relies on. This is also why `0.0.0.0/0` is rejected as a
-specific-prefix entry: it would both leak and fight enforce.
+default-route feature relies on.

@@ -277,7 +277,7 @@ class CarpVipDhcp extends BaseModel
         list($vips, $interfaces) = self::vipsAndInterfaces();
         return array_map(
             fn($error) => new Message($error[1], $error[0]),
-            VmacEgressRules::errors(self::keepersForVmacRules($this), $vips, $interfaces)
+            VmacEgressRules::errors($this->keepersForVmacRules(), $vips, $interfaces)
         );
     }
 
@@ -290,10 +290,10 @@ class CarpVipDhcp extends BaseModel
      *     ref: string, vmacEgress: bool, enabled: bool, carpVip: string, chaddrOverride: string, changed: list<string>
      * }>
      */
-    private static function keepersForVmacRules(self $model): array
+    private function keepersForVmacRules(): array
     {
         $keepers = [];
-        foreach ($model->keepers->keeper->iterateItems() as $keeper) {
+        foreach ($this->keepers->keeper->iterateItems() as $keeper) {
             $changed = [];
             foreach (['enabled', 'carpVip', 'chaddrOverride', 'vmacEgress'] as $name) {
                 if ($keeper->$name->isFieldChanged()) {

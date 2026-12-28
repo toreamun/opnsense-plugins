@@ -1,5 +1,6 @@
 """The lease's prefix and gateway against the configured ones (issue #122)."""
 # pylint: disable=protected-access, missing-function-docstring
+import configparser
 import os
 import time
 
@@ -193,9 +194,9 @@ def test_host_vip_gateway_still_moves_without_touching_the_prefix(lk, tmp_path):
 
 def _peer_ack_net(lk, yiaddr, mask, router, server="100.64.4.1"):
     """A peer ACK (different xid) on our chaddr that carries a mask and a router."""
-    return _dhcp_frame(lk, 0x22222222, [("message-type", lk.ACK), ("server_id", server),
-                                        ("lease_time", 1800), ("subnet_mask", mask),
-                                        ("router", router), "end"], yiaddr=yiaddr)
+    return _dhcp_frame(lk, 0x22222222, [(lk.DhcpOptCode.MESSAGE_TYPE, lk.ACK), (lk.DhcpOptCode.SERVER_ID, server),
+                                        (lk.DhcpOptCode.LEASE_TIME, 1800), (lk.DhcpOptCode.SUBNET_MASK, mask),
+                                        (lk.DhcpOptCode.ROUTER, router)], yiaddr=yiaddr)
 
 
 def _dispatch_keeper(lk, tmp_path, fail=False):
@@ -399,19 +400,7 @@ def test_follow_update_action_arity():
     raises "Parameter mismatch" when more args than %s tokens are passed, so a
     narrower template would silently break every cross-subnet follow via
     configctl (a boundary the direct-call tests above never cross)."""
-    conf = os.path.join(
-        os.path.dirname(__file__), "..", "src", "opnsense", "service",
-        "conf", "actions.d", "actions_carpvipdhcp.conf")
-    params = None
-    in_section = False
-    with open(conf, encoding="utf-8") as fh:
-        for raw in fh:
-            line = raw.strip()
-            if line.startswith("[") and line.endswith("]"):
-                in_section = line == "[follow_update]"
-            elif in_section and line.startswith("parameters:"):
-                params = line.split(":", 1)[1]
-                break
-
-    assert params is not None, "[follow_update] action or its parameters line is missing"
-    assert params.count("%s") >= 5, "follow_update template narrower than the daemon's 5-arg call"
+    actions = configparser.ConfigParser(interpolation=None)
+    assert actions.read(os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "service",
+                                     "conf", "actions.d", "actions_carpvipdhcp.conf"))
+    assert actions["follow_update"]["parameters"].count("%s") >= 5

@@ -195,5 +195,7 @@ check(VmacEgressRules::unremovedNodes([$p . 'vtnet0', $p . 'vmac_<b>x</b>', $p .
 check(VmacEgressRules::unremovedNodes([$p . 'vmac_' . str_repeat('a', 27)]) === [], 'a name longer than netgraph allows is ignored');
 check(VmacEgressRules::unremovedNodes([$p . 'vmac_wan-a0']) === ['vmac_wan-a0'], 'an interface name may hold a hyphen');
 check(VmacEgressRules::unremovedNodes(['/var/run/carpvipdhcp-vmac.LEFT.vmac_vtnet0', '/var/run/carpvipdhcp-xxxx.left.vmac_vtnet0']) === [], 'another prefix of the same length is not a marker');
+check(VmacEgressRules::unremovedNodes(['/var/run/carpvipdhcp-vmacXleftXvmac_vtnet0']) === [], 'the dots of the prefix are dots');
+check(VmacEgressRules::unremovedNodes([$p . "vmac_vtnet0\n"]) === [], 'a name that ends in a newline is ignored');
 
 finish();

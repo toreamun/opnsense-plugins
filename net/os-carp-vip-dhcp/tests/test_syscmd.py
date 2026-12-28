@@ -88,7 +88,7 @@ def test_run_arms_timeout_and_captures_text(monkeypatch):
     monkeypatch.setattr(syscmd.subprocess, "run", capture)
     syscmd.run(["/sbin/route", "-n", "get", "default"])
     assert seen["cmd"] == ["/sbin/route", "-n", "get", "default"]
-    assert seen["kw"]["timeout"] == syscmd.COMMAND_TIMEOUT
+    assert seen["kw"]["timeout"] == syscmd.COMMAND_TIMEOUT == 5
     assert seen["kw"]["capture_output"] is True
     assert seen["kw"]["text"] is True
     assert seen["kw"]["check"] is False
@@ -195,6 +195,36 @@ def test_a_reading_operation_parses_a_success_and_reads_any_failure_as_none(monk
     assert seen == [(argv, False)] * 3   # not quiet: syscmd.run logs a launch failure
 
 
+@pytest.mark.parametrize("call, argv, quiet, stdin", [
+    (lambda: syscmd.ifconfig("vtnet0"), ["/sbin/ifconfig", "vtnet0"], True, None),
+    (lambda: syscmd.sysctl("net.inet.carp.demotion"), ["/sbin/sysctl", "-n", "net.inet.carp.demotion"], True, None),
+    (lambda: syscmd.kldstat_module("ng_patch"), ["/sbin/kldstat", "-q", "-m", "ng_patch"], True, None),
+    (lambda: syscmd.kldload_module("ng_patch"), ["/sbin/kldload", "-n", "ng_patch"], True, None),
+    (lambda: syscmd.ngctl("show", "vtnet0:"), ["/usr/sbin/ngctl", "show", "vtnet0:"], True, None),
+    (lambda: syscmd.ngctl("-f", "-", stdin="mkpeer\n"), ["/usr/sbin/ngctl", "-f", "-"], True, "mkpeer\n"),
+    (lambda: syscmd.route_command("add", "default", "192.0.2.1"),
+     ["/sbin/route", "-n", "add", "-inet", "default", "192.0.2.1"], False, None),
+    (lambda: syscmd.route_command("change", "default", "192.0.2.1"),
+     ["/sbin/route", "-n", "change", "-inet", "default", "192.0.2.1"], False, None),
+    (lambda: syscmd.route_command("delete", "0.0.0.0/1"),
+     ["/sbin/route", "-n", "delete", "-inet", "0.0.0.0/1"], False, None),
+])
+def test_the_command_line_of_each_operation(monkeypatch, call, argv, quiet, stdin):
+    # Quiet: the operations with their own words for a command that cannot run.
+    seen = []
+    monkeypatch.setattr(syscmd, "run", lambda cmd, quiet=False, stdin=None: seen.append((cmd, quiet, stdin)) or _cp())
+    call()
+    assert seen == [(argv, quiet, stdin)]
+
+
+def test_the_command_line_of_a_follow(monkeypatch):
+    seen = []
+    monkeypatch.setattr(syscmd, "spawn", seen.append)
+    syscmd.configctl_follow_update("192.0.2.7", "192.0.2.9", ["-", "192.0.2.1", "24"])
+    assert seen == [["/usr/local/sbin/configctl", "-d", "carpvipdhcp", "follow_update",
+                     "192.0.2.7", "192.0.2.9", "-", "192.0.2.1", "24"]]
+
+
 def test_program_paths_are_written_only_in_syscmd():
     # The programs the plugin runs are named once, in syscmd (IFCONFIG, ROUTE, ...):
     # a path written anywhere else is a second copy that can drift.
@@ -272,8 +302,8 @@ _PROCESS_STARTERS = re.compile(
 
 
 def test_only_syscmd_starts_processes():
-    # Every command goes through syscmd, where the tests' recorder and real-command
-    # guard sit: a module that starts a process itself would bypass both.
+    # Every command goes through syscmd, where the tests' real-command guard sits: a
+    # module that starts a process itself would bypass it.
     found = [f"{path.relative_to(_SRC)}:{n}: {line.strip()}" for path in sorted(_SRC.rglob("*.py"))
              if path.name != "syscmd.py"
              for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
@@ -287,3 +317,11 @@ def test_the_process_starter_rule_sees_what_it_should():
                 "os.posix_spawn(p, a, e)"]
     others = ["os.getpid()", "subprocess_like = 1", "from os import path", "import os, re"]
     assert [line for line in starters + others if _PROCESS_STARTERS.search(line)] == starters
+
+
+def test_a_route_command_that_fails_is_noted_in_the_debug_log(monkeypatch, caplog):
+    failed = subprocess.CompletedProcess([], 1, stdout="", stderr="route: not in table\n")
+    monkeypatch.setattr(syscmd, "run", lambda cmd: failed)
+    with caplog.at_level("DEBUG", logger="lease-keeper"):
+        assert syscmd.route_command("delete", "default") is failed
+    assert caplog.messages == ["route delete default exit 1: route: not in table"]

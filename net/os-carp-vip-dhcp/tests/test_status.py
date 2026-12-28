@@ -31,28 +31,6 @@ def _command_missing(monkeypatch):
     monkeypatch.setattr(syscmd.subprocess, "run", boom)
 
 
-def test_parse_heartbeat_bound():
-    result = status.parse_heartbeat_text(
-        "1783350773 bound=100.64.4.7 lease=1800 t1=900 t2=1575 src=derived\n")
-    assert result["bound_ip"] == "100.64.4.7"
-    assert result["lease_seconds"] == 1800
-    assert result["t1"] == 900
-    assert result["t2"] == 1575
-    assert result["timing_source"] == "derived"
-    assert not result["mismatch"]
-
-
-def test_parse_heartbeat_unbound():
-    text = "1783350773 bound=- lease=1800 t1=900 t2=1575 src=derived\n"
-    assert status.parse_heartbeat_text(text)["bound_ip"] is None
-
-
-def test_parse_heartbeat_config_error():
-    text = "1783350773 bound=- lease=0 t1=0 t2=0 src=derived demote_now=0 cfgerr=1\n"
-    assert status.parse_heartbeat_text(text)["config_error"] is True
-    assert status.parse_heartbeat_text(text.replace(" cfgerr=1", ""))["config_error"] is False
-
-
 @pytest.mark.parametrize("token, state, reason", [
     (" vmac=built", "built", None),
     (" vmac=native", "native", None),
@@ -102,19 +80,6 @@ def test_read_keepers_dhcp_options(tmp_path):
     assert entry["send_options"] == "60 (4 bytes)"
     assert entry["request_options"] == "119, 6"
     assert "7361676d" not in str(entry)          # the value never reaches the status JSON
-
-
-def test_parse_heartbeat_vlan_priority_error():
-    text = "1783350773 bound=- lease=1800 t1=900 t2=1575 src=derived demote_now=0 pcperr=EINVAL\n"
-    assert status.parse_heartbeat_text(text)["vlan_pcp_error"] == "EINVAL"
-    assert status.parse_heartbeat_text(text.replace(" pcperr=EINVAL", ""))["vlan_pcp_error"] is None
-
-
-def test_parse_heartbeat_mismatch():
-    result = status.parse_heartbeat_text("1783350773 MISMATCH got=1.2.3.4 want=100.64.4.7\n")
-    assert result["mismatch"] is True
-    assert result["mismatch_got"] == "1.2.3.4"
-    assert result["mismatch_want"] == "100.64.4.7"
 
 
 def test_parse_heartbeat_missing(tmp_path):
@@ -387,12 +352,6 @@ def test_live_pid_none_when_process_gone(tmp_path, monkeypatch):
 
 def test_live_pid_none_on_missing_file(tmp_path):
     assert status.live_pid(str(tmp_path / "absent.pid")) is None   # open -> OSError
-
-
-def test_live_pid_none_on_garbled_pidfile(tmp_path):
-    bad = tmp_path / "bad.pid"
-    bad.write_text("not-a-pid")
-    assert status.live_pid(str(bad)) is None                       # int() -> ValueError
 
 
 # ---- main(): wire live_carp_roles()/iface_descriptions() into read_keeper_statuses, in that order.

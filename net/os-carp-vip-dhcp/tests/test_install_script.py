@@ -50,7 +50,7 @@ def _install(tmp_path, python, *args):
     fetched = tmp_path / "fetched"
     stand_ins = {
         "id": "echo 0",
-        "fetch": f"touch {shlex.quote(str(fetched))}; exit 1",
+        "fetch": f'echo "$@" >> {shlex.quote(str(fetched))}; case "$*" in *SHA256SUMS*) exit 1 ;; *) : > "$2" ;; esac',
         # The script's own expression, on an interpreter that says it is `python`.
         "python3": f"""exec {shlex.quote(sys.executable)} -c 'import sys
 sys.version_info = {python!r}
@@ -88,6 +88,23 @@ def test_an_older_release_can_be_pinned_on_an_older_python(tmp_path):
 
     assert "requires OPNsense" not in res.stderr
     assert fetched
+
+
+@pytest.mark.parametrize("tag", ["v1.21.0/../../x", "v1 2", "v1;id", "v1?x"])
+def test_a_tag_that_is_not_one_stops_before_anything_is_fetched(tmp_path, tag):
+    res, fetched = _install(tmp_path, _target(), "os-carp-vip-dhcp", tag)
+    assert res.returncode == 1
+    assert "invalid release tag" in res.stderr
+    assert not fetched
+
+
+@pytest.mark.parametrize("args, where", [
+    ((), "releases/latest/download/"),
+    (("os-carp-vip-dhcp", "v1.19.3"), "releases/download/v1.19.3/"),
+])
+def test_the_release_is_fetched_from_its_own_address(tmp_path, args, where):
+    _install(tmp_path, (*_target(), 0), *args)
+    assert f"/{where}SHA256SUMS" in (tmp_path / "fetched").read_text(encoding="utf-8")
 
 
 def test_the_package_is_marked_for_any_freebsd_version():

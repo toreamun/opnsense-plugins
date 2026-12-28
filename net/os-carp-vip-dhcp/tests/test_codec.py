@@ -6,6 +6,7 @@ Tests reach into private helpers by design, and use comments over
 per-test docstrings."""
 # pylint: disable=protected-access, missing-function-docstring
 import struct
+import types
 
 import pytest
 from conftest import CHADDR, CHADDR_STR
@@ -17,7 +18,7 @@ def _bootp_reply(lk, *, op=2, xid=0x1234, yiaddr="100.64.4.7", giaddr="0.0.0.0",
                  chaddr=CHADDR, options=b"", cookie=None):
     """A raw BOOTP reply payload: fixed header + magic cookie + options."""
     hdr = struct.pack("!4BIHH", op, 1, 6, 0, xid, 0, 0)
-    hdr += lk._ip4_bytes("0.0.0.0") + lk._ip4_bytes(yiaddr) + lk._ip4_bytes("0.0.0.0") + lk._ip4_bytes(giaddr)
+    hdr += lk.ip4_bytes("0.0.0.0") + lk.ip4_bytes(yiaddr) + lk.ip4_bytes("0.0.0.0") + lk.ip4_bytes(giaddr)
     hdr += chaddr.ljust(16, b"\x00") + b"\x00" * 192
     return hdr + (lk.DHCP_MAGIC_COOKIE if cookie is None else cookie) + bytes(options)
 
@@ -35,38 +36,26 @@ def _ack_options(lk):
 
 # ---- outbound: golden bytes ----
 
-def test_encode_dhcp_options_golden(lk):
-    raw = lk._encode_dhcp_options([
-        ("message-type", "discover"),
-        ("param_req_list", [1, 3, 51, 54, 58, 59]),
-        ("requested_addr", "100.64.4.7"),
-        "end",
-    ])
-    assert raw == bytes([53, 1, 1,
-                         55, 6, 1, 3, 51, 54, 58, 59,
-                         50, 4, 100, 64, 4, 7,
-                         255])
+def test_the_options_of_a_request_golden(lk):
+    options = lk.build_outbound_options(
+        lk.MsgType.REQUEST, [(lk.DhcpOptCode.SERVER_ID, "100.64.4.1"), (lk.DhcpOptCode.REQUESTED_ADDR, "100.64.4.7")],
+        lk.identity_options("acme", "abc", "fw1", CHADDR_STR), [(90, b"\x01\x02")], [1, 3, 51])
+    assert lk._encode_dhcp_options(options) == bytes([
+        53, 1, 3, 55, 3, 1, 3, 51, 60, 4, *b"acme", 61, 3, *b"abc", 12, 3, *b"fw1",
+        90, 2, 1, 2, 54, 4, 100, 64, 4, 1, 50, 4, 100, 64, 4, 7, 255])
 
 
-def test_encode_dhcp_options_drops_none_values(lk):
-    # A broadcast RELEASE carries no server-id: the None option vanishes
-    # instead of encoding garbage, and end is still appended exactly once.
-    raw = lk._encode_dhcp_options([("message-type", "release"), ("server_id", None), "end"])
-    assert raw == bytes([53, 1, 7, 255])
-
-
-def test_encode_dhcp_options_identity_options(lk):
-    raw = lk._encode_dhcp_options([
-        ("hostname", "fw1"),
-        ("vendor_class_id", "acme"),
-        ("client_id", b"\x01abc"),      # arrives pre-encoded from the CLI
-    ])
-    assert raw == bytes([12, 3]) + b"fw1" + bytes([60, 4]) + b"acme" + bytes([61, 4]) + b"\x01abc" + bytes([255])
+def test_a_broadcast_release_carries_no_server_id(lk):
+    sent = []
+    exchange = lk.Exchange(types.SimpleNamespace(send_dhcp=sent.append), CHADDR_STR, CHADDR_STR,
+                           lk.ClientOptions(()), is_stopping=lambda: False)
+    exchange.send_release("100.64.4.7", None)
+    assert lk._encode_dhcp_options(sent[0].options) == bytes([53, 1, 7, 255])
 
 
 def test_encode_bootp_request_layout(lk):
     payload = lk.encode_bootp_request(CHADDR, 0x11223344, "0.0.0.0", lk.BROADCAST_FLAG,
-                                      [("message-type", "discover"), "end"])
+                                      [(lk.DhcpOptCode.MESSAGE_TYPE, b"\x01")])
     assert len(payload) == lk.BOOTP_MIN_MSG_LEN          # padded to the RFC 1542 minimum
     assert payload[0] == 1 and payload[1] == 1 and payload[2] == 6   # BOOTREQUEST, Ethernet, hlen 6
     assert payload[4:8] == b"\x11\x22\x33\x44"           # xid, network order
@@ -124,16 +113,16 @@ def test_encode_ether_golden(lk):
 
 def test_decode_dhcp_options_typical_ack(lk):
     opts = dict(lk._decode_dhcp_options(_ack_options(lk)))
-    assert opts["message-type"] == lk.ACK
-    assert opts["server_id"] == "100.64.4.1" and opts["router"] == "100.64.4.1"
-    assert opts["lease_time"] == 1800 and opts["subnet_mask"] == "255.255.255.0"
+    assert opts[lk.DhcpOptCode.MESSAGE_TYPE] == lk.ACK
+    assert opts[lk.DhcpOptCode.SERVER_ID] == "100.64.4.1" and opts[lk.DhcpOptCode.ROUTER] == "100.64.4.1"
+    assert opts[lk.DhcpOptCode.LEASE_TIME] == 1800 and opts[lk.DhcpOptCode.SUBNET_MASK] == "255.255.255.0"
 
 
 def test_decode_dhcp_options_pad_end_and_unknown(lk):
     # pads are stepped over, unknown options (here 42) are skipped unread,
     # and nothing after the end option is parsed.
     data = bytes([0, 0, 42, 2, 9, 9, 53, 1, 5, 255, 54, 4, 1, 2, 3, 4])
-    assert lk._decode_dhcp_options(data) == [("message-type", 5)]
+    assert lk._decode_dhcp_options(data) == [(lk.DhcpOptCode.MESSAGE_TYPE, 5)]
 
 
 def test_decode_dhcp_options_truncations_never_raise(lk):
@@ -142,13 +131,13 @@ def test_decode_dhcp_options_truncations_never_raise(lk):
     assert lk._decode_dhcp_options(bytes([53, 4, 5])) == []          # value truncated
 
     # a malformed value inside a known option is skipped; the walk continues
-    assert lk._decode_dhcp_options(bytes([51, 2, 1, 2, 53, 1, 5])) == [("message-type", 5)]
+    assert lk._decode_dhcp_options(bytes([51, 2, 1, 2, 53, 1, 5])) == [(lk.DhcpOptCode.MESSAGE_TYPE, 5)]
     assert lk._decode_dhcp_options(bytes([53, 0])) == []             # empty message-type
 
 
 def test_decode_dhcp_options_message_stays_bytes(lk):
     # option 56 arrives as bytes; sanitize_message does the decoding later.
-    assert lk._decode_dhcp_options(bytes([56, 4]) + b"nope") == [("message", b"nope")]
+    assert lk._decode_dhcp_options(bytes([56, 4]) + b"nope") == [(lk.DhcpOptCode.MESSAGE, b"nope")]
 
 
 def test_decode_arp(lk):
@@ -188,7 +177,7 @@ def test_decode_ipv4_bootp_bounds_by_udp_length(lk):
     dgram[ihl + 4:ihl + 6] = (8 + len(payload)).to_bytes(2, "big")
 
     frame = lk.decode_ipv4_bootp(bytes(dgram))
-    assert dict(frame.options) == {"message-type": 5}           # the trailing option is excluded
+    assert dict(frame.options) == {lk.DhcpOptCode.MESSAGE_TYPE: 5}           # the trailing option is excluded
     assert true_udp_len == 8 + len(payload)
 
 
@@ -206,7 +195,7 @@ def test_decode_ipv4_bootp_trims_link_padding(lk):
     payload = _bootp_reply(lk, options=bytes([53, 1, 5, 255]))
     dgram = lk.encode_ipv4_udp("100.64.4.1", "255.255.255.255", 67, 68, payload)
     frame = lk.decode_ipv4_bootp(dgram + b"\x35\x01\x06" * 4)   # padding that mimics option bytes
-    assert dict(frame.options)["message-type"] == 5
+    assert dict(frame.options)[lk.DhcpOptCode.MESSAGE_TYPE] == 5
 
 
 def test_decode_ipv4_bootp_rejects_malformed(lk):
@@ -335,6 +324,17 @@ def test_bpf_dispatch_drops_rejected_tags_quietly(lk, caplog):
     assert not [r for r in caplog.records if "decode error" in r.getMessage()]
 
 
+def test_a_frame_handler_that_fails_does_not_end_the_capture_thread(lk, caplog):
+    def broken(_frame):
+        raise RuntimeError("handler bug")
+    cap = lk.BpfCapture("eth0", False, broken, broken)
+    with caplog.at_level("WARNING", logger="lease-keeper"):
+        cap._dispatch(_dhcp_reply_frame(lk))
+        cap._dispatch(_arp_reply_frame(lk))
+    assert [r.getMessage() for r in caplog.records] == ["frame handler error -- dropping this frame"] * 2
+    assert all("handler bug" in str(r.exc_info[1]) for r in caplog.records)
+
+
 def test_bpf_send_dhcp_round_trips(lk):
     # What send_dhcp writes must decode back through our own defensive parser:
     # broadcast Ethernet/IP framing, the right ports, and the option list intact.
@@ -342,7 +342,7 @@ def test_bpf_send_dhcp_round_trips(lk):
     cap.send_dhcp(lk.OutboundDhcpMessage(
         eth_src="00:00:5e:00:01:fe", ip_src="0.0.0.0", ip_dst="255.255.255.255",
         chaddr=CHADDR, xid=0xABCD, ciaddr="0.0.0.0", flags=lk.BROADCAST_FLAG,
-        options=[("message-type", "discover"), ("requested_addr", "100.64.4.7"), "end"]))
+        options=[(lk.DhcpOptCode.MESSAGE_TYPE, b"\x01"), (lk.DhcpOptCode.REQUESTED_ADDR, bytes([100, 64, 4, 7]))]))
 
     frame = frames["sent"][0]
     assert frame[:6] == b"\xff" * 6 and frame[6:12] == CHADDR
@@ -459,11 +459,11 @@ def test_a_short_lease_time_option_is_read_as_absent(lk):
     # guard: passes today, as dhclient (dhclient.c:806-810): the ACK is used without it.
     for length in (1, 2, 3):
         raw = bytes([53, 1, 5, 51, length]) + b"\x00\x01\x51"[:length] + bytes([255])
-        names = [n for n, _ in lk._decode_dhcp_options(raw)]
-        assert lk.DhcpOptName.LEASE_TIME not in names and lk.DhcpOptName.MESSAGE_TYPE in names
+        codes = [code for code, _ in lk._decode_dhcp_options(raw)]
+        assert lk.DhcpOptCode.LEASE_TIME not in codes and lk.DhcpOptCode.MESSAGE_TYPE in codes
 
 
 def test_a_long_lease_time_option_is_read_by_its_first_four_bytes(lk):
     # guard: passes today.
     raw = bytes([53, 1, 5, 51, 5, 0, 0, 1, 0x2C, 9, 255])
-    assert (lk.DhcpOptName.LEASE_TIME, 300) in lk._decode_dhcp_options(raw)
+    assert (lk.DhcpOptCode.LEASE_TIME, 300) in lk._decode_dhcp_options(raw)

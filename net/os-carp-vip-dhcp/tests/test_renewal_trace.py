@@ -41,6 +41,7 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
 
     def __init__(self, lk, monkeypatch, *, lease=600, answers=None,  # pylint: disable=too-many-arguments
                  on_sleep=None, on_tick=None, on_role_tick=None):
+        self._lk = lk
         self.k, self.clock = _clock_keeper(lk, monkeypatch, lease=lease)
         self.trace, self._xids, self._ticks, self.phase = [], {}, 0, "T1 wait"
         self._answers = {phase: list(replies) for phase, replies in (answers or {}).items()}
@@ -110,9 +111,9 @@ class _Pass:  # pylint: disable=too-many-instance-attributes
         return rx
 
     def _send(self, msg):
-        mtype = msg.options[0][1]
+        mtype = self._lk.MsgType(msg.options[0][1][0])
         n = self._xids.setdefault(msg.xid, len(self._xids) + 1)
-        self.record(f"send {getattr(mtype, 'name', mtype)} ciaddr={msg.ciaddr} dst={msg.ip_dst} "
+        self.record(f"send {mtype.name} ciaddr={msg.ciaddr} dst={msg.ip_dst} "
                     f"flags={msg.flags:#06x} secs={msg.secs} exchange={n}")
 
     def run(self, prepare=None):

@@ -255,15 +255,11 @@ class VmacEgressRules
      */
     public static function unremovedNodes(array $paths): array
     {
+        $marker = '/^' . preg_quote(self::UNREMOVED_MARKER_PREFIX, '/') . '(vmac_[A-Za-z0-9_-]{1,26})$/D';
         $nodes = [];
         foreach ($paths as $path) {
-            $name = basename((string)$path);
-            if (strncmp($name, self::UNREMOVED_MARKER_PREFIX, strlen(self::UNREMOVED_MARKER_PREFIX)) !== 0) {
-                continue;
-            }
-            $node = substr($name, strlen(self::UNREMOVED_MARKER_PREFIX));
-            if (preg_match('/^vmac_[A-Za-z0-9_-]{1,26}$/', $node)) {
-                $nodes[$node] = true;
+            if (preg_match($marker, basename((string)$path), $match)) {
+                $nodes[$match[1]] = true;
             }
         }
         $nodes = array_keys($nodes);

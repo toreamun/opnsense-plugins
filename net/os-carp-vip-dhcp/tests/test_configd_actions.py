@@ -11,7 +11,7 @@ import pytest
 
 _OPNSENSE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "opnsense")
 _ACTIONS = os.path.join(_OPNSENSE, "service", "conf", "actions.d", "actions_carpvipdhcp.conf")
-_ONLY_READS = {"status", "diag", "log", "version"}
+_ONLY_READS = {"status", "diag", "log"}
 _DAEMON_ONLY = {"follow_update"}
 
 

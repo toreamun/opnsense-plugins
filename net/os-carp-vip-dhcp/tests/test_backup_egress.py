@@ -495,21 +495,23 @@ def test_backup_egress_own_check_transient_defers_then_recovers(lk, monkeypatch,
     assert fake.routes.get("0.0.0.0/1") == BE_GW         # not permanently disabled
 
 
-def test_backup_egress_removed_at_shutdown(lk, monkeypatch):
+def test_backup_egress_removed_at_shutdown(lk, monkeypatch, caplog):
     # the shutdown boundary (withdraw_unless_master) cleans the backup-egress set so no
     # orphan /1 loops if this node later becomes master with no reconciler running.
     default, backup, fake = _pair(lk, monkeypatch, "enforce", backup_egress=_becfg(gateway=BE_GW))
     fake.routes["0.0.0.0/1"] = fake.routes["128.0.0.0/1"] = BE_GW
     lk.withdraw_unless_master(default, backup, lambda: False)   # shutdown as backup
     assert "0.0.0.0/1" not in fake.routes and "128.0.0.0/1" not in fake.routes
+    assert "could not clean up" not in caplog.text
 
 
-def test_backup_egress_shutdown_unconfirmed_removal_warns(lk, monkeypatch, caplog):
+@pytest.mark.parametrize("mode, warned", [("enforce", True), ("observe", False)])   # observe installed nothing
+def test_backup_egress_shutdown_unconfirmed_removal_warns(lk, monkeypatch, caplog, mode, warned):
     # at shutdown there is no next tick to retry; an unconfirmable removal (unreadable
     # table) must warn loudly rather than silently leave a possible orphan /1 that loops.
-    default, backup, fake = _pair(lk, monkeypatch, "enforce", backup_egress=_becfg(gateway=BE_GW),
+    default, backup, fake = _pair(lk, monkeypatch, mode, backup_egress=_becfg(gateway=BE_GW),
                                   netstat_fails=True)
     fake.routes["0.0.0.0/1"] = BE_GW
     with caplog.at_level("WARNING", logger="lease-keeper"):
         lk.withdraw_unless_master(default, backup, lambda: False)
-    assert any("could not clean up at shutdown" in r.getMessage() for r in caplog.records)
+    assert any("could not clean up at shutdown" in r.getMessage() for r in caplog.records) is warned

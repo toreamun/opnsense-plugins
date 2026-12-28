@@ -34,11 +34,11 @@ class StatusController extends \OPNsense\Base\IndexController
      */
     public function indexAction()
     {
-        // Installed plugin version, resolved once per page load (not per status
-        // poll), so an operator can confirm an upgrade took and spot HA version
-        // skew by comparing each node's Status page.
-        $version = trim((string)(new \OPNsense\Core\Backend())->configdRun('carpvipdhcp version'));
-        $this->view->pluginVersion = $version !== '' ? $version : gettext('unknown');
+        // The installed plugin version, from the file that every plugin package brings, so an
+        // operator can confirm an upgrade took and spot HA version skew by comparing each
+        // node's Status page.
+        $about = json_decode((string)@file_get_contents('/usr/local/opnsense/version/carp-vip-dhcp'), true);
+        $this->view->pluginVersion = ($about['product_version'] ?? '') ?: gettext('unknown');
         $this->view->pick('OPNsense/CarpVipDhcp/status');
     }
 }

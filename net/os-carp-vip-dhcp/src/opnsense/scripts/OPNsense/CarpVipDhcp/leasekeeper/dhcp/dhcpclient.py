@@ -27,9 +27,9 @@ from ..constants import (
     RENEW_UNICAST_ATTEMPTS,
     REPLY_LOG_INTERVAL,
     SEND_RETRY_DELAY,
-    DhcpOptName,
+    DhcpOptCode,
+    MsgType,
     Phase,
-    SendMsgType,
 )
 from ..util import RateLimit, is_bug, jittered, mask_to_bits, plausible_host_ipv4
 from .exchange import ClientOptions, Exchange, UnicastRoute
@@ -320,14 +320,14 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     def _discover(self, request_ip, held=None):
         """SELECTING: broadcast DISCOVER until a server OFFERs. Returns the OFFER, or None
         on NAK/timeout/stop."""
-        extra = [(DhcpOptName.REQUESTED_ADDR, request_ip)] if request_ip else []
+        addresses = [(DhcpOptCode.REQUESTED_ADDR, request_ip)] if request_ip else []
         tally = self.renewal_round if held else self.acquire_round
         for attempt in self._selecting_attempts(held):
             if self._must_end_exchange(Phase.DORA):
                 return None
             self.exchange.drop_replies()
             try:
-                self.exchange.send(SendMsgType.DISCOVER, extra)
+                self.exchange.send(MsgType.DISCOVER, addresses)
                 tally.discovers += 1
             except Exception as e:  # pylint: disable=broad-exception-caught
                 tally.send_failures += 1
@@ -366,9 +366,9 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             sent_at = time.monotonic() if sent_at is None else sent_at
             try:
                 self.exchange.send(
-                    SendMsgType.REQUEST,
-                    [(DhcpOptName.SERVER_ID, offer.server_id),
-                     (DhcpOptName.REQUESTED_ADDR, offer.yiaddr)],
+                    MsgType.REQUEST,
+                    [(DhcpOptCode.SERVER_ID, offer.server_id),
+                     (DhcpOptCode.REQUESTED_ADDR, offer.yiaddr)],
                 )
                 tally.requests += 1
             except Exception as e:  # pylint: disable=broad-exception-caught
@@ -412,7 +412,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             return False
 
         self.exchange.begin()
-        extra = [(DhcpOptName.REQUESTED_ADDR, request_ip)]
+        addresses = [(DhcpOptCode.REQUESTED_ADDR, request_ip)]
         sent_at = None
         for attempt in range(1, INIT_REBOOT_ATTEMPTS + 1):
             self._ensure_capture()
@@ -421,7 +421,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             self.exchange.drop_replies()
             sent_at = time.monotonic() if sent_at is None else sent_at
             try:
-                self.exchange.send(SendMsgType.REQUEST, extra)
+                self.exchange.send(MsgType.REQUEST, addresses)
                 self.acquire_round.requests += 1
             except Exception as e:  # pylint: disable=broad-exception-caught
                 self.acquire_round.send_failures += 1
@@ -487,8 +487,8 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
             sent_at = time.monotonic() if sent_at is None else sent_at
             route = self._attempt_route(attempt, unicast_route, deadlines)
             try:
-                # RENEW/REBIND carry no extra options -- ciaddr identifies the lease.
-                self.exchange.send(SendMsgType.REQUEST, [], ciaddr=yiaddr, route=route)
+                # RENEW/REBIND name no address in the options -- ciaddr identifies the lease.
+                self.exchange.send(MsgType.REQUEST, [], ciaddr=yiaddr, route=route)
                 self.renewal_round.requests += 1
                 self.renewal_round.unicast_requests += route is not None
             except Exception as e:  # pylint: disable=broad-exception-caught

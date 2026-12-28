@@ -26,7 +26,7 @@ NOW = 1_797_000_000
 def _hb(**kw):
     fields = {"written_at": NOW, "bound_ip": VIP, "lease": 1800, "t1": 900, "t2": 1575, "src": "server",
               "master": True, "demote_now": False, "nudge": (NOW - 10, NOW - 20, "192.0.2.1"),
-              "vlan_pcp_error": "EPERM", "has_config_error": True, "vmac": "refused:hooks-taken"}
+              "vlan_pcp_error": "EPERM", "has_config_error": True, "vip_missing": True, "vmac": "refused:hooks-taken"}
     return Heartbeat(**{**fields, **kw})
 
 
@@ -102,13 +102,14 @@ def test_status_reads_the_line_the_writer_writes():
     assert (got["bound_ip"], got["lease_seconds"], got["t1"], got["t2"], got["timing_source"]) == \
         (VIP, 1800, 900, 1575, "server")
     assert (got["nudge_epoch"], got["arp_reply_epoch"], got["nudge_gateway"]) == (NOW - 10, NOW - 20, "192.0.2.1")
-    assert (got["vlan_pcp_error"], got["config_error"]) == ("EPERM", True)
+    assert (got["vlan_pcp_error"], got["config_error"], got["vip_missing"]) == ("EPERM", True, True)
     assert (got["vmac_state"], got["vmac_reason"]) == ("refused", "hooks-taken")
     assert got["mismatch"] is False
 
-    bare = _hb(bound_ip=None, nudge=None, vlan_pcp_error=None, has_config_error=False, vmac=None)
+    bare = _hb(bound_ip=None, nudge=None, vlan_pcp_error=None, has_config_error=False, vip_missing=False, vmac=None)
     unbound = status.parse_heartbeat_text(heartbeat_line(bare))
     assert unbound["bound_ip"] is None and unbound["config_error"] is False
+    assert unbound["vip_missing"] is False
     assert unbound["vmac_state"] is None and unbound["vlan_pcp_error"] is None
 
     mismatch = status.parse_heartbeat_text(mismatch_line(NOW, "192.0.2.9", VIP))

@@ -54,6 +54,7 @@ class LeaseState(enum.StrEnum):
     STOPPED = "stopped"
     STALLED = "stalled"
     CONFIG_ERROR = "config_error"
+    VIP_MISSING = "vip_missing"
     MISMATCH = "mismatch"
     HELD = "held"
     OTHER_ADDRESS = "other_address"
@@ -104,6 +105,7 @@ _HEARTBEAT_TOKEN_PARSERS = {
     "gw": (("nudge_gateway",), lambda v: (v,)),
     "pcperr": (("vlan_pcp_error",), lambda v: (v,)),
     "cfgerr": (("config_error",), lambda v: (v == "1",)),
+    "novip": (("vip_missing",), lambda v: (v == "1",)),
     # vmac=<state[:reason]>: the source-MAC rewrite, e.g. built, native, refused:hooks-taken.
     "vmac": (("vmac_state", "vmac_reason"), lambda v: (v.partition(":")[0], v.partition(":")[2] or None)),
     "got": (("mismatch_got",), lambda v: (v,)),
@@ -119,7 +121,7 @@ def parse_heartbeat_text(raw):
               "mismatch": False, "mismatch_got": None, "mismatch_want": None,
               "hb_epoch": None, "hb_age": None, "nudge_epoch": None, "nudge_age": None, "nudge_gateway": None,
               "arp_reply_epoch": None, "arp_reply_age": None, "vlan_pcp_error": None,
-              "config_error": False, "vmac_state": None, "vmac_reason": None}
+              "config_error": False, "vip_missing": False, "vmac_state": None, "vmac_reason": None}
     parts = raw.split()
     if not parts:
         return result
@@ -188,14 +190,12 @@ def lease_state(entry):
     keeper's heartbeat is what it said last, not the state now, so those come first."""
     if not entry["running"]:
         return LeaseState.STOPPED
-    if entry["stalled"]:
-        return LeaseState.STALLED
 
-    # A configuration error stops all DHCP, on a backup too: never standby.
-    if entry["config_error"]:
-        return LeaseState.CONFIG_ERROR
-    if entry["mismatch"]:
-        return LeaseState.MISMATCH
+    # Each is a field of the entry too. The first ones are faults on a backup as well, never
+    # standby: a configuration error stops all DHCP, and without its VIP a node cannot take over.
+    for fault in (LeaseState.STALLED, LeaseState.CONFIG_ERROR, LeaseState.VIP_MISSING, LeaseState.MISMATCH):
+        if entry[fault]:
+            return fault
     if entry["bound_ip"]:
         return LeaseState.HELD if entry["bound_ip"] == entry["request"] else LeaseState.OTHER_ADDRESS
 

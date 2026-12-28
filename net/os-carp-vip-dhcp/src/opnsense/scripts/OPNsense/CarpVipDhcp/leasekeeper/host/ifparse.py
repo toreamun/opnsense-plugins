@@ -17,6 +17,9 @@ from enum import StrEnum
 # "149x" / "149-foo" (a bare \b would still accept a trailing non-word char like '-').
 _CARP_LINE = re.compile(r"carp:\s+(\S+)\s+vhid\s+(\d+)(?!\S)")
 
+# An IPv4 address with its vhid: "inet A.B.C.D netmask ... vhid <N>".
+_CARP_ADDRESS = re.compile(r"\binet\s+(\S+)\s[^\n]*\bvhid\s+(\d+)(?!\S)")
+
 # One interface's part of a whole `ifconfig`: its header line and the indented lines under it.
 _IFACE_BLOCK = re.compile(r"^(\S+): flags(.*?)(?=^\S|\Z)", re.MULTILINE | re.DOTALL)
 _STATUS_ACTIVE = "status: active"    # carrier up
@@ -56,6 +59,12 @@ def is_carp_master(ifconfig_text, vhid):
     if ifconfig_text is None:
         return None
     return carp_roles(ifconfig_text).get(str(vhid)) == CarpRole.MASTER
+
+
+def has_carp_vip(ifconfig_text, address, vhid):
+    """Whether `address` is on the interface with `vhid`. The CARP line alone does not say it:
+    another VIP, an IPv6 one say, can share the vhid."""
+    return (address, str(vhid)) in _CARP_ADDRESS.findall(ifconfig_text)
 
 
 def carrier_up(ifconfig_text):

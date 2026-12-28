@@ -41,4 +41,21 @@ check(
 );
 check(KeeperHealth::keepersWithoutCarpVip([keeper('192.0.2.10')], []) === ['192.0.2.10'], 'no VIPs at all');
 
+// What is saved but not applied: keeper.conf is what the keepers run on.
+$vips = [
+    ['mode' => 'carp', 'subnet' => '192.0.2.10', 'vhid' => '7'],
+    ['mode' => 'carp', 'subnet' => '192.0.2.20', 'vhid' => '8'],
+    ['mode' => 'ipalias', 'subnet' => '192.0.2.10', 'vhid' => '9'],
+];
+$record = fn($request, $vhid) => ['request' => $request, 'vhid' => $vhid];
+$unapplied = fn($keepers, $records) => KeeperHealth::unapplied($keepers, $vips, $records);
+$both = [keeper('192.0.2.10'), keeper('192.0.2.20')];
+check($unapplied($both, [$record('192.0.2.10', '7'), $record('192.0.2.20', '8')]) === [], 'all is applied');
+check(
+    $unapplied($both, [$record('192.0.2.10', '6')]) === ['192.0.2.10' => 'vhid', '192.0.2.20' => 'missing'],
+    'one with another VHID, one that does not run'
+);
+check($unapplied([keeper('192.0.2.10', false)], []) === [], 'a disabled keeper need not run');
+check($unapplied([keeper('192.0.2.30')], []) === [], 'one without its VIP is said elsewhere');
+
 finish();

@@ -207,6 +207,7 @@ _LEASE_LOOKS = {
     "stopped": (("not held", "label-default"), ("stopped", "text-danger")),
     "stalled": (("stalled", "label-danger"), ("stalled", "text-danger")),
     "config_error": (("configuration error", "label-danger"), ("configuration error", "text-danger")),
+    "vip_missing": (("VIP missing", "label-danger"), ("VIP missing", "text-danger")),
     "mismatch": (("mismatch: 192.0.2.77", "label-warning"), ("mismatch", "text-danger")),
     "held": (("held", "label-success"), ("held", "text-success")),
     "other_address": (("192.0.2.88", "label-warning"), ("not held", "text-warning")),
@@ -251,7 +252,7 @@ def test_the_page_and_the_widget_leave_the_judgement_to_status_py():
 ])
 def test_a_stalled_keeper_says_nothing_of_the_gateway(stalled, answered, mark):
     record = _judged({"running": True, "request": "192.0.2.10", "bound_ip": "192.0.2.10", "carp_state": "MASTER",
-                      "config_error": False, "mismatch": False, "hb_age": 5,
+                      "config_error": False, "vip_missing": False, "mismatch": False, "hb_age": 5,
                       "arp_nudge_interval": 900, "nudge_age": 700, "arp_reply_age": 700,
                       "arp_confirmed": answered, "stalled": stalled})
     for cell in (_run_page_function("nudgeCell", record), _widget_cell("_gatewayReplyGlyph", record)):

@@ -16,6 +16,8 @@
             <mismatch>mismatch</mismatch>
             <stalled>stalled</stalled>
             <stalledtip>The keeper has written no heartbeat for a long time; its last state is not shown.</stalledtip>
+            <vipmissing>VIP missing</vipmissing>
+            <vipmissingtip>The CARP virtual IP is not on the interface, so this node cannot take over. The Status page says what to do.</vipmissingtip>
             <stopped>stopped</stopped>
             <off>off</off>
             <never>never</never>

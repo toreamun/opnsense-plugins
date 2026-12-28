@@ -72,4 +72,39 @@ final class KeeperHealth
         }
         return $without;
     }
+
+    /**
+     * The enabled keepers whose settings are saved but not applied: keeper.conf, which they run
+     * on, has another VHID than the CARP VIP ('vhid') or no record at all ('missing'). One whose
+     * VIP does not exist is keepersWithoutCarpVip's.
+     *
+     * @param array<array{enabled: bool, carpVip: string}> $keepers
+     * @param array<array<string, string>> $vips the virtualip.vip entries: 'mode', 'subnet', 'vhid'
+     * @param array<array<string, string>> $records the keeper.conf records
+     * @return array<string, 'vhid'|'missing'> by address
+     */
+    public static function unapplied(array $keepers, array $vips, array $records): array
+    {
+        $vhids = [];
+        foreach ($vips as $vip) {
+            if (($vip['mode'] ?? '') === 'carp') {
+                $vhids[$vip['subnet'] ?? ''] = $vip['vhid'] ?? '';   // the last one, as in the template
+            }
+        }
+        $running = array_column($records, 'vhid', 'request');
+
+        $unapplied = [];
+        foreach ($keepers as $keeper) {
+            $address = $keeper['carpVip'];
+            if (!$keeper['enabled'] || !isset($vhids[$address])) {
+                continue;
+            }
+            if (!isset($running[$address])) {
+                $unapplied[$address] = 'missing';
+            } elseif ($running[$address] !== $vhids[$address]) {
+                $unapplied[$address] = 'vhid';
+            }
+        }
+        return $unapplied;
+    }
 }

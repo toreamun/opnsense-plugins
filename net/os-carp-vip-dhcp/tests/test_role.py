@@ -13,6 +13,7 @@ from keeper_helpers import (
     _reply,
     _unanswered_client,
 )
+from leasekeeper.host import carp
 from leasekeeper.host.carp import RoleWatcher
 
 
@@ -304,3 +305,52 @@ def test_a_substituted_role_never_reaches_the_rewrite(lk, monkeypatch, step):
 
     keeper._maintain_step()
     assert order == [("vmac", None)]
+
+
+# ---- a CARP VIP that is not on the interface ----
+
+_WITH_VIP = "vtnet0: flags=8943<UP>\n\tinet 192.0.2.10 vhid 7\n\tcarp: BACKUP vhid 7 advbase 1 advskew 0\n"
+_WITHOUT_VIP = "vtnet0: flags=8943<UP>\n\tinet 192.0.2.77 netmask 0xffffff00\n"
+_ONLY_ITS_VHID = "vtnet0: flags=8943<UP>\n\tinet6 2001:db8::10 prefixlen 64 vhid 7\n\tcarp: MASTER vhid 7\n"
+
+
+def _watch(monkeypatch, caplog, looks, vhid="7"):
+    """[(missing, levels logged)] after each (seconds since the start, ifconfig text)."""
+    clock = [0.0]
+    monkeypatch.setattr(carp.time, "monotonic", lambda: clock[0])
+    watch = carp.CarpVipWatch("vtnet0", "192.0.2.10", vhid)
+    seen = []
+    for clock[0], text in looks:
+        caplog.clear()
+        with caplog.at_level("INFO", logger="lease-keeper"):
+            watch.note(text)
+        seen.append((watch.missing, [r.levelname for r in caplog.records]))
+    return seen
+
+
+def test_a_vip_that_is_gone_is_said_once_and_so_is_its_return(monkeypatch, caplog):
+    # A backup is silent too, so without this nothing tells the two apart.
+    assert _watch(monkeypatch, caplog, [
+        (0, _WITH_VIP), (30, _WITHOUT_VIP), (60, _WITHOUT_VIP), (90, _WITHOUT_VIP), (120, _WITH_VIP),
+    ]) == [(False, []), (False, []), (True, ["WARNING"]), (True, []), (False, ["INFO"])]
+
+
+def test_a_vip_that_is_set_up_again_is_no_fault(monkeypatch, caplog):
+    # OPNsense takes the VIP off and puts it back within a second when the WAN gets an address.
+    looks = [(0, _WITHOUT_VIP), (1, _WITHOUT_VIP), (2, _WITH_VIP), (30, _WITHOUT_VIP), (31, _WITH_VIP)]
+    assert _watch(monkeypatch, caplog, looks) == [(False, [])] * 5
+
+
+def test_another_vip_with_the_same_vhid_is_not_the_vip(monkeypatch, caplog):
+    assert _watch(monkeypatch, caplog, [(0, _ONLY_ITS_VHID), (60, _ONLY_ITS_VHID)])[-1] == (True, ["WARNING"])
+
+
+def test_an_ifconfig_that_fails_says_nothing_of_the_vip(monkeypatch, caplog):
+    looks = [(0, None), (60, None), (90, _WITHOUT_VIP), (120, None), (150, _WITHOUT_VIP)]
+    assert [missing for missing, _ in _watch(monkeypatch, caplog, looks)] == [False, False, False, False, True]
+
+
+def test_another_vhid_on_the_interface_is_not_ours_and_no_vhid_has_no_vip(monkeypatch, caplog):
+    looks = [(0, _WITH_VIP), (60, _WITH_VIP)]
+    assert _watch(monkeypatch, caplog, looks, vhid="8")[-1] == (True, ["WARNING"])
+    assert _watch(monkeypatch, caplog, looks, vhid="")[-1] == (False, [])

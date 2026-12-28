@@ -114,6 +114,11 @@
             text: "{{ lang._('configuration error') }}",
             tip: "{{ lang._('The keeper sends no DHCP until its settings are fixed; its log says why.') }}"
         },
+        'vip_missing': {
+            look: 'label-danger',
+            text: "{{ lang._('VIP missing') }}",
+            tip: "{{ lang._('The CARP virtual IP is not on the interface, so this node cannot take over. Is CARP turned off on it? If the VHID was changed, press Apply on the Settings page; otherwise press Apply under Interfaces: Virtual IPs.') }}"
+        },
         'mismatch': {look: 'label-warning', text: "{{ lang._('mismatch') }}"},
         'held': {look: 'label-success', text: "{{ lang._('held') }}"},
         'other_address': {look: 'label-warning', text: ''},

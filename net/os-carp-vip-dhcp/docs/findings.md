@@ -126,7 +126,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [The demotion counter is global and additive](#the-demotion-counter-is-global-and-additive) | field, bench | settled |
 | [The first node up after a power cut is right to lead](#the-first-node-up-after-a-power-cut-is-right-to-lead) | production, bench | settled |
 | [Losing the SYNC link does not swap the roles](#losing-the-sync-link-does-not-swap-the-roles) | bench | settled |
-| [A changed VHID leaves both keepers passive](#a-changed-vhid-leaves-both-keepers-passive) | source | open |
+| [A changed VHID leaves both keepers passive](#a-changed-vhid-leaves-both-keepers-passive) | bench | settled |
 | [Losing the WAN link acts through the CARP role](#losing-the-wan-link-acts-through-the-carp-role) | bench | settled |
 | [How fast a failover is](#how-fast-a-failover-is) | production | settled |
 | **Routes and gateways** | | |
@@ -897,13 +897,14 @@ and that no address has slipped in. It cannot check that the text is still true.
   that is gone and takes the answer as "not master".
 - **Shows**: "not there" and "backup" are two answers. Neither node renews, and nothing warns. A
   new VHID is also a new MAC, and so, with the default client identifier, a new client to the ISP.
-- **Did**: decided, not built: a clear warning to press Apply. To apply it automatically was
+- **Did**: from 1.22.0 the banner says to press Apply when it has lasted five minutes, also for an
+  enabled keeper that `keeper.conf` does not have. To apply it automatically was
   rejected (it would change the identity unasked, and at different times on the two nodes), and so
   was to treat it as an unknown role (both nodes would send).
-- **Where**: `ifparse.py:is_carp_master`.
-- **Certainty**: read in the code; the banner's own code was run with such a status and said
-  nothing. Not on the bench.
-- **Open**: the warning is not built.
+- **Where**: `KeeperHealth.php:unapplied`, `carp.py:CarpVipWatch`; `test_keeper_health.php`,
+  `test_status_banner.php`.
+- **Certainty**: measured on the bench: the VHID changed without Apply, the VIP taken off, and CARP
+  turned off with OPNsense's own button, which also takes the VIP off.
 
 ### Losing the WAN link acts through the CARP role
 
@@ -1104,7 +1105,9 @@ and that no address has slipped in. It cannot check that the text is still true.
   `interface_carp_configure` skips them while CARP is off, and `rc.newwanip` does not run when
   `configd` is not there to start it. Without the VIP the node cannot be master, and the keeper sends
   no DHCP.
-- **Did**: nothing in the plugin. A bench test had started the DHCP server while CARP was off, and
+- **Did**: from 1.22.0 the keeper logs a VIP that has been off the interface for ten seconds, and the
+  Status page, the widget and the banner say it. Before, the node looked like a healthy backup. The
+  plugin does not put the VIP back. A bench test had started the DHCP server while CARP was off, and
   its keeper never got a lease: it now switches CARP on first. Two others wait until the WAN has its
   address, one of them because it restarts `configd` itself.
 - **Where**: OPNsense's `dhclient-script`, `rc.newwanip` and `interfaces.inc`.

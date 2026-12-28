@@ -1095,15 +1095,17 @@ and that no address has slipped in. It cannot check that the text is still true.
   in the same moment as the WAN got its address, was back after 0.8 seconds on 26.1 and 0.6 on 26.7,
   and the node was master again after four. On 26.7, with CARP switched off
   (`net.inet.carp.allow=0`), it went away in the same way and did not come back when CARP was switched
-  on again 47 seconds later.
+  on again 47 seconds later. On 28 December, on 26.7 with no keeper at all, it did not come back either
+  when `configd` was down as the address came: it was still gone a minute after `configd` had started.
 - **Shows**: OPNsense's `dhclient-script` sets the address with `ifconfig <if> inet <address>`,
   without `alias`. That replaces the first address on the interface, which is the VIP when the WAN
   has none of its own. `rc.newwanip` then sets the virtual IPs up again, but
-  `interface_carp_configure` skips them while CARP is off. Without the VIP the node cannot be master,
-  and the keeper sends no DHCP.
+  `interface_carp_configure` skips them while CARP is off, and `rc.newwanip` does not run when
+  `configd` is not there to start it. Without the VIP the node cannot be master, and the keeper sends
+  no DHCP.
 - **Did**: nothing in the plugin. A bench test had started the DHCP server while CARP was off, and
-  its keeper never got a lease: it now switches CARP on first. Another waits until the WAN has its
-  address.
+  its keeper never got a lease: it now switches CARP on first. Two others wait until the WAN has its
+  address, one of them because it restarts `configd` itself.
 - **Where**: OPNsense's `dhclient-script`, `rc.newwanip` and `interfaces.inc`.
 - **Certainty**: each case measured once. That `ifconfig` without `alias` is
   what removes the VIP is read in the script and fits the time to the second; it was not tried by

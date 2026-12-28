@@ -39,13 +39,10 @@ fi
 
 # 1. Make sure the official plugins tree is present (provides Mk/ + tooling).
 if [ ! -f "${PLUGINS_TREE}/Mk/plugins.mk" ]; then
-    if command -v opnsense-code >/dev/null 2>&1; then
-        echo ">>> Fetching OPNsense plugins tree via opnsense-code..."
-        opnsense-code plugins
-    else
-        echo ">>> Cloning opnsense/plugins into ${PLUGINS_TREE}..."
-        git clone --depth 1 https://github.com/opnsense/plugins "${PLUGINS_TREE}"
-    fi
+    # Not fetched from here: that installs git on a firewall and leaves the whole tree there.
+    echo "error: no OPNsense plugins tree in ${PLUGINS_TREE}. On a machine meant for building, fetch it first:" >&2
+    echo "       opnsense-code plugins" >&2
+    exit 1
 fi
 
 # 2. Stage our plugin into the tree so ../../Mk/plugins.mk resolves.

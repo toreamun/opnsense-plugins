@@ -249,6 +249,30 @@ def test_nothing_else_is_touched(firewall):
     assert firewall.files() == {"a.py": "new", "shared.py": "old", "mine.txt": "old"}
 
 
+def test_what_a_crash_of_pkg_left_beside_the_files_goes(firewall):
+    # OPNsense runs every file in the CARP hook's folder, hidden ones too.
+    firewall.has("a.py", ".pkgtemp.a.py.x7Yz", ".pkgtemp.theirs.py.x7Yz", ".pkgtemp.a.py.owned")
+    firewall.lists("installed", "a.py")
+    firewall.lists("other", ".pkgtemp.a.py.owned")
+    firewall.lists("new", "a.py")
+
+    assert "Done" in firewall.install().stdout
+    assert firewall.files() == {"a.py": "new", ".pkgtemp.theirs.py.x7Yz": "old", ".pkgtemp.a.py.owned": "old"}
+
+
+@pytest.mark.parametrize("listed", [[], ["b.py"]], ids=["nothing", "a part of it"])
+def test_no_old_file_is_removed_without_the_whole_list_of_the_new_ones(firewall, listed):
+    firewall.has("a.py")
+    firewall.lists("installed", "a.py")
+    firewall.lists("new", *listed)
+    (firewall.db / "unreadable").write_text("")
+    (firewall.db / "damaged-by-add").write_text("")
+
+    firewall.install()
+
+    assert firewall.files()["a.py"] == "old"
+
+
 def test_a_package_that_does_not_give_its_list_is_still_installed(firewall):
     firewall.has("a.py")
     firewall.lists("installed", "a.py")
@@ -362,3 +386,28 @@ def test_nothing_the_plugin_uses_is_removed_when_the_installation_fails(firewall
     assert res.returncode != 0
     assert "removing" not in res.stdout
     assert set(firewall.files()) == {"a.py", "gone.py", "theirs.py"}
+
+
+# ---- build.sh ----
+
+def test_a_build_without_the_plugins_tree_stops_and_installs_nothing(tmp_path):
+    # It used to fetch the tree by itself, which installed git on a firewall.
+    for tool in ("opnsense-code", "git", "make"):
+        _stand_in(tmp_path, tool, f"echo {tool} >> {shlex.quote(str(tmp_path / 'called'))}")
+    _stand_in(tmp_path, "id", "echo 0")
+
+    # A copy that looks for the tree in the test's folder: a build machine has a real one.
+    with open(os.path.join(_ROOT, "build.sh"), encoding="utf-8") as f:
+        script = f.read()
+    assert script.count('"/usr/plugins"') == 1
+    repo = tmp_path / "repo"
+    (repo / "net" / "os-carp-vip-dhcp").mkdir(parents=True)
+    (repo / "build.sh").write_text(script.replace('"/usr/plugins"', shlex.quote(str(tmp_path / "tree"))),
+                                   encoding="utf-8")
+
+    res = subprocess.run(["sh", str(repo / "build.sh")], env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+                         capture_output=True, text=True, check=False, timeout=30)
+
+    assert res.returncode == 1
+    assert "opnsense-code plugins" in res.stderr
+    assert not (tmp_path / "called").exists()

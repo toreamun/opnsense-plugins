@@ -259,6 +259,10 @@ netmap IPS, and how long the new master sends
 from its own MAC after a failover, an Apply or an upgrade before its keeper has built the
 rewrite.
 
+**When it is no longer experimental.** When two or three more users have run it on a real line
+for some months, the speed and the CPU load are measured on physical NICs, and it has been tried
+on a lagg and with Suricata in IPS mode. If you run it, tell us how it went, also when all is well.
+
 ## Manual workaround: swap the MAC on CARP transitions (unsupported)
 
 Use [the plugin option](#the-plugin-option-experimental) instead where you can; never both.

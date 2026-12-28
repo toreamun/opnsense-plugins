@@ -2,6 +2,7 @@
 rename that forgets them leaves a reviewer without the code a row or a finding rests on."""
 # pylint: disable=missing-function-docstring
 import ast
+import functools
 import pathlib
 import re
 
@@ -25,6 +26,7 @@ _METHOD = re.compile(r"`([A-Z][A-Za-z]+)\.(\w+)(?:\([^`]*\))?`")
 _FILE_SUFFIXES = {"php", "md"}
 
 
+@functools.cache
 def _class_members():
     """{class: its methods, fields and what it assigns on self} for every class in the source."""
     members = {}

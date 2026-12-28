@@ -24,6 +24,8 @@ from .constants import (
     RETRY_PAUSE_MIN,
     Phase,
 )
+from .dhcp.dhcpclient import DhcpClient
+from .host.carp import RoleWatcher
 from .util import clock_at, jittered
 
 
@@ -74,7 +76,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
     """One pass over a held lease (see the module docstring). Built for each pass, so
     its state (whether the T1 wait was cut short by an early renew) starts fresh."""
 
-    def __init__(self, dhcp, role, hooks: RenewalHooks):
+    def __init__(self, dhcp: DhcpClient, role: RoleWatcher, hooks: RenewalHooks):
         self._dhcp = dhcp
         self._role = role
         self._hooks = hooks

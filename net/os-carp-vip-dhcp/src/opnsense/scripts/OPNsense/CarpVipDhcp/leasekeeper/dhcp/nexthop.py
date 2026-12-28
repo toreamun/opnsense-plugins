@@ -5,13 +5,14 @@ import threading
 
 from ..constants import NEXT_HOP_ARP_TIMEOUT, ArpOp
 from ..util import plausible_next_hop_mac
+from .capture_bpf import BpfCapture
 
 
 class NextHopQuery:
     """One question at a time. The answer carries its question: a reply that the capture thread
     took to an earlier one may be stored late."""
 
-    def __init__(self, capture, chaddr):
+    def __init__(self, capture: BpfCapture, chaddr):
         self._capture = capture
         self._chaddr = chaddr
         self._question = None      # the (sender, target) addresses the reply must have; None: nothing is asked

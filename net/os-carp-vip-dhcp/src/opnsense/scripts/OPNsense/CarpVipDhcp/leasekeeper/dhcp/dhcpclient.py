@@ -32,6 +32,7 @@ from ..constants import (
     Phase,
 )
 from ..util import RateLimit, is_bug, jittered, mask_to_bits, plausible_host_ipv4
+from .capture_bpf import BpfCapture
 from .exchange import ClientOptions, Exchange, UnicastRoute
 from .lease import HeldLease, Lease, RoundTally
 from .nexthop import NextHopQuery
@@ -65,7 +66,7 @@ class DhcpClient:  # pylint: disable=too-many-instance-attributes
     backend, and the capture owner hands xid-matched replies to feed(). Policy stays with the
     caller through the injected DhcpHooks."""
 
-    def __init__(self, capture, chaddr, eth_src, options: ClientOptions, *, hooks: DhcpHooks):
+    def __init__(self, capture: BpfCapture, chaddr, eth_src, options: ClientOptions, *, hooks: DhcpHooks):
         self.chaddr = chaddr
         self.exchange = Exchange(capture, chaddr, eth_src, options, is_stopping=hooks.is_stopping)
 

@@ -18,6 +18,8 @@ from .constants import (
     ArpOp,
     Phase,
 )
+from .dhcp.capture_bpf import BpfCapture
+from .dhcp.dhcpclient import DhcpClient
 from .util import (
     UNSET,
     RateLimit,
@@ -44,7 +46,7 @@ class ArpNudge:  # pylint: disable=too-many-instance-attributes
     nudge from a backup (it would steal the VIP's traffic), so anything but a
     confirmed MASTER fails closed (the next interval retries)."""
 
-    def __init__(self, capture, chaddr, interval, probe_master):
+    def __init__(self, capture: BpfCapture, chaddr, interval, probe_master):
         self._capture = capture
         self.chaddr = chaddr
 
@@ -198,7 +200,7 @@ class FollowPolicy:  # pylint: disable=too-many-instance-attributes
     apply-retry watchdog, the peer-ACK observation handoff, and the check of
     each lease's prefix and gateway against the configuration (reconcile_network)."""
 
-    def __init__(self, target, follow_enabled, dhcp, *, hooks: FollowHooks, net: NetConfig = NetConfig()):
+    def __init__(self, target, follow_enabled, dhcp: DhcpClient, *, hooks: FollowHooks, net: NetConfig = NetConfig()):
         self.target = target           # the address this keeper is meant to hold
         self.follow_enabled = follow_enabled
         self._net = net                # configured prefix + gateway, the lease's reference

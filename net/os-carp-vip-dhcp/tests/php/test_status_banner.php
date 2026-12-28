@@ -63,13 +63,6 @@ namespace {
     use OPNsense\System\Status\CarpVipDhcpStatus;
     use OPNsense\System\SystemStatusCode;
 
-    if (!function_exists('gettext')) {
-        function gettext($text)
-        {
-            return $text;
-        }
-    }
-
     require __DIR__ . '/strict.php';
 
     $dir = sys_get_temp_dir() . '/carpvipdhcp-banner-' . getmypid();

@@ -6,7 +6,6 @@ interface. status.py / logparse.py are plain-stdlib and import directly once
 their directory is on sys.path.
 """
 import importlib
-import importlib.util
 import os
 import subprocess
 import sys
@@ -173,19 +172,6 @@ def _guarded_setattr(setattr_, clsname):
                                  "that does not exist would test nothing")
         setattr_(self, name, value)
     return guarded
-
-
-def _load(filename, modname):
-    path = os.path.join(SCRIPT_DIR, filename)
-    spec = importlib.util.spec_from_file_location(modname, path)
-    assert spec and spec.loader, path
-    module = importlib.util.module_from_spec(spec)
-
-    # Register before exec: dataclasses (and anything else that resolves
-    # annotations) looks the module up in sys.modules by __module__.
-    sys.modules[modname] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 @pytest.fixture(scope="session")

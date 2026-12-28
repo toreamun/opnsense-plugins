@@ -49,13 +49,6 @@ namespace {
         exit(2);
     }
 
-    if (!function_exists('gettext')) {
-        function gettext($text)
-        {
-            return $text;
-        }
-    }
-
     $scratch = sys_get_temp_dir() . '/carpvipdhcp-core-' . getmypid();
     mkdir("$scratch/backup", 0700, true);
     register_shutdown_function(function () use ($scratch) {

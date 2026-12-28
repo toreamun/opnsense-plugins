@@ -14,6 +14,14 @@ set_error_handler(function ($level, $message, $file, $line) {
     return true;
 });
 
+// Stands in when PHP lacks the gettext extension.
+if (!function_exists('gettext')) {
+    function gettext(string $text): string
+    {
+        return $text;
+    }
+}
+
 $checks = 0;
 $failures = 0;
 

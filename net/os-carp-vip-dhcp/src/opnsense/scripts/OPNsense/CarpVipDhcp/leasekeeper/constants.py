@@ -51,7 +51,7 @@ class ArpOp(IntEnum):
 # hard-wired to a NIC; the CARP virtual MAC is not hard-wired (it moves with the CARP
 # role), and matching the stock client is the point of this form.
 CLIENT_ID_MAC = "mac"
-HTYPE_ETHERNET = 1    # RFC 1700 hardware type, the first byte of a type-1 client-id
+HTYPE_ETHERNET = 1    # RFC 1700 hardware type: in BOOTP and ARP, and the first byte of a type-1 client-id
 
 
 # The 802.1p priorities (PCP); 0 sets none of its own.
@@ -79,7 +79,7 @@ class DhcpOptCode(IntEnum):
     END = 255
 
 
-def mtype_name(code):
+def mtype_name(code: int | None) -> str:
     """Readable DHCP message-type name for logging; falls back to type=<n> for a
     code not in MsgType (the reply is untrusted wire input)."""
     try:

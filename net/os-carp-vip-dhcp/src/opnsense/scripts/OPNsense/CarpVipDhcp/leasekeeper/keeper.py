@@ -9,7 +9,7 @@ import select
 import socket
 import time
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, auto
 
 from . import __version__
 from .constants import (
@@ -53,9 +53,9 @@ LOG = logging.getLogger(LOGGER_NAME)
 
 class _UnboundWait(Enum):
     """What _acquire_step asks _maintain_step to wait for after an attempt that did not
-    bind (None: no wait). A plain Enum: it never meets a string."""
-    CARRIER_WAIT = "hold"  # no carrier: wait for the link, no backoff growth
-    BACKOFF = "backoff"    # the acquire failed: jittered, doubling re-DORA backoff
+    bind (None: no wait)."""
+    CARRIER_WAIT = auto()  # no carrier: wait for the link, no backoff growth
+    BACKOFF = auto()       # the acquire failed: jittered, doubling re-DORA backoff
 
 
 @dataclass(frozen=True)

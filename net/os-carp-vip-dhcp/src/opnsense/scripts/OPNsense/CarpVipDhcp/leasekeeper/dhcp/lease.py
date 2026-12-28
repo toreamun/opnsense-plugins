@@ -24,6 +24,13 @@ from ..util import in_subnet, plausible_host_ipv4, usable_gateway
 LOG = logging.getLogger(LOGGER_NAME)
 
 
+class Deadlines(NamedTuple):
+    """When a lease is due, as moments on the monotonic clock (Lease.deadlines)."""
+    t1_at: float
+    t2_at: float
+    expiry_at: float
+
+
 @dataclass
 class Lease:  # pylint: disable=too-many-instance-attributes
     """The held DHCP binding: address, granting server, timing, and the
@@ -74,17 +81,17 @@ class Lease:  # pylint: disable=too-many-instance-attributes
         deadlines = self.deadlines()
         if deadlines is None:
             return   # unknown already: the expiry kept then still holds
-        self.earliest_expiry_at = deadlines[2]
+        self.earliest_expiry_at = deadlines.expiry_at
         self.acquired_at = None
 
     def deadlines(self):
-        """(t1_at, t2_at, expiry_at) on the monotonic clock, counted from the REQUEST
-        the lease came from, or None when the lease's age is unknown."""
+        """The Deadlines, counted from the REQUEST the lease came from, or None when the
+        lease's age is unknown."""
         start = self.acquired_at
         if start is None:
             return None
         t1, t2, _src = self.renewal_times()
-        return start + t1, start + t2, start + max(1, self.lease_time)
+        return Deadlines(start + t1, start + t2, start + max(1, self.lease_time))
 
     def seconds_to_deadlines(self):
         """(T1, T2, expiry) as seconds from now: on the lease clock when the age is

@@ -9,13 +9,6 @@
  *     php net/os-carp-vip-dhcp/tests/php/test_vmac_egress_rules.php
  */
 
-if (!function_exists('gettext')) {
-    function gettext($text)
-    {
-        return $text;
-    }
-}
-
 require __DIR__ . '/strict.php';
 require __DIR__ . '/../../src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/VmacEgressRules.php';
 

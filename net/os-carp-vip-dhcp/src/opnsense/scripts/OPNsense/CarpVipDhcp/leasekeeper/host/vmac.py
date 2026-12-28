@@ -41,7 +41,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 from typing import NamedTuple
 
 from ..constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
@@ -118,16 +118,16 @@ _HEALTHY = (VmacState.BUILT, VmacState.NATIVE)
 _ERROR_STATES = (VmacState.BUILD_FAILED, VmacState.READBACK_FAILED, VmacState.TEARDOWN_FAILED)
 
 
-class _Presence(StrEnum):
+class _Presence(Enum):
     """What `ngctl show vmac_<e>:` found. ABSENT is the quiet backup's steady state;
     MISMATCHED is any patch node of ours that is not exactly the wanted graph (one hook, a
     wrong peer, a wrong config); FOREIGN is a node of another type under our name;
     UNREADABLE means ngctl could not run or failed otherwise (no action either way)."""
-    ABSENT = "absent"
-    BUILT = "built"
-    MISMATCHED = "mismatched"
-    FOREIGN = "foreign"
-    UNREADABLE = "unreadable"
+    ABSENT = auto()
+    BUILT = auto()
+    MISMATCHED = auto()
+    FOREIGN = auto()
+    UNREADABLE = auto()
 
 
 _OURS = (_Presence.BUILT, _Presence.MISMATCHED)   # a patch node of ours that a teardown removes
@@ -685,10 +685,10 @@ class VmacEgress:
         self._runtime.warn_gates = _VmacWarnGates()
         self._runtime.build_failure = None
 
-        auto = ngctl("msg", f"{self._target.ether_node}:", "getautosrc")
-        if auto is not None:
+        autosrc = ngctl("msg", f"{self._target.ether_node}:", "getautosrc")
+        if autosrc is not None:
             LOG.debug("vmac egress on %s: %s getautosrc: %s (want 0)", self._target.iface,
-                      self._target.ether_node, " ".join(auto.stdout.split()[-1:]))
+                      self._target.ether_node, " ".join(autosrc.stdout.split()[-1:]))
         self._set_state(VmacState.BUILT)
 
     def _on_build_failed(self, state, detail=""):

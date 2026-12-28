@@ -12,26 +12,20 @@ import pytest
 from fakes import GW, fake_route
 from leasekeeper.host import backup_egress as backup_egress_module
 from leasekeeper.host.backup_egress import BackupEgressConfig, BackupEgressForm
-from leasekeeper.host.route import RouteCommand
+from leasekeeper.host.syscmd import RouteCommand
 
 
-def _backup(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-arguments
-            broken=(), lying=(), ifaces=None, netstat_fails=False, local_ips=(),
-            backup_egress=None):
+def _backup(lk, monkeypatch, mode, initial=None, *, backup_egress=None, **fake_kw):
     # A BackupEgressReconciler over a FakeRoute (the backup-egress tests). A bare call
     # (no backup_egress) yields the disabled reconciler for the inert-path tests.
-    fake = fake_route(lk, monkeypatch, initial, broken=broken, lying=lying, ifaces=ifaces,
-                      netstat_fails=netstat_fails, local_ips=local_ips)
+    fake = fake_route(lk, monkeypatch, initial, **fake_kw)
     return lk.BackupEgressReconciler(mode, config=backup_egress or BackupEgressConfig()), fake
 
 
-def _pair(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-arguments
-          broken=(), lying=(), ifaces=None, netstat_fails=False, local_ips=(),
-          backup_egress=None):
+def _pair(lk, monkeypatch, mode, initial=None, *, backup_egress=None, **fake_kw):
     # Both reconcilers over one shared FakeRoute, for the cross-cutting paths
     # (withdraw_unless_master and the 0/0-vs-backup independence check).
-    fake = fake_route(lk, monkeypatch, initial, broken=broken, lying=lying, ifaces=ifaces,
-                      netstat_fails=netstat_fails, local_ips=local_ips)
+    fake = fake_route(lk, monkeypatch, initial, **fake_kw)
     default = lk.DefaultRouteReconciler(mode)
     backup = lk.BackupEgressReconciler(mode, config=backup_egress or BackupEgressConfig())
     return default, backup, fake

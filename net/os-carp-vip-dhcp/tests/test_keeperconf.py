@@ -11,6 +11,7 @@ import re
 
 import keeperconf
 import pytest
+from leasekeeper.constants import RESERVED_SEND_CODES
 
 
 _PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -141,3 +142,13 @@ def test_keeper_conf_key_names_agree_across_readers():
         assert consumed, f"{name}: extracted no keys (regex or format drift?)"
         missing = consumed - emitted
         assert not missing, f"{name} consumes keys the template never emits: {sorted(missing)}"
+
+
+def test_the_settings_page_and_the_keeper_refuse_the_same_send_option_codes():
+    php = _read_plugin_file("src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/DhcpOptions.php")
+    refused = re.search(r"const REFUSED_CODES = \[\n(.*?)\n    \];", php, re.DOTALL)
+
+    assert refused, "DhcpOptions::REFUSED_CODES not found"
+    entries = [re.fullmatch(r" +(\d+) => '[^']*',", line) for line in refused[1].split("\n")]
+    assert all(entries), "an entry this test cannot read"
+    assert {int(entry[1]) for entry in entries if entry} == RESERVED_SEND_CODES

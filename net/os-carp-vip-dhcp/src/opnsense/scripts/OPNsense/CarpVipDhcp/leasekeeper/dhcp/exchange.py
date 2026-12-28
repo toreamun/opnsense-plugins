@@ -22,6 +22,7 @@ from ..constants import (
     mtype_name,
 )
 from ..util import RateLimit, mac_to_bytes, new_xid
+from .capture_bpf import BpfCapture
 from .identity import client_id_sent, fmt_send_option
 from .wire import (
     DhcpReply,
@@ -61,7 +62,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes
     """The xid, the BOOTP secs and the unread replies of the exchange under way. It knows nothing of
     leases or CARP roles: what to ask, how often, and what an answer means is DhcpClient's."""
 
-    def __init__(self, capture, chaddr, eth_src, options: ClientOptions, *, is_stopping):
+    def __init__(self, capture: BpfCapture, chaddr, eth_src, options: ClientOptions, *, is_stopping):
         self._capture = capture
         self.chaddr_bytes = mac_to_bytes(chaddr)
         self._eth_src = eth_src

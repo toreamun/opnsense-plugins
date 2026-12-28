@@ -2,19 +2,18 @@
 internet traffic to the master (docs/backup-egress.md).
 
 BackupEgressReconciler owns the backup-egress route set, apart from the 0/0
-decision in route.py, whose /sbin/route exec helpers it shares; the clean-up of
-this set before a withdraw of 0/0 at a process boundary is
-route.withdraw_unless_master(). Like the 0/0 reconciler it runs only on the
-keeper's main loop thread (see route.py)."""
+decision in route.py; the clean-up of this set before a withdraw of 0/0 at a
+process boundary is route.withdraw_unless_master(). Like the 0/0 reconciler it
+runs only on the keeper's main loop thread (see route.py)."""
 import ipaddress
 import logging
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 
 from ..constants import LOGGER_NAME, RECONCILE_LOG_INTERVAL
 from ..util import UNSET, RateLimit
-from .route import DefaultRouteMode, RouteCommand, pick_log
-from .syscmd import iface_ipv4, inet_routes, route_command, route_get
+from .route import DefaultRouteMode, pick_log
+from .syscmd import RouteCommand, iface_ipv4, inet_routes, route_command, route_get
 
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -42,14 +41,14 @@ class BackupEgressForm(StrEnum):
             return cls.SPLIT
 
 
-class _DesiredBackupState(StrEnum):
+class _DesiredBackupState(Enum):
     """The backup-egress desired state for a tick: present (install the set via the
     gateway), absent (this node is master -- remove any managed route), or unresolved
     (the gateway could not be worked out -- leave the FIB alone). Recorded per tick so
     a change re-arms the heartbeat, like the 0/0 decision's _last_desired."""
-    PRESENT = "present"
-    ABSENT = "absent"
-    UNRESOLVED = "unresolved"
+    PRESENT = auto()
+    ABSENT = auto()
+    UNRESOLVED = auto()
 
 
 @dataclass(frozen=True)

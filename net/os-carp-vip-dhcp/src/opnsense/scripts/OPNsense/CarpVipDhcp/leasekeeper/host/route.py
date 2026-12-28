@@ -9,7 +9,7 @@ docs/single-ip-wan-carp.md.
 
 DefaultRouteReconciler here owns the 0/0 decision; the optional backup-egress
 route set has its own reconciler, BackupEgressReconciler in backup_egress.py
-(docs/backup-egress.md). The two share only pick_log and the enums defined here; the
+(docs/backup-egress.md). The two share only pick_log and DefaultRouteMode; the
 one cross-cutting sequence -- clean the backup set BEFORE withdrawing 0/0 at a process
 boundary -- lives in the module-level withdraw_unless_master().
 
@@ -25,7 +25,7 @@ from enum import StrEnum
 
 from ..constants import DEFAULT_ROUTE_RESYNC_INTERVAL, LOGGER_NAME, RECONCILE_LOG_INTERVAL
 from ..util import UNSET, RateLimit, plausible_host_ipv4
-from .syscmd import route_command, route_get
+from .syscmd import RouteCommand, route_command, route_get
 
 
 LOG = logging.getLogger(LOGGER_NAME)
@@ -52,15 +52,6 @@ class DefaultRouteMode(StrEnum):
         except ValueError:
             LOG.warning("unknown default-route mode %r -- treating as off", value)
             return cls.OFF
-
-
-class RouteCommand(StrEnum):
-    """The `/sbin/route` commands we issue. StrEnum so a member drops straight into the argv list
-    and logs as its bare value."""
-    ADD = "add"
-    CHANGE = "change"
-    DELETE = "delete"
-    GET = "get"
 
 
 # The IPv4 default. IPv6 is out of scope: no v6 BGP fw<->pve, so no v6 default

@@ -16,6 +16,7 @@ import sys
 import ngctl_cli
 import pytest
 from fakes import FakeNgctl, NgKnobs
+from vmac_helpers import NODE, WANTED
 
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,10 +29,7 @@ _UNDER_CI = os.environ.get("CI") == "true"
 pytestmark = [pytest.mark.skipif(not _HAS_SH and not _UNDER_CI, reason="needs a POSIX sh"),
               pytest.mark.real_time]
 
-WANTED = (2, 0, 0, ((6, 4, 1, 0x00005e00), (10, 2, 1, 0x0195)))
-NODE = "vmac_vtnet0"
 MASTER_149 = "vtnet0: flags=8843\n\tcarp: MASTER vhid 149 advbase 1 advskew 0\n"
-BACKUP_149 = "vtnet0: flags=8843\n\tcarp: BACKUP vhid 149 advbase 1 advskew 100\n"
 
 
 def _posix(path):
@@ -80,13 +78,10 @@ class _Bench:
         return ngctl_cli.load(self.state)
 
 
-def _fake(*, built=True, unnamed=False, unloaded=False, ifaces=("vtnet0", "igb0.100"), **knobs):
+def _fake(*, built=True, unloaded=False, ifaces=("vtnet0", "igb0.100"), **knobs):
     fake = FakeNgctl(ifaces=ifaces, knobs=NgKnobs(patch_unloaded=unloaded, **knobs))
     if built:
         fake.add_patch(NODE, "vtnet0", config=WANTED)
-    if unnamed:
-        fake.nodes["<unnamed>"] = fake.nodes["vtnet0"].__class__("patch")
-        fake.link("<unnamed>", "in", "vtnet0", "upper")
     return fake
 
 
@@ -433,7 +428,7 @@ def test_rcd_runs_the_stop_guard_on_the_all_keepers_path_only():
 
     assert stop.index("carpvipdhcp_vmac_stop_rule") > stop.index("_signal_keepers -TERM")
     assert "vmac" not in stop_keeper and "vmac" not in start
-    assert ". /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/vmac.sh" in rcd
+    assert '. "${scripts_dir}/vmac.sh"' in rcd
     assert "carpvipdhcp_vmac_stop_rule() { :; }" in rcd     # an upgrade where vmac.sh lands later
 
 

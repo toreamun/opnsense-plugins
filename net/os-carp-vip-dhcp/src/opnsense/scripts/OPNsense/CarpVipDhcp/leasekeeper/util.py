@@ -9,6 +9,7 @@ import os
 import random
 import re
 import time
+from collections.abc import Callable
 
 
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
@@ -49,7 +50,7 @@ class RateLimit:
         self._suppressed += 1
         return False, 0
 
-    def emit(self, log_fn, fmt, *args, **kwargs):
+    def emit(self, log_fn: Callable[..., object], fmt: str, *args: object, **kwargs: object) -> None:
         """Log `fmt % args` through log_fn at most once per interval, appending a
         "(+N more suppressed)" note when calls were dropped since the last emit --
         so the throttle and the suppressed-count wording live in one place instead
@@ -175,7 +176,7 @@ def jittered(base):
     return base * random.uniform(0.75, 1.25)
 
 
-def mac_to_bytes(mac):
+def mac_to_bytes(mac: str) -> bytes:
     """Colon/dash-separated MAC string -> 6 raw bytes (BOOTP chaddr)."""
     return bytes.fromhex(mac.replace(":", "").replace("-", ""))
 
@@ -209,7 +210,7 @@ def process_exists(pid):
     return True
 
 
-def atomic_write(path, content):
+def atomic_write(path: str, content: str) -> None:
     """Write via tmp + rename so a crash mid-write cannot leave a partial file."""
     tmp = f"{path}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:

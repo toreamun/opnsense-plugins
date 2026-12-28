@@ -17,7 +17,7 @@ from ..constants import (
     OWN_REQUEST_CODES,
     DhcpOptCode,
     MsgType,
-    mtype_name,  # pyright: ignore[reportUnknownVariableType]
+    mtype_name,
 )
 
 

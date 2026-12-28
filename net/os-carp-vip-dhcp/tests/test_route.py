@@ -11,13 +11,12 @@ import types
 
 import pytest
 from fakes import CGNAT_GW, GW, GW2, fake_route
-from leasekeeper.host.route import UNREADABLE_ROLE_STRIKE_LIMIT, RouteCommand
+from leasekeeper.host.route import UNREADABLE_ROLE_STRIKE_LIMIT
+from leasekeeper.host.syscmd import RouteCommand
 
 
-def _rec(lk, monkeypatch, mode, initial=None, *,  # pylint: disable=too-many-arguments
-         broken=(), lying=(), none=(), ifaces=None, netstat_fails=False, local_ips=()):
-    fake = fake_route(lk, monkeypatch, initial, broken=broken, lying=lying, none=none, ifaces=ifaces,
-                      netstat_fails=netstat_fails, local_ips=local_ips)
+def _rec(lk, monkeypatch, mode, initial=None, **fake_kw):
+    fake = fake_route(lk, monkeypatch, initial, **fake_kw)
     return lk.DefaultRouteReconciler(mode=mode), fake
 
 

@@ -313,6 +313,27 @@ namespace {
     check(lasting(null) === '', 'no keeper.conf: no keeper is meant to run');
     file_put_contents("$dir/keeper.conf", $record);
 
+    // Saved but not applied: both nodes would be passive, and look like healthy backups.
+    $configured = fn($vhid) => '<opnsense><OPNsense><CarpVipDhcp><keepers><keeper><enabled>1</enabled>'
+        . '<carpVip>' . VIP . '</carpVip></keeper></keepers></CarpVipDhcp></OPNsense><virtualip><vip><mode>carp</mode>'
+        . '<subnet>' . VIP . "</subnet><vhid>$vhid</vhid></vip></virtualip></opnsense>";
+    file_put_contents("$dir/keeper.conf", 'request=' . VIP . "|iface=vtnet0|vhid=7|arpnudge=120\n");
+    $before = Config::$xml;
+    Config::$xml = $configured('7');
+    check(lasting('bound=- master=0') === '', 'the same VHID is applied');
+    $message = lasting('bound=- master=0 novip=1');
+    check(str_contains($message, VIP . ' (its CARP VIP is not on the interface'), "a VIP that is gone: '$message'");
+    check(firstLook('bound=- master=0 novip=1') === '', 'a VIP that has just gone may come back');
+    Config::$xml = $configured('8');
+    $message = lasting('bound=- master=0 novip=1');
+    check(str_contains($message, VIP . ' (its VHID was changed; press Apply'), "another VHID: '$message'");
+    check(!str_contains($message, 'not on the interface'), "the cause is said, not what follows: '$message'");
+    check(firstLook('bound=- master=0') === '', 'between Save and Apply nothing is said');
+    file_put_contents("$dir/keeper.conf", '');
+    check(str_contains(lasting(null), VIP . ' (enabled, but not running on this node; press Apply'), 'no record');
+    Config::$xml = $before;
+    file_put_contents("$dir/keeper.conf", $record);
+
     // OPNsense collects every status in one script: nothing may be thrown out of ours.
     Config::$broken = true;
     try {

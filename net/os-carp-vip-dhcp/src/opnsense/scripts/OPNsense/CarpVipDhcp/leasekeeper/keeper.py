@@ -38,7 +38,7 @@ from .dhcp.identity import fmt_client_id, identity_options
 from .dhcp.wire import parse_reply
 from .heartbeat import Heartbeat, heartbeat_line, mismatch_line, write_heartbeat
 from .host.backup_egress import BackupEgressReconciler
-from .host.carp import RoleWatcher, carp_master_from_text
+from .host.carp import CarpVipWatch, RoleWatcher, carp_master_from_text
 from .host.ifparse import carrier_up
 from .host.route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
 from .host.syscmd import configctl_follow_update, ifconfig
@@ -128,6 +128,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
                                  probe=self._master_probe_hook,
                                  on_promote=self._on_carp_promote,
                                  on_change=self._publish_heartbeat)
+
+        self._vip_watch = CarpVipWatch(iface, request_ip, self._cfg.vhid)
 
         # Main-loop-only state (set by the loop itself, never by a handler):
         self._pulse_log = RateLimit(LEASE_PULSE_INTERVAL)  # throttles the "lease healthy" INFO
@@ -298,7 +300,8 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
             t1=t1, t2=t2, src=src, master=self._role.last_known_master,
             demote_now=self._update_demote_due(time.monotonic()),
             nudge=nudge, vlan_pcp_error=self._capture.vlan_pcp_error,
-            has_config_error=self._config_error is not None, vmac=self._vmac_egress.status())))
+            has_config_error=self._config_error is not None,
+            vip_missing=self._vip_watch.missing, vmac=self._vmac_egress.status())))
 
     def _update_demote_due(self, now):
         """The demote_now heartbeat token: bridges the current binding (a lease is held)
@@ -375,7 +378,9 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         Callers apply their own policy on a None probe -- the ARP nudge fails closed
         (no nudge unless a confirmed MASTER); the CARP-transition poll just skips.
         Uses the warn-once _read_ifconfig(), unlike the standalone probe_carp_master()."""
-        return carp_master_from_text(self._read_ifconfig(), self._cfg.vhid)
+        text = self._read_ifconfig()
+        self._vip_watch.note(text)
+        return carp_master_from_text(text, self._cfg.vhid)
 
     def _master_probe_hook(self) -> "bool | None":
         """The CARP-role probe as a callable hook, late-bound through the attribute so a

@@ -94,7 +94,8 @@ class CarpVipDhcpStatus extends AbstractStatus
         // a page, so nothing here knows how long they had lasted before the first look.
         $problems = [];
         $maybePassing = [];
-        foreach ($this->keeperRecords() as $record) {
+        $records = $this->keeperRecords();
+        foreach ($records as $record) {
             $requestIp = $record['request'];
             $problem = $this->keeperProblem($requestIp, (int)($record['arpnudge'] ?? 0), $unremoved !== []);
             if ($problem !== null) {
@@ -106,7 +107,15 @@ class CarpVipDhcpStatus extends AbstractStatus
                 }
             }
         }
-        foreach ($this->keepersWithoutCarpVip() as $carpVip) {
+        [$keepers, $vips] = $this->configured();
+        // The cause, instead of what the keeper says that follows from it.
+        foreach (KeeperHealth::unapplied($keepers, $vips, $records) as $carpVip => $what) {
+            $reason = $what === 'vhid'
+                ? gettext('its VHID was changed; press Apply on the Settings page')
+                : gettext('enabled, but not running on this node; press Apply on the Settings page. If that does not help, check the interface of its VIP');
+            $maybePassing[$carpVip] = "$carpVip ($reason)";
+        }
+        foreach (KeeperHealth::keepersWithoutCarpVip($keepers, $vips) as $carpVip) {
             $problems[] = sprintf(
                 gettext('%s (its CARP VIP does not exist on this node)'),
                 $carpVip
@@ -165,11 +174,11 @@ class CarpVipDhcpStatus extends AbstractStatus
     }
 
     /**
-     * The enabled keepers in the configuration whose CARP VIP is gone (see KeeperHealth).
+     * The keepers and the virtual IPs of the configuration, as KeeperHealth takes them.
      *
-     * @return list<string>
+     * @return array{list<array{enabled: bool, carpVip: string}>, list<array<string, string>>}
      */
-    private function keepersWithoutCarpVip(): array
+    private function configured(): array
     {
         $config = Config::getInstance()->object();
         $keepers = [];
@@ -178,9 +187,9 @@ class CarpVipDhcpStatus extends AbstractStatus
         }
         $vips = [];
         foreach ($config->virtualip->vip ?? [] as $vip) {
-            $vips[] = ['mode' => (string)$vip->mode, 'subnet' => (string)$vip->subnet];
+            $vips[] = ['mode' => (string)$vip->mode, 'subnet' => (string)$vip->subnet, 'vhid' => (string)$vip->vhid];
         }
-        return KeeperHealth::keepersWithoutCarpVip($keepers, $vips);
+        return [$keepers, $vips];
     }
 
     /**
@@ -307,6 +316,10 @@ class CarpVipDhcpStatus extends AbstractStatus
                 gettext('VLAN priority not applied (%s), DHCP is sent without it'),
                 $m[1]
             ));
+        }
+        // Its role reads as a backup's, so nothing below would say it.
+        if (strpos($heartbeat, ' novip=1') !== false) {
+            return self::maybePassing(gettext('its CARP VIP is not on the interface'));
         }
         return null;
     }

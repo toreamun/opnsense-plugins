@@ -140,6 +140,10 @@ REDORA_BACKOFF_MAX = 45    # max exponential-backoff wait after a failed acquire
 LINK_POLL_INTERVAL = 3     # while UNBOUND, poll interface carrier this often (s) for the link-return fast path
 LINK_KICK_DEBOUNCE = 8     # min seconds between link-return re-DORA kicks (damps a flapping link)
 
+# How long the CARP VIP must be off the interface before the keeper says so: OPNsense takes it off
+# and puts it back within a second when it sets the interface up again.
+CARP_VIP_MISSING_GRACE = 10
+
 # How long a CARP master may be lease-less before the keeper judges it demote-worthy
 # (demote_now heartbeat token, honoured by the CARP eligibility hook when demote=1). Long
 # enough to cover a normal promotion acquire (INIT-REBOOT sub-1s, a DORA plus one backoff

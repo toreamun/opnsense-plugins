@@ -5,11 +5,12 @@ CARP-master decision helpers: carp_master_from_text on ifconfig text, and probe_
 runs the ifconfig probe itself.
 """
 import logging
+import time
 from collections.abc import Callable
 
-from ..constants import DEMOTE_GRACE, LOGGER_NAME
+from ..constants import CARP_VIP_MISSING_GRACE, DEMOTE_GRACE, LOGGER_NAME
 from ..util import UNSET
-from .ifparse import CarpRole, is_carp_master
+from .ifparse import CarpRole, has_carp_vip, is_carp_master
 from .syscmd import ifconfig
 
 
@@ -146,6 +147,38 @@ class RoleWatcher:
             return now - self._unbound_master_since > DEMOTE_GRACE
         self._unbound_master_since = None
         return False
+
+
+class CarpVipWatch:   # pylint: disable=too-few-public-methods
+    """Notices when the interface no longer has this keeper's CARP VIP. The role is then "not
+    master", as on a healthy backup, so the keeper is silent and nothing else tells the two
+    apart. It judges only; the role and what the keeper sends do not depend on it."""
+
+    def __init__(self, iface, address, vhid):
+        self._iface = iface
+        self._address = address
+        self._vhid = vhid
+        self._absent_since = None
+        self.missing = False
+
+    def note(self, ifconfig_text):
+        """Take in one ifconfig of the interface; None (it failed) says nothing of the VIP."""
+        if not self._address or not self._vhid or ifconfig_text is None:
+            return
+        if has_carp_vip(ifconfig_text, self._address, self._vhid):
+            if self.missing:
+                LOG.info("the CARP VIP %s (vhid %s) is on %s again", self._address, self._vhid, self._iface)
+            self.missing, self._absent_since = False, None
+            return
+
+        now = time.monotonic()
+        if self._absent_since is None:
+            self._absent_since = now
+        if not self.missing and now - self._absent_since >= CARP_VIP_MISSING_GRACE:
+            self.missing = True
+            LOG.warning("the CARP VIP %s (vhid %s) is not on %s -- this node cannot take over. Is CARP turned off "
+                        "on it? If the vhid was changed, press Apply on the plugin's Settings page; otherwise press "
+                        "Apply under Interfaces: Virtual IPs", self._address, self._vhid, self._iface)
 
 
 def carp_master_from_text(ifconfig_text, vhid):

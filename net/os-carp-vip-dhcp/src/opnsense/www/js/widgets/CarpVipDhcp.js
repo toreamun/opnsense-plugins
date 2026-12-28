@@ -114,6 +114,7 @@ export default class CarpVipDhcp extends BaseTableWidget {
             stopped: [t.stopped, 'text-danger'],
             stalled: [t.stalled, 'text-danger', t.stalledtip],
             config_error: [t.configerror, 'text-danger', t.configerrortip],
+            vip_missing: [t.vipmissing, 'text-danger', t.vipmissingtip],
             mismatch: [t.mismatch, 'text-danger'],
             held: [t.held, 'text-success'],
             other_address: [t.notheld, 'text-warning'],

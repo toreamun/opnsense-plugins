@@ -185,7 +185,8 @@ def test_read_keepers_arp_confirmed_fresh_and_stale(tmp_path):
         "100.64.4.7": True, "100.64.4.8": False, "100.64.4.9": False}
 
 
-_HOLDS = {"running": True, "stalled": False, "config_error": False, "mismatch": False, "hb_age": 5,
+_HOLDS = {"running": True, "stalled": False, "config_error": False, "vip_missing": False,
+          "mismatch": False, "hb_age": 5,
           "request": "192.0.2.10", "bound_ip": "192.0.2.10", "carp_state": "MASTER"}
 
 
@@ -195,6 +196,9 @@ _HOLDS = {"running": True, "stalled": False, "config_error": False, "mismatch": 
     ({"running": False, "stalled": True, "config_error": True, "mismatch": True}, "stopped"),
     ({"stalled": True, "config_error": True, "mismatch": True}, "stalled"),     # its last word is not the state now
     ({"config_error": True, "mismatch": True, "carp_state": "BACKUP"}, "config_error"),
+    ({"vip_missing": True, "bound_ip": None, "carp_state": None}, "vip_missing"),
+    ({"vip_missing": True, "config_error": True}, "config_error"),
+    ({"vip_missing": True, "stalled": True}, "stalled"),
     ({"mismatch": True}, "mismatch"),
     ({"bound_ip": "192.0.2.77"}, "other_address"),
     ({"bound_ip": None, "carp_state": "BACKUP"}, "standby"),

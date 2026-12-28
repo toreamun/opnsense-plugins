@@ -1166,19 +1166,29 @@ and that no address has slipped in. It cannot check that the text is still true.
   - `refresh_aliases` loads what was last written, so a full filter reload is needed.
   - The whole `rc.newwanip` also sets up the interface's VIPs, routes and filter again; we run
     only its plugin hooks.
-- **Shows**: OPNsense does much around an address change that nobody sees.
+  - The kernel removes the default route with the old address when the VIP is the only address in
+    the gateway's subnet, as in our guide. With the gateway unchanged we did not set it again, and
+    the firewall had no way out. So from 1.0 to 1.21.0. A WAN with its own address there kept it.
+  - The firewall rules keep the old gateway's address when no alias changes, and a client that
+    never stops sending keeps the old address for ever. OPNsense reloads the rules and drops the
+    connections.
+  - OPNsense fills an alias's table in the background after a filter reload. A connection dropped
+    before that came back with the old address, and stayed.
+  - A failed save was not noticed until the VIP had been taken off the interface. OPNsense says
+    that all went well also when the file cannot be written, so we read it back.
+  - A keeper that did not start stayed down after the cause was gone.
+- **Shows**: OPNsense does much around an address change that nobody sees. Look at the routes after
+  *every* kind of follow, not only after the one that changes the gateway.
 - **Did**: each has its own step in the script.
 - **Where**: `follow_update.php`; `test_follow.py`.
-- **Certainty**: measured, except the last two (read in the source).
+- **Certainty**: measured on 26.1.11 and 26.7.6, except `refresh_aliases` and what `rc.newwanip`
+  does (read in the source).
 - **Open**:
-  - OpenVPN and IPsec listen to another hook, `vpn`, which we do not run. They are not told about
-    a new address. WireGuard is, through `newwanip`. Read in the source of 26.1.11 and 26.7.11;
-    not tried with a tunnel.
-  - OPNsense's gateway monitoring keeps the old source address when only the address changed.
-    Measured in the process list; what it leads to is not known.
-  - The script does not check that the settings were saved, or that the VIP really has the new
-    address afterwards. It notices when the command that sets it fails, but OPNsense's command
-    does not report every failure.
+  - Only the older kind of OpenVPN and IPsec set-up listens to the hook `vpn`, which we do not run.
+    It helps a server bound to the interface, not one bound to the VIP's address: that address is
+    in its own settings (measured for OpenVPN). WireGuard is told, through `newwanip`.
+  - The script does not check that the VIP really has the new address afterwards. It notices when
+    the command that sets it fails, but OPNsense's command does not report every failure.
 
 ### Our errors can take down OPNsense's own pages
 

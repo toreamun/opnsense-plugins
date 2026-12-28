@@ -25,7 +25,7 @@
 namespace OPNsense\CarpVipDhcp;
 
 /**
- * A keeper's id and the names of its run files, for every PHP caller (the service
+ * A keeper's id, the names of its run files and the path of keeper.conf, for every PHP caller (the service
  * registration, the status banner, the follow update). keeperconf.py and keeperconf.sh
  * are the Python and shell counterparts; tests/php/test_keeper_files.php and
  * tests/test_keeper_files.py hold all three to the same names (tests/keeper_files_cases.json),
@@ -34,6 +34,7 @@ namespace OPNsense\CarpVipDhcp;
 final class KeeperFiles
 {
     public const RUN_DIR = '/var/run';
+    public const KEEPER_CONF = '/usr/local/etc/carpvipdhcp/keeper.conf';
 
     /**
      * The keeper's filesystem-safe id: every character of its request address but

@@ -43,11 +43,6 @@ final class FollowedAddress
     {
         $changed = false;
         $bitsChanged = false;
-        if (isset($config['virtualip']['vip']['mode'])) {
-            // write_config serializes a one-element list back to identical XML.
-            $config['virtualip']['vip'] = [$config['virtualip']['vip']];
-        }
-
         foreach (self::carpVips($config, $oldIp) as $i => $vip) {
             if ($oldIp !== $newIp) {
                 $config['virtualip']['vip'][$i]['subnet'] = $newIp;
@@ -85,11 +80,35 @@ final class FollowedAddress
      */
     private static function hasKeeper(array $config, string $ip): bool
     {
-        $keepers = (array)($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'] ?? []);
-        if (isset($keepers['carpVip'])) {
-            $keepers = [$keepers];   // a single keeper that is not in a list, as for the VIPs
+        return in_array($ip, array_column(self::keepers($config), 'carpVip'), true);
+    }
+
+    /**
+     * The firewall aliases that the enabled keepers keep on this address.
+     *
+     * @param array<string, mixed> $config
+     * @return list<string>
+     */
+    public static function aliasNames(array $config, string $ip): array
+    {
+        $names = [];
+        foreach (self::keepers($config) as $keeper) {
+            if (($keeper['carpVip'] ?? '') === $ip && ($keeper['enabled'] ?? '') === '1') {
+                $names[] = trim((string)($keeper['aliasName'] ?? ''));
+            }
         }
-        return in_array($ip, array_column($keepers, 'carpVip'), true);
+        return array_values(array_unique(array_filter($names)));
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @return array<int|string, array<string, mixed>>
+     */
+    private static function keepers(array $config): array
+    {
+        $keepers = (array)($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'] ?? []);
+        // a single keeper that is not in a list, as for the VIPs
+        return isset($keepers['carpVip']) ? [$keepers] : $keepers;
     }
 
     /**
@@ -100,13 +119,10 @@ final class FollowedAddress
      */
     public static function moveKeepers(array &$config, string $oldIp, string $newIp): bool
     {
-        if ($oldIp === $newIp || !isset($config['OPNsense']['CarpVipDhcp']['keepers']['keeper'])) {
+        if ($oldIp === $newIp) {
             return false;
         }
-        $keepers = $config['OPNsense']['CarpVipDhcp']['keepers']['keeper'];
-        if (isset($keepers['carpVip'])) {
-            $keepers = [$keepers];   // a single keeper that is not in a list, as for the VIPs
-        }
+        $keepers = self::keepers($config);
         $changed = false;
         foreach ($keepers as $i => $keeper) {
             if (($keeper['carpVip'] ?? '') === $oldIp) {
@@ -154,8 +170,8 @@ final class FollowedAddress
     }
 
     /**
-     * The CARP VIPs on this address, with their index in the list. A single VIP that is not
-     * in a list is accepted too (config.inc makes it a list).
+     * The CARP VIPs on this address, with their index in the list (config.inc
+     * makes a single VIP a list too).
      *
      * @param array<string, mixed> $config
      * @return array<int|string, array<string, mixed>>
@@ -163,9 +179,6 @@ final class FollowedAddress
     private static function carpVips(array $config, string $ip): array
     {
         $vips = $config['virtualip']['vip'] ?? [];
-        if (isset($vips['mode'])) {
-            $vips = [$vips];
-        }
         return array_filter(
             is_array($vips) ? $vips : [],
             fn($vip) => ($vip['mode'] ?? '') === 'carp' && ($vip['subnet'] ?? '') === $ip

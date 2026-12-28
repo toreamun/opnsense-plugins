@@ -36,8 +36,10 @@ namespace OPNsense\CarpVipDhcp;
 final class FollowUpdate
 {
     private const LOCK_FILE = '/var/run/carpvipdhcp-follow_update.lock';
-    private const KEEPER_CONF = '/usr/local/etc/carpvipdhcp/keeper.conf';
+    private const CONFIG_FILE = '/conf/config.xml';
     private const RENDER_ATTEMPTS = 10;
+    private const START_RETRY_DELAY = 5;
+    private const TABLE_ATTEMPTS = 10;
 
     /** @var resource|null the open lock file while the lock is held */
     private $lock = null;
@@ -55,7 +57,16 @@ final class FollowUpdate
     /** Follow, and return the exit code of the script. */
     public function run(): int
     {
-        if (!$this->takeLock()) {
+        // 'e': close on exec, so a program that is started here does not hold the lock after us.
+        $lock = @fopen(self::LOCK_FILE, 'ce');
+        if ($lock === false) {
+            ScriptLog::report(
+                LOG_ERR,
+                'the lock file ' . self::LOCK_FILE . ' could not be opened; nothing is changed'
+            );
+            return 1;
+        }
+        if (!$this->takeLock($lock)) {
             ScriptLog::report(LOG_WARNING, 'another follow_update is already running; skipping');
             return 0;
         }
@@ -70,22 +81,21 @@ final class FollowUpdate
             return 1;
         }
         $this->removeOldAddress();
-        if ($this->gatewayMoved) {
-            $this->applyRouting();
-        }
+        $this->applyRouting();
         if (!$this->renderKeeperConf()) {
             return 1;
         }
 
-        // BEFORE starting the keeper: PHP file descriptors are not close-on-exec, so it would
-        // inherit the lock and hold it for its whole lifetime -- silently skipping every
-        // later follow on this node. What the lock protects (config write, reconfigure,
-        // template render) is complete here; the rest can be repeated, so a racing late
-        // runner converges harmlessly.
+        // What the lock protects (config write, reconfigure, template render) is complete here,
+        // before the keeper starts; the rest can be repeated, so a racing late runner converges
+        // harmlessly.
         $this->releaseLock();
         $started = $this->replaceKeeper();
         // The VIP has moved, so a keeper that did not start does not stop the rest.
         $this->syncAliases();
+        $this->reloadFilter();
+        $this->waitForAliasTables();
+        $this->dropOldConnections();
         $this->runAddressHooks();
 
         echo $this->summary() . "\n";
@@ -98,11 +108,12 @@ final class FollowUpdate
      * and clobber each other. When another run holds the lock, that run converges to the same
      * address (both nodes share the chaddr, so the ISP hands out one lease), so this one can
      * bow out. The lock is released at the exit too.
+     *
+     * @param resource $lock the open lock file
      */
-    private function takeLock(): bool
+    private function takeLock($lock): bool
     {
-        $lock = fopen(self::LOCK_FILE, 'c');
-        if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+        if (!flock($lock, LOCK_EX | LOCK_NB)) {
             return false;
         }
         $this->lock = $lock;
@@ -149,31 +160,47 @@ final class FollowUpdate
 
         if ($vipChanged || $keeperChanged || $this->gatewayChanged) {
             // Only a keeper change without a VIP change means a missing VIP (a gateway-only
-            // change on an already-moved VIP is fine). keeper.conf is rendered by resolving
-            // the keeper's carpVip against a matching VIP, so without one the keeper is
-            // dropped from the render (lease-keeping stops). Surface it rather than silently
-            // restart into an empty table.
+            // change on an already-moved VIP is fine). The template drops a keeper without a
+            // matching VIP, so lease-keeping stops: say so.
             if ($keeperChanged && !$vipChanged) {
                 ScriptLog::report(
                     LOG_WARNING,
                     "warning: keeper referenced {$oldIp} but no CARP VIP has that subnet"
                 );
             }
-            write_config("carpvipdhcp: follow ISP address {$oldIp} -> {$newIp}");
+            // The VIP is assigned from the file: moved without it, the old address would be gone
+            // and the new one never set.
+            if (!$this->saveConfiguration("carpvipdhcp: follow ISP address {$oldIp} -> {$newIp}")) {
+                ScriptLog::report(LOG_ERR, 'the change was not saved; nothing is moved');
+                return 1;
+            }
             return null;
         }
 
-        // Nothing referenced the old address. Either there is genuinely nothing to do, or a
-        // previous run (or the peer node) already moved the configuration and this is a
-        // retry. If a CARP VIP already carries the new address, apply the derived state again
-        // (VIP assignment, keeper.conf, alias, and the hooks a crashed original may have died
-        // before), so that a half-finished follow is repaired.
+        // Nothing referenced the old address. If a CARP VIP already carries the new one, a
+        // previous run (or the peer node) moved the configuration and this is a retry: apply
+        // the derived state (VIP, keeper.conf, alias, hooks) again, to repair a follow that
+        // stopped half-way.
         if (FollowedAddress::vipInterface($config, $newIp) === null) {
             ScriptLog::report(LOG_WARNING, "no CARP VIP or keeper with address {$oldIp}");
             return 0;
         }
         ScriptLog::report(LOG_NOTICE, "already at {$newIp}; re-applying derived state (idempotent retry)");
         return null;
+    }
+
+    /**
+     * Save, and see that the file has it. Core opens a file it may not write for reading, and does
+     * not look at what the write returned, so it says that all is well then, and on a full disk.
+     */
+    private function saveConfiguration(string $description): bool
+    {
+        global $config;
+        if (!is_array(write_config($description))) {
+            return false;
+        }
+        $file = @simplexml_load_file(self::CONFIG_FILE);
+        return $file !== false && (string)$file->revision->time === (string)$config['revision']['time'];
     }
 
     /**
@@ -231,21 +258,20 @@ final class FollowUpdate
     }
 
     /**
-     * Install the default route of the moved gateway (assigning the VIP does not touch it),
-     * and retarget its monitor, or dpinger keeps probing the OLD gateway and flags it down
-     * (core's post-address-change sequence fires monitor alongside newwanip when the gateway
-     * changes).
+     * Set the routes again. Needed also when the gateway is the same: a route belongs to an
+     * address of the interface, and the kernel removes it with the old one. Where the VIP is the
+     * only address in the gateway's subnet, that is the default route.
+     * Core's function ends with the monitor hook, so dpinger does not keep probing the OLD
+     * gateway and flag it down. For this interface and IPv4 only, as in rc.newwanip: another
+     * WAN and its monitor are left alone.
      */
     private function applyRouting(): void
     {
-        require_once("system.inc");
-        if (function_exists('system_routing_configure')) {
-            system_routing_configure();
-        } else {
-            exec('/usr/local/sbin/configctl interface routes configure 2>&1');
+        if ($this->vipInterface === '') {
+            return;
         }
-        require_once("plugins.inc");
-        plugins_configure('monitor');
+        require_once("system.inc");
+        system_routing_configure(false, [$this->vipInterface], true, 'inet');
     }
 
     /**
@@ -267,7 +293,7 @@ final class FollowUpdate
 
         for ($i = 0; $i < self::RENDER_ATTEMPTS; $i++) {
             exec('/usr/local/sbin/configctl template reload OPNsense/CarpVipDhcp 2>&1');
-            $conf = (string)@file_get_contents(self::KEEPER_CONF);   // missing file -> ''
+            $conf = (string)@file_get_contents(KeeperFiles::KEEPER_CONF);   // missing file -> ''
             if (FollowedAddress::isRendered($conf, $freshFields, $staleFields)) {
                 return true;
             }
@@ -298,6 +324,11 @@ final class FollowUpdate
         // A failed stop is not fatal: the new keeper must start either way, or nothing renews
         // the lease.
         $this->succeeds("$service stop $oldId", LOG_WARNING, 'keeper stop');
+        if ($this->succeeds("$service start $newId", LOG_WARNING, 'keeper start')) {
+            return true;
+        }
+        // Nothing else starts it, so what was in the way for a moment gets a moment.
+        sleep(self::START_RETRY_DELAY);
         return $this->succeeds("$service start $newId", LOG_ERR, 'keeper start');
     }
 
@@ -317,8 +348,65 @@ final class FollowUpdate
     }
 
     /**
+     * Load the firewall rules again: a rule with reply-to or route-to has the gateway's address
+     * in it. The alias sync reloads them only when an alias changed. Not fatal: pf keeps the
+     * rules it has.
+     */
+    private function reloadFilter(): void
+    {
+        // configctl ends with 0 also when the action failed; the answer tells.
+        exec('/usr/local/sbin/configctl filter reload 2>&1', $output);
+        $answer = implode(' | ', array_filter($output));
+        if ($answer !== 'OK') {
+            ScriptLog::report(LOG_ERR, "filter reload failed: {$answer}");
+        }
+    }
+
+    /**
+     * Wait until the table of the synced alias has lost the old address. OPNsense fills it in the
+     * background after the reload, and a connection that is dropped before that comes back with
+     * the old address. It is asked again each time: it skips a refresh while another one runs.
+     */
+    private function waitForAliasTables(): void
+    {
+        global $config;
+        if (!$this->request->movesAddress()) {
+            return;
+        }
+        $old = escapeshellarg($this->request->oldIp);
+        foreach (FollowedAddress::aliasNames($config, $this->request->newIp) as $name) {
+            $hasOld = '/sbin/pfctl -t ' . escapeshellarg($name) . " -T test $old 2>&1";
+            for ($i = 0; $i < self::TABLE_ATTEMPTS; $i++) {
+                exec($hasOld, $output, $status);
+                if ($status !== 0) {
+                    break;
+                }
+                exec('/usr/local/sbin/configctl filter refresh_aliases 2>&1');
+                sleep(1);
+            }
+        }
+    }
+
+    /**
+     * Drop the connections that use the old address or the old gateway, as rc.newwanip does. pf
+     * holds on to both for as long as a connection has traffic, so a client that never stops
+     * sending would never get an answer again. Best effort.
+     */
+    private function dropOldConnections(): void
+    {
+        if ($this->request->movesAddress()) {
+            $address = escapeshellarg($this->request->oldIp);
+            exec("/sbin/pfctl -k 0.0.0.0/0 -k $address 2>&1");
+            exec("/sbin/pfctl -k $address 2>&1");
+        }
+        if ($this->gatewayMoved) {
+            exec('/sbin/pfctl -k gateway -k ' . escapeshellarg((string)$this->request->oldGateway) . ' 2>&1');
+        }
+    }
+
+    /**
      * Parity with a native address change: the newwanip hooks for the VIP's interface, now
-     * that the VIP, routing, keepers and alias all agree. Dynamic DNS and VPN endpoints learn
+     * that the VIP, routing, keepers and alias all agree. Dynamic DNS and WireGuard learn
      * the new address from them. Only when the address changed: a prefix or gateway update
      * leaves those as they are.
      *
@@ -341,6 +429,7 @@ final class FollowUpdate
             . "{$this->request->oldIp} -> {$this->request->newIp}");
         require_once("plugins.inc");
         plugins_configure('newwanip', false, [[$this->vipInterface], 'inet']);
+        openlog('carpvipdhcp', LOG_ODELAY, LOG_USER);   // a hook (Unbound's) may have opened it under its own name
         syslog(LOG_NOTICE, "newwanip hooks for {$this->vipInterface} completed");
     }
 

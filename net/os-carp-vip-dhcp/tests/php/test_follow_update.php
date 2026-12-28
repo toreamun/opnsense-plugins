@@ -42,7 +42,7 @@ $shipped = array_merge(
     glob("$src/mvc/app/models/OPNsense/CarpVipDhcp/*.php")
 );
 foreach ($shipped as $file) {
-    $code = str_replace(["'/var/run", "'/usr/local/etc/carpvipdhcp"], "'$dir", file_get_contents($file));
+    $code = str_replace(["'/var/run", "'/usr/local/etc/carpvipdhcp", "'/conf"], "'$dir", file_get_contents($file));
     file_put_contents("$dir/" . basename($file), $code);
 }
 
@@ -75,6 +75,10 @@ function follow($arguments, $case = [])
         $lock = fopen("$dir/carpvipdhcp-follow_update.lock", 'c');
         flock($lock, LOCK_EX);
     }
+    if ($case['no_lock_file'] ?? false) {
+        @unlink("$dir/carpvipdhcp-follow_update.lock");
+        mkdir("$dir/carpvipdhcp-follow_update.lock");
+    }
     $command = [
         PHP_BINARY, '-d', 'disable_functions=exec,sleep,openlog,syslog,system,shell_exec,passthru,popen,proc_open', '-d', 'include_path=' . __DIR__ . '/follow',
         '-d', 'display_errors=stderr', "$dir/follow_update.php", ...$arguments,
@@ -84,6 +88,9 @@ function follow($arguments, $case = [])
     $output = trim(stream_get_contents($pipes[1]));
     $errors = stream_get_contents($pipes[2]);
     $status = proc_close($process);
+    if ($case['no_lock_file'] ?? false) {
+        rmdir("$dir/carpvipdhcp-follow_update.lock");
+    }
 
     $trace = file("$dir/trace", FILE_IGNORE_NEW_LINES);
     // The lock is kept to the end of the script, unless it was given up for the keeper.
@@ -110,13 +117,25 @@ function follow($arguments, $case = [])
 const SAVE = 'locked: write_config carpvipdhcp: follow ISP address ' . OLD . ' -> ' . NEW_IP;
 const VIPS = 'locked: /usr/local/opnsense/scripts/interfaces/reconfigure_vips.php 2>&1';
 const UNALIAS = "locked: /sbin/ifconfig 'vtnet0' -alias '" . OLD . "' 2>&1";
-const ROUTING = ['locked: load system.inc', 'locked: system_routing_configure', 'locked: hooks monitor [null]', 'locked: hooks monitor []'];
+const ROUTING = [   // for this interface and IPv4 only: another WAN is left alone
+    'locked: load system.inc', 'locked: system_routing_configure [false,["wan"],true,"inet"]', 'locked: hooks monitor [["wan"]]',
+];
 const RENDER = 'locked: /usr/local/sbin/configctl template reload OPNsense/CarpVipDhcp 2>&1';
 const WAIT = 'locked: sleep 1';
 const STOP = "free: /usr/local/etc/rc.d/carpvipdhcp stop '192_0_2_10' 2>&1";
 const START = "free: /usr/local/etc/rc.d/carpvipdhcp start '198_51_100_20' 2>&1";
 const START_SAME = "free: /usr/local/etc/rc.d/carpvipdhcp start '192_0_2_10' 2>&1";
 const ALIASES = 'free: /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/manage_alias.php 2>&1';
+const RELOAD = 'free: /usr/local/sbin/configctl filter reload 2>&1';
+// OPNsense fills the alias tables in the background, so a connection could come back with the old address.
+const TABLE = "free: /sbin/pfctl -t 'wan_vip' -T test '" . OLD . "' 2>&1";
+const TABLE_WAIT = ['free: /usr/local/sbin/configctl filter refresh_aliases 2>&1', 'free: sleep 1'];
+// The connections of an address, and of a gateway, that is no more.
+const DROP_ADDRESS = [
+    "free: /sbin/pfctl -k 0.0.0.0/0 -k '" . OLD . "' 2>&1",
+    "free: /sbin/pfctl -k '" . OLD . "' 2>&1",
+];
+const DROP_GATEWAY = "free: /sbin/pfctl -k gateway -k '" . OLD_GW . "' 2>&1";
 const HOOKS = [
     'free: log carpvipdhcp notice: running newwanip hooks for wan after follow ' . OLD . ' -> ' . NEW_IP,
     'free: hooks newwanip [["wan"],"inet"]',
@@ -125,8 +144,11 @@ const HOOKS = [
 const MOVED = 'updated CARP VIP ' . OLD . ' -> ' . NEW_IP;
 const LOG = 'log carpvipdhcp ';
 
-// The address alone. The keeper starts without the lock, or it would hold it for its lifetime.
-$addressOnly = [SAVE, VIPS, UNALIAS, RENDER, STOP, START, ALIASES, ...HOOKS];
+// The address alone. The kernel takes the default route away with the old address, so the routes
+// are set again also when the gateway is the same. The keeper starts without the lock, or it would hold it for its lifetime.
+$addressOnly = [
+    SAVE, VIPS, UNALIAS, ...ROUTING, RENDER, STOP, START, ALIASES, RELOAD, ...DROP_ADDRESS, ...HOOKS,
+];
 $movedConfig = [NEW_IP, '24', NEW_IP, OLD_GW, OLD_GW];
 same(follow([OLD, NEW_IP]), [0, $addressOnly, MOVED, $movedConfig], 'the address');
 same(follow([OLD, NEW_IP, '-', '-', '-']), [0, $addressOnly, MOVED, $movedConfig], 'the daemon marks the rest unchanged');
@@ -134,7 +156,9 @@ same(follow([OLD, NEW_IP, '', '', '']), [0, $addressOnly, MOVED, $movedConfig], 
 
 // Another subnet: the gateway, its monitor and the prefix too.
 $everything = [OLD, NEW_IP, OLD_GW, NEW_GW, '21'];
-$allSteps = [SAVE, VIPS, UNALIAS, ...ROUTING, RENDER, STOP, START, ALIASES, ...HOOKS];
+$allSteps = [
+    SAVE, VIPS, UNALIAS, ...ROUTING, RENDER, STOP, START, ALIASES, RELOAD, ...DROP_ADDRESS, DROP_GATEWAY, ...HOOKS,
+];
 $allMoved = [NEW_IP, '21', NEW_IP, NEW_GW, NEW_GW];
 same(
     follow($everything),
@@ -147,14 +171,15 @@ $saveSame = 'locked: write_config carpvipdhcp: follow ISP address ' . OLD . ' ->
 $same = 'updated CARP VIP ' . OLD . ' -> ' . OLD;
 same(
     follow([OLD, OLD, '-', '-', '21']),
-    [0, [$saveSame, VIPS, RENDER, STOP, START_SAME, ALIASES], "$same (prefix /21)", [OLD, '21', OLD, OLD_GW, OLD_GW]],
+    [0, [$saveSame, VIPS, ...ROUTING, RENDER, STOP, START_SAME, ALIASES, RELOAD], "$same (prefix /21)",
+        [OLD, '21', OLD, OLD_GW, OLD_GW]],
     'the prefix alone'
 );
 same(
     follow([OLD, OLD, OLD_GW, NEW_GW, '-']),
     [
         0,
-        [$saveSame, VIPS, ...ROUTING, RENDER, STOP, START_SAME, ALIASES],
+        [$saveSame, VIPS, ...ROUTING, RENDER, STOP, START_SAME, ALIASES, RELOAD, DROP_GATEWAY],
         "$same and WAN gateway " . OLD_GW . ' -> ' . NEW_GW,
         [OLD, '24', OLD, NEW_GW, NEW_GW],
     ],
@@ -172,7 +197,7 @@ same(
     follow([OLD, OLD, '-', '-', '24']),
     [
         0,
-        [str_replace(NEW_IP, OLD, $again), VIPS, RENDER, STOP, START_SAME, ALIASES],
+        [str_replace(NEW_IP, OLD, $again), VIPS, ...ROUTING, RENDER, STOP, START_SAME, ALIASES, RELOAD],
         $same,
         [OLD, '24', OLD, OLD_GW, OLD_GW],
     ],
@@ -199,6 +224,18 @@ same(
     follow([OLD, NEW_IP], ['another_run' => true]),
     [0, ['locked: ' . LOG . 'warning: another follow_update is already running; skipping'], '', [OLD, '24', OLD, OLD_GW, OLD_GW]],
     'another run has the lock'
+);
+
+same(
+    follow([OLD, NEW_IP], ['no_lock_file' => true]),
+    [1, ['free: ' . LOG . 'error: the lock file ' . "$dir/carpvipdhcp-follow_update.lock could not be opened; nothing is changed"],
+        '', [OLD, '24', OLD, OLD_GW, OLD_GW]],
+    'a lock that cannot be opened is no other run'
+);
+same(
+    follow([OLD, NEW_IP], ['hooks_rename_log' => true]),
+    [0, $addressOnly, MOVED, $movedConfig],
+    'a hook that opens the log under its own name does not take our last line'
 );
 
 // Only the address of a keeper follows the ISP.
@@ -265,7 +302,7 @@ same(
 same(
     follow([OLD, OLD, OLD_GW, NEW_GW, '21'], ['config' => $other]),
     [
-        0, [$noGateway, $saveSame, VIPS, RENDER, STOP, START_SAME, ALIASES], "$same (prefix /21)",
+        0, [$noGateway, $saveSame, VIPS, ...ROUTING, RENDER, STOP, START_SAME, ALIASES, RELOAD], "$same (prefix /21)",
         [OLD, '21', OLD, '192.0.2.254', '192.0.2.254'],
     ],
     'the prefix still follows'
@@ -327,7 +364,6 @@ same(
 foreach (
     [
         'carpvipdhcp stop' => [STOP, 'warning', 'keeper stop', 0],
-        'carpvipdhcp start' => [START, 'error', 'keeper start', 1],
         'manage_alias' => [ALIASES, 'warning', 'manage_alias', 0],
     ] as $command => [$step, $level, $name, $status]
 ) {
@@ -339,28 +375,75 @@ foreach (
         "$name failed: the follow is finished"
     );
 }
+$withAlias = config();
+$withAlias['OPNsense']['CarpVipDhcp']['keepers']['keeper'][0] += ['enabled' => '1', 'aliasName' => 'wan_vip'];
+foreach (
+    [
+        'the table is refreshed already' => [0, [TABLE]],
+        'at the third look' => [2, [TABLE, ...TABLE_WAIT, TABLE, ...TABLE_WAIT, TABLE]],
+        'never: the follow goes on' => [99, array_merge(...array_fill(0, 10, [TABLE, ...TABLE_WAIT]))],
+    ] as $message => [$stale, $looks]
+) {
+    $steps = $addressOnly;
+    array_splice($steps, array_search(RELOAD, $steps) + 1, 0, $looks);
+    same(
+        follow([OLD, NEW_IP], ['config' => $withAlias, 'stale_tables' => $stale]),
+        [0, $steps, MOVED, $movedConfig],
+        "waits for the synced alias before it drops connections: $message"
+    );
+}
 same(
-    follow([OLD, NEW_IP], ['fails' => ['ifconfig' => 1, 'template reload' => 1]]),
+    preg_grep('/pfctl -t/', follow([OLD, OLD, OLD_GW, NEW_GW, '-'], ['config' => $withAlias])[1]),
+    [],
+    'the address is the same, and so is the table'
+);
+// No keeper renews the lease until one has started, so the start is tried twice.
+$retried = [START, 'free: ' . $report('warning', 'keeper start', 4), 'free: sleep 5', START];
+$steps = $addressOnly;
+array_splice($steps, array_search(START, $steps), 1, $retried);
+same(
+    follow([OLD, NEW_IP], ['fails' => ['carpvipdhcp start' => 4], 'fails_once' => true]),
+    [0, $steps, MOVED, $movedConfig],
+    'the keeper started at the second try'
+);
+$steps = $addressOnly;
+array_splice($steps, array_search(START, $steps), 1, [...$retried, 'free: ' . $report('error', 'keeper start', 4)]);
+same(
+    follow([OLD, NEW_IP], ['fails' => ['carpvipdhcp start' => 4]]),
+    [1, $steps, MOVED, $movedConfig],
+    'the keeper did not start: the rest of the follow is finished'
+);
+// configctl ends with 0 also when the action failed.
+$steps = $addressOnly;
+array_splice($steps, array_search(RELOAD, $steps) + 1, 0, ['free: ' . LOG . 'error: filter reload failed: Error (1)']);
+same(
+    follow([OLD, NEW_IP], ['reload_answer' => 'Error (1)']),
+    [0, $steps, MOVED, $movedConfig],
+    'a filter reload that configd says failed'
+);
+// OPNsense says -1 for a file it cannot lock and false for a user who may not. It does not notice a
+// file it may not write, nor a full disk: the first leaves the old file, the other a cut one.
+foreach ([['save_answer' => -1], ['save_answer' => false], ['file' => 'old'], ['file' => 'cut'], ['file' => 'gone']] as $case) {
+    same(
+        array_slice(follow($everything, $case), 0, 3),
+        [1, [SAVE, 'locked: ' . LOG . 'error: the change was not saved; nothing is moved'], ''],
+        'nothing is moved when the save failed'
+    );
+}
+same(
+    follow([OLD, NEW_IP], ['fails' => ['ifconfig' => 1, 'template reload' => 1, 'pfctl' => 1]]),
     [0, $addressOnly, MOVED, $movedConfig],
     'an alias that is already gone, and a reload judged by its result'
 );
 
 same(follow([OLD, NEW_IP], ['devices' => []])[1], array_values(array_diff($addressOnly, [UNALIAS])), 'no device: no alias to remove');
-$byConfigd = $allSteps;
-array_splice(
-    $byConfigd,
-    array_search(ROUTING[1], $byConfigd),
-    2,
-    ['locked: /usr/local/sbin/configctl interface routes configure 2>&1']
-);
-same(follow($everything, ['no_routing_function' => true])[1], $byConfigd, 'an OPNsense without system_routing_configure()');
 
 // A VIP that names no interface: the address follows, what needs the interface is left out.
 $noInterface = config();
 $noInterface['virtualip']['vip'][0]['interface'] = '';
 same(
     follow($everything, ['config' => $noInterface])[1],
-    [SAVE, VIPS, RENDER, STOP, START, ALIASES],
+    [SAVE, VIPS, RENDER, STOP, START, ALIASES, RELOAD, ...DROP_ADDRESS],
     'a VIP without an interface'
 );
 

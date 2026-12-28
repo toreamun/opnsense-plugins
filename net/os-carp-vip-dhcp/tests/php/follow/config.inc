@@ -21,9 +21,22 @@ spl_autoload_register(function ($class) {
 /** Note one step, and whether the follow lock is held while it runs. */
 function trace($step)
 {
-    $lock = fopen(getenv('FOLLOW_DIR') . '/carpvipdhcp-follow_update.lock', 'c');
-    $held = !flock($lock, LOCK_EX | LOCK_NB);
+    $lock = @fopen(getenv('FOLLOW_DIR') . '/carpvipdhcp-follow_update.lock', 'c');
+    $held = $lock && !flock($lock, LOCK_EX | LOCK_NB);
     file_put_contents(getenv('FOLLOW_DIR') . '/trace', ($held ? 'locked: ' : 'free: ') . $step . "\n", FILE_APPEND);
+}
+
+/** A program started now gets every open file that is not close-on-exec, and would hold the lock for its lifetime. */
+function check_lock_is_not_inherited()
+{
+    foreach (glob('/proc/self/fd/*') as $file) {
+        if (str_ends_with((string)@readlink($file), '/carpvipdhcp-follow_update.lock')) {
+            preg_match('/^flags:\s*(\d+)/m', file_get_contents('/proc/self/fdinfo/' . basename($file)), $flags);
+            if (!(octdec($flags[1]) & 02000000)) {
+                trace('THE LOCK IS INHERITED');
+            }
+        }
+    }
 }
 
 /** The keeper.conf the template would write: a keeper without its VIP has no record. */
@@ -46,6 +59,7 @@ if (!function_exists('exec')) {
     function exec($command, &$output = null, &$status = null)
     {
         global $case, $saved, $reloads;
+        check_lock_is_not_inherited();
         trace($command);
         if (str_contains($command, 'template reload') && !($case['no_keeper_conf'] ?? false)) {
             // configd may still read the configuration from before the save.
@@ -55,10 +69,21 @@ if (!function_exists('exec')) {
         $status = 0;
         foreach ($case['fails'] ?? [] as $part => $code) {
             if (str_contains($command, $part)) {
+                if ($case['fails_once'] ?? false) {
+                    unset($case['fails'][$part]);
+                }
                 $output[] = 'first line';
                 $output[] = 'second line';
                 $status = $code;
             }
+        }
+        if (str_contains($command, '-T test')) {
+            // pfctl: 0 when the table has the address, 2 when not.
+            $status = ($case['stale_tables'] ?? 0) > 0 ? 0 : 2;
+            $case['stale_tables'] = ($case['stale_tables'] ?? 0) - 1;
+        }
+        if ($status === 0 && str_contains($command, 'filter reload')) {
+            $output = [$case['reload_answer'] ?? 'OK', '', ''];   // configctl ends with empty lines
         }
         return '';
     }
@@ -87,9 +112,21 @@ if (!function_exists('exec')) {
 
 function write_config($description)
 {
-    global $config, $saved;
-    $saved[] = $config;
+    global $case, $config, $saved;
     trace("write_config $description");
+    if (isset($case['save_answer'])) {
+        return $case['save_answer'];
+    }
+    $config['revision'] = ['time' => '1767000000.5'];
+    $file = getenv('FOLLOW_DIR') . '/config.xml';
+    @unlink($file);
+    $texts = ['old' => '1766000000.5</time></revision></opnsense>', 'cut' => '17670'];
+    if (($case['file'] ?? '') !== 'gone') {
+        $rest = $texts[$case['file'] ?? ''] ?? '1767000000.5</time></revision></opnsense>';
+        file_put_contents($file, "<opnsense><revision><time>$rest");
+    }
+    $saved[] = $config;
+    return $config;
 }
 
 function get_real_interface($interface)
@@ -100,6 +137,10 @@ function get_real_interface($interface)
 
 function plugins_configure($hook, $verbose = false, $args = [])
 {
+    global $case;
+    if ($case['hooks_rename_log'] ?? false) {
+        openlog('unbound', LOG_ODELAY, LOG_DAEMON);
+    }
     trace("hooks $hook " . json_encode($args) . ($verbose ? ' verbose' : ''));
 }
 

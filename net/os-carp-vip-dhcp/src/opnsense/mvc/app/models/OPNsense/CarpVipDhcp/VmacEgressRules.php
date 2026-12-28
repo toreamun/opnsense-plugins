@@ -76,7 +76,7 @@ class VmacEgressRules
     }
 
     /** The fields these rules judge. A keeper's own refusal sits on the first of them the save changed. */
-    public const MESSAGE_FIELDS = ['vmacEgress', 'carpVip', 'enabled', 'chaddrOverride'];
+    public const JUDGED_FIELDS = ['vmacEgress', 'carpVip', 'enabled', 'chaddrOverride'];
 
     /**
      * The fields of a keeper this save changes that are judged: all of 'changed',
@@ -92,7 +92,7 @@ class VmacEgressRules
         if (empty($keeper['enabled'])) {
             $fields = array_diff($fields, ['enabled']);
         }
-        return array_values(array_intersect(self::MESSAGE_FIELDS, $fields));
+        return array_values(array_intersect(self::JUDGED_FIELDS, $fields));
     }
 
     /**
@@ -100,7 +100,7 @@ class VmacEgressRules
      *     ref: string, vmacEgress?: bool, enabled?: bool, carpVip?: string, chaddrOverride?: string,
      *     changed?: list<string>
      * }> $keepers ref: the model reference; changed: the names of the fields this save
-     *     changes (of enabled, carpVip, chaddrOverride, vmacEgress)
+     *     changes (of JUDGED_FIELDS)
      * @param array<array<string, string>> $vips the virtualip.vip entries: 'mode', 'subnet',
      *     'interface', 'vhid'
      * @param array<string, array<string, string>> $interfaces interface key => 'if' (the

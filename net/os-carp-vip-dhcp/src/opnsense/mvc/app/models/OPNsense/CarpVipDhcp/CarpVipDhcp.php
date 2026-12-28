@@ -295,7 +295,7 @@ class CarpVipDhcp extends BaseModel
         $keepers = [];
         foreach ($this->keepers->keeper->iterateItems() as $keeper) {
             $changed = [];
-            foreach (VmacEgressRules::MESSAGE_FIELDS as $name) {
+            foreach (VmacEgressRules::JUDGED_FIELDS as $name) {
                 if ($keeper->$name->isFieldChanged()) {
                     $changed[] = $name;
                 }

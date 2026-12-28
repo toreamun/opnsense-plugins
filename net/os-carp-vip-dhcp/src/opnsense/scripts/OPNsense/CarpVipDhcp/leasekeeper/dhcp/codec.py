@@ -75,8 +75,7 @@ def encode_bootp_request(chaddr: bytes, xid: int, ciaddr: str, flags: int,  # py
     clamped to the 16-bit field here, so a long exchange can never make the pack
     raise and stop the sends."""
     # BOOTP header, network byte order: op/htype/hlen/hops as 4 u8 (4B), xid as
-    # u32 (I), secs and flags as u16 each (HH). hlen=6 (MAC
-    # length), hops=0.
+    # u32 (I), secs and flags as u16 each (HH). hlen=6 (MAC length), hops=0.
     hdr = struct.pack("!4BIHH", BootpOp.REQUEST, HTYPE_ETHERNET, 6, 0, xid, max(0, min(int(secs), 0xFFFF)), flags)
     hdr += ip4_bytes(ciaddr) + b"\x00" * 12                  # ciaddr, then yiaddr/siaddr/giaddr zero
     hdr += chaddr.ljust(16, b"\x00")[:16]                    # chaddr field (16 bytes)

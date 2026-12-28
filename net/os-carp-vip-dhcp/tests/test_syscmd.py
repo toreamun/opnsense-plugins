@@ -66,17 +66,18 @@ def test_run_none_on_timeout(monkeypatch):
     assert syscmd.run(["/slow"]) is None
 
 
-@pytest.mark.parametrize("ask, command", [
-    (lambda: syscmd.route_get("default"), "get"),
-    *((lambda command=command: syscmd.route_command(command, "default"), command.value)
-      for command in (syscmd.RouteCommand.ADD, syscmd.RouteCommand.CHANGE, syscmd.RouteCommand.DELETE)),
+@pytest.mark.parametrize("ask, args, command", [
+    (syscmd.route_get, (), "get"),
+    (syscmd.route_command, (syscmd.RouteCommand.ADD,), "add"),
+    (syscmd.route_command, (syscmd.RouteCommand.CHANGE,), "change"),
+    (syscmd.route_command, (syscmd.RouteCommand.DELETE,), "delete"),
 ])
-def test_a_route_command_that_times_out_is_logged_as_plain_text(monkeypatch, caplog, ask, command):
+def test_a_route_command_that_times_out_is_logged_as_plain_text(monkeypatch, caplog, ask, args, command):
     def boom(cmd, **_k):
         raise subprocess.TimeoutExpired(cmd=cmd, timeout=5)
     monkeypatch.setattr(syscmd.subprocess, "run", boom)
     with caplog.at_level("WARNING", logger=syscmd.LOG.name):
-        assert ask() is None
+        assert ask(*args, "default") is None
     assert f"'-n', '{command}', '-inet'" in caplog.text and "RouteCommand" not in caplog.text
 
 

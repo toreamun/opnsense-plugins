@@ -112,7 +112,7 @@ class CarpVipDhcpStatus extends AbstractStatus
         foreach (KeeperHealth::unapplied($keepers, $vips, $records) as $carpVip => $what) {
             $reason = $what === 'vhid'
                 ? gettext('its VHID was changed; press Apply on the Settings page')
-                : gettext('enabled, but not running on this node; press Apply on the Settings page. If that does not help, check the interface of its VIP');
+                : gettext('enabled, but not running on this node; press Apply, or check the interface of its VIP');
             $maybePassing[$carpVip] = "$carpVip ($reason)";
         }
         foreach (KeeperHealth::keepersWithoutCarpVip($keepers, $vips) as $carpVip) {

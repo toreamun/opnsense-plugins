@@ -33,8 +33,7 @@ use OPNsense\System\SystemStatusCode;
 
 /**
  * Raise a dashboard banner when a CARP-VIP DHCP lease keeper stops holding its lease, from
- * the heartbeat files that the CARP service-status hook reads too. Core polls
- * collectStatus(), so the banner clears by itself once every keeper is healthy again. A
+ * its heartbeat file. Core polls collectStatus(), so the banner clears by itself once every keeper is healthy again. A
  * grace period keeps a reboot or a keeper restart from flashing a false alarm.
  */
 class CarpVipDhcpStatus extends AbstractStatus
@@ -44,7 +43,7 @@ class CarpVipDhcpStatus extends AbstractStatus
     private const REWRITE = 'rewrite';
     // A healthy keeper rewrites its heartbeat every ~30s; the largest legitimate
     // gap is a failed acquire and its backoff, a few minutes at worst. 600s
-    // reliably means a stalled daemon (the CARP hook uses the same limit).
+    // reliably means a stalled daemon (status.py uses the same limit).
     private const HEARTBEAT_STALE_SECS = 600;
     // How long a problem that a start or a role change passes through must last.
     private const ALERT_GRACE_SECS = 300;
@@ -271,9 +270,8 @@ class CarpVipDhcpStatus extends AbstractStatus
 
     /**
      * null if the keeper is healthy, otherwise what is wrong and whether that is certain.
-     * Judges what the CARP service-status hook judges (a stale heartbeat, MISMATCH, cfgerr,
-     * demote_now), but for every keeper, not only one that fails over on loss. Besides that
-     * the VLAN priority, a missing VIP, the source-MAC rewrite and a silent gateway.
+     * A stale heartbeat, MISMATCH, cfgerr, demote_now, the VLAN priority, a missing VIP, the
+     * source-MAC rewrite and a silent gateway.
      *
      * @return array{reason: string, certain: bool}|null
      */

@@ -20,14 +20,13 @@
                 <chaddrOverride type="MacAddressField">
                 </chaddrOverride>
 
-                <!-- The template turns this into the follow and demote keys of keeper.conf. -->
+                <!-- The template turns this into the follow key of keeper.conf. -->
                 <leasePolicy type="OptionField">
                     <Required>Y</Required>
                     <Default>follow</Default>
                     <OptionValues>
                         <follow>Follow dynamic address</follow>
                         <enforce>Enforce reservation</enforce>
-                        <failover>Enforce reservation and fail over on loss</failover>
                     </OptionValues>
                 </leasePolicy>
 

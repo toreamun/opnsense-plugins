@@ -121,7 +121,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [DHCP options are credentials](#dhcp-options-are-credentials) | field, source | settled |
 | **CARP and the pair** | | |
 | [Two addresses for three seconds give two masters](#two-addresses-for-three-seconds-give-two-masters) | bench | open |
-| [Fail over on loss is never triggered](#fail-over-on-loss-is-never-triggered) | bench, source | open |
+| [Fail over on loss is never triggered](#fail-over-on-loss-is-never-triggered) | bench, source | settled |
 | [Failover does not help against the ISP](#failover-does-not-help-against-the-isp) | source | settled |
 | [The demotion counter is global and additive](#the-demotion-counter-is-global-and-additive) | field, bench | settled |
 | [The first node up after a power cut is right to lead](#the-first-node-up-after-a-power-cut-is-right-to-lead) | production, bench | settled |
@@ -833,15 +833,16 @@ and that no address has slipped in. It cannot check that the text is still true.
   the node was demoted. After a reboot the hook ran before the keeper had started, and the node
   stayed demoted.
 - **Shows**: OPNsense runs these hooks only at boot. A service must ask for a new check itself,
-  and the plugin never does. The lease policy **Enforce reservation and fail over on loss**
-  therefore does not do what its name says. It is off by default.
-- **Did**: nothing yet. The hook itself was made stricter in 1.20.0 (a keeper silent for ten
-  minutes, an empty file and a configuration error all count as failed).
-- **Where**: `src/etc/rc.carp_service_status.d/carpvipdhcp`; `test_carp_status_hook.py`; row
-  TMR-8.
+  and the plugin never did. The lease policy **Enforce reservation and fail over on loss**
+  had therefore never done what its name said, from 1.0 on. All it did was harm after a reboot.
+- **Did**: removed the policy and the hook in 1.22.0. A keeper that had it enforces. The upgrade
+  takes back a demotion the hook had left. A repair would have needed a brake: with the ISP down,
+  both nodes would lose the lease in turn and hand the role back and forth, by our reckoning about
+  once a minute. It would also have needed something outside the keeper to ask for the check, as
+  one that hangs cannot. And it helps only against a fault in one node (the next finding).
+- **Where**: `+POST_INSTALL.post`, `LegacyKeeperFields.php:leasePolicy`;
+  `test_package_scripts.py`, `test_migration.php`, `test_settings.php`; row TMR-8.
 - **Certainty**: measured. We had read the documentation as if OPNsense called the hook regularly.
-- **Open**: the fix must also have a brake. With the ISP down, both nodes would lose the lease in
-  turn and could hand the role back and forth, by our reckoning about once a minute.
 
 ### Failover does not help against the ISP
 
@@ -851,7 +852,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   help from us. With a switch between the node and the ONT, physical or virtual, the node does not
   see it, and CARP does not move
   ([#110](https://github.com/toreamun/opnsense-plugins/issues/110)).
-- **Did**: that is why the policy above is not the default, and why the guide says what it is for.
+- **Did**: that is one reason why the policy above was removed and not repaired.
 - **Where**: [single-IP guide, 9.4](single-ip-wan-carp.md#s9).
 - **Certainty**: reasoning.
 
@@ -862,7 +863,7 @@ and that no address has slipped in. It cannot check that the text is still true.
   for a while after a start.
 - **Shows**: a demotion counts for every VIP of the node, not only the WAN's. A direct write
   drifts. A failover test in the first minutes after a boot says little.
-- **Did**: the plugin never writes the counter; it only answers OPNsense's hook. The status page
+- **Did**: the plugin never writes the counter. The status page
   shows the value, and from 1.22.0 it warns when the value is below zero.
 - **Where**: `status.py`, `status.volt` (`demotionCell`).
 - **Certainty**: measured.

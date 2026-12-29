@@ -43,8 +43,8 @@ SEAMS = {
         {"src/opnsense/service/templates/OPNsense/CarpVipDhcp/+TARGETS": 1,
          f"{_SCRIPTS}/keeperconf.py": 1,
          "src/opnsense/mvc/app/models/OPNsense/CarpVipDhcp/KeeperFiles.php": 1,
-         "src/etc/rc.d/carpvipdhcp": 1, "src/etc/rc.carp_service_status.d/carpvipdhcp": 1},
-        "+TARGETS, keeperconf.KEEPER_CONF, KeeperFiles::KEEPER_CONF, rc.d, CARP status hook"),
+         "src/etc/rc.d/carpvipdhcp": 1},
+        "+TARGETS, keeperconf.KEEPER_CONF, KeeperFiles::KEEPER_CONF, rc.d"),
     "process liveness probe": (
         # kill(pid, 0) in Python; in the shell, the digit check of a pid read from a
         # pidfile, or kill -0 straight on a command substitution (rc.d's check of a

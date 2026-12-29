@@ -304,7 +304,7 @@ def test_a_pause_is_never_shorter_than_ten_seconds_while_there_is_time(lk, monke
 
 
 def test_the_upkeep_goes_on_in_a_long_pause(lk, monkeypatch):
-    # The CARP hook and the banner judge the heartbeat's age, and a gateway forgets the VIP:
+    # The Status page and the banner judge the heartbeat's age, and a gateway forgets the VIP:
     # a pause of minutes must not stop what is due every half minute.
     k, _clock = _line(lk, monkeypatch, lease=LONG)
     k._maintain_step()

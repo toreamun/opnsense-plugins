@@ -327,15 +327,14 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         return self._dhcp.binding.yiaddr
 
     def _publish_mismatch(self, got, want):
-        """The server handed another address than the enforced reservation: the CARP
-        hook and the status banner read MISMATCH from the heartbeat file, so it stays
+        """The server handed another address than the enforced reservation: the
+        Status page and the banner read MISMATCH from the heartbeat file, so it stays
         there through every later heartbeat until an ACK is adopted. When the reservation is enforced an
         adopted ACK is one for the requested address (another goes through here), so
         that ACK is the proof the server is right again; holding the requested address
         is not (a RENEW handed another address keeps the held lease). It also ends when
         the node is a confirmed backup: a backup sends no DHCP and could never replace
-        it, so it would stay ineligible until the keeper restarts, and the demotion the
-        mismatch asked for has happened."""
+        it, so it would be warned of until the keeper restarts."""
         self._mismatch = (got, want, self._dhcp.acks_accepted)
         write_heartbeat(self._cfg.heartbeat_path, mismatch_line(time.time(), got, want))
 
@@ -689,7 +688,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
 
         while not self._signals.stopping:
             # The keeper must NEVER die on a bad DHCP state: catch any unexpected
-            # error, keep the heartbeat fresh so CARP does not falsely demote us,
+            # error, keep the heartbeat fresh so it does not look hung,
             # and retry after a short backoff.
             try:
                 self._maintain_step()

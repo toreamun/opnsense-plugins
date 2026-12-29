@@ -94,7 +94,7 @@ def _engine_reads_a_mode():
 
 def test_a_keeper_with_only_what_it_must_have(render):
     assert render([_keeper()]) == [{
-        "request": VIP, "iface": "vtnet0", "chaddr": "00:00:5e:00:01:95", "demote": "0", "vhid": "149",
+        "request": VIP, "iface": "vtnet0", "chaddr": "00:00:5e:00:01:95", "vhid": "149",
         "follow": "0", "cidmode": "mac", "hostname": "", "arpnudge": "0", "arplistenpromisc": "0",
         "defaultroutemode": "off", "backupegress": "0", "backupegressform": "split", "backupegressgateway": "",
         "backupegressinterface": "", "backupegressprefixes": "", "vlanpcp": "", "sendopts": "", "reqopts": "",
@@ -111,7 +111,7 @@ def test_every_setting_reaches_its_field(render):
     record, = render([_keeper(**settings)])
 
     assert record == {
-        "request": VIP, "iface": "vtnet0", "chaddr": "02:00:00:00:00:01", "demote": "0", "vhid": "149",
+        "request": VIP, "iface": "vtnet0", "chaddr": "02:00:00:00:00:01", "vhid": "149",
         "follow": "0", "cidmode": "mac", "hostname": "a&b", "arpnudge": "120", "arplistenpromisc": "1",
         "defaultroutemode": "own", "backupegress": "1", "backupegressform": "prefixes",
         "backupegressgateway": "198.51.100.1", "backupegressinterface": "vlan0.5",
@@ -119,20 +119,21 @@ def test_every_setting_reaches_its_field(render):
         "reqopts": "42,43", "vipbits": "24", "wangw": "", "minlease": "300", "vmacegress": "1"}
 
 
-@pytest.mark.parametrize("policy, follow, demote", [
-    ("enforce", "0", "0"), ("follow", "1", "0"), ("failover", "0", "1")])
-def test_the_lease_policy_becomes_two_flags(render, policy, follow, demote):
+@pytest.mark.parametrize("policy, follow", [
+    ("enforce", "0"), ("follow", "1"),
+    ("failover", "0")])      # an older version's, not saved again yet: it enforced too
+def test_the_lease_policy_becomes_a_flag(render, policy, follow):
     record, = render([_keeper(leasePolicy=policy)])
-    assert (record["follow"], record["demote"]) == (follow, demote)
+    assert record["follow"] == follow
 
 
 def test_a_keeper_that_was_never_migrated_keeps_its_identity(render):
     old = _node("keeper", {"enabled": "1", "carpVip": VIP, "vendorClass": "abc", "clientId": "01:02",
-                           "followIp": "1", "demoteOnLeaseLoss": "1"})
+                           "followIp": "1"})
     record, = render([old])
     assert "cidmode" not in record
-    assert {k: record[k] for k in ("vendorclass", "clientid", "follow", "demote")} == {
-        "vendorclass": "abc", "clientid": "01:02", "follow": "1", "demote": "1"}
+    assert {k: record[k] for k in ("vendorclass", "clientid", "follow")} == {
+        "vendorclass": "abc", "clientid": "01:02", "follow": "1"}
 
 
 @pytest.mark.parametrize("keepers, vips", [

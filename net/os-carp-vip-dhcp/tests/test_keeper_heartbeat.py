@@ -12,7 +12,7 @@ from leasekeeper.heartbeat import write_heartbeat
 
 
 def test_a_heartbeat_is_never_seen_half_written(tmp_path, monkeypatch):
-    # The CARP hook demotes the node on an empty heartbeat, so the old line must stand until the new one is whole.
+    # The banner and the Status page can read it at any moment, so the old line must stand until the new one is whole.
     path = tmp_path / "keeper.hb"
     path.write_text("the old line")
     seen = []
@@ -58,7 +58,7 @@ def _mismatched_keeper(lk, tmp_path, master=True):
 
 @pytest.mark.parametrize("master", [True, None])
 def test_a_refused_address_stays_in_the_heartbeat_until_an_ack_replaces_it(lk, tmp_path, master):
-    # The CARP hook and the status banner read MISMATCH from the heartbeat file. Every
+    # The status page and the banner read MISMATCH from the heartbeat file. Every
     # later heartbeat (the next acquire step, the tick) must keep it there, not only the
     # one written at the refusal, on a master and while the role is not yet known.
     keeper, hb = _mismatched_keeper(lk, tmp_path, master)
@@ -221,7 +221,7 @@ def test_hb_master_token_true_without_vhid(lk, tmp_path):
 
 
 def test_hb_demote_now_only_for_lease_less_master_past_grace(lk, tmp_path):
-    # demote_now drives the CARP hook's demote=1 decision: set only for a master that
+    # demote_now makes the banner warn at once: set only for a master that
     # has stayed lease-less past DEMOTE_GRACE, never for a backup or a bound master,
     # and a just-promoted master is spared during its acquire grace.
     hb = tmp_path / "hb"
@@ -297,7 +297,7 @@ def test_maintain_step_demotion_publishes_backup_role_not_stale_demote_now(lk, t
     # A lease-less master demoted to backup, first observed at _maintain_step's role
     # gate, must publish master=0/demote_now=0 in that step's heartbeat, not a stale
     # master=1/demote_now=1 carried over from the pre-demotion role (which would read as
-    # a backup asking the CARP hook to demote it). The gate commits the role first.
+    # a backup that should hold the lease). The gate commits the role first.
     hb = tmp_path / "hb"
     keeper = _keeper(lk, vhid=199, heartbeat_path=str(hb))
     keeper._role.last_known_master = True
@@ -387,7 +387,7 @@ def test_heartbeat_line_renders_the_vmac_token(lk):
 def test_a_wall_clock_step_forward_does_not_end_the_demote_grace(lk, tmp_path, monkeypatch):
     # A master that has just lost its lease (or was just promoted) is inside the acquire
     # grace. The wall clock stepping forward (NTP after boot) must not end that grace: the
-    # hook would demote a master in the middle of a normal acquire.
+    # banner would warn in the middle of a normal acquire.
     wall = _wall_clock(monkeypatch)
     hb = tmp_path / "hb"
     keeper = _keeper(lk, vhid=199, heartbeat_path=str(hb))
@@ -414,7 +414,7 @@ def test_a_wall_clock_step_back_does_not_extend_the_demote_grace(lk, tmp_path, m
     assert " demote_now=1" in hb.read_text()
 
 
-# ---- how old the heartbeat gets: the CARP hook demotes a node whose heartbeat is 600 s old ----
+# ---- how old the heartbeat gets: one of 600 s counts as a hung keeper ----
 
 def _hour_long_keeper(lk, monkeypatch, tmp_path, *, master=True, bound=True):
     """A keeper on a fake clock whose waits only move the clock, with a stop after one

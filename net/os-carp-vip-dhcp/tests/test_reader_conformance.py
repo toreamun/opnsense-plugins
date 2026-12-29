@@ -1,14 +1,13 @@
 """Conformance between the shell and Python keeper.conf readers.
 
-keeperconf.sh (sourced by the rc.d service and the CARP status hook) is the shell
-counterpart of keeperconf.read_keeper_records. A shared parser already means the two
-shell consumers cannot drift from each other; this pins that the shell parser
-extracts the same field split the Python reader does, field for field, so a
-future edit to one that misses the other is caught.
+keeperconf.sh (sourced by the rc.d service) is the shell counterpart of
+keeperconf.read_keeper_records. This pins that the shell parser extracts the same
+field split the Python reader does, field for field, so a future edit to one that
+misses the other is caught.
 
 Scope: this compares the field splitter only. read_keeper_records additionally strips
 the line, skips blank/comment lines and requires a request; those behaviours live
-in the shell CALLERS (rc.d, the CARP hook), not in carpvipdhcp_parse_line, so they
+in the shell caller (rc.d), not in carpvipdhcp_parse_line, so they
 are out of scope here (the fixtures are clean single records). Runs only where a
 POSIX sh is on PATH -- always on the CI Linux runner; it is skipped (not failed)
 on a dev box without one, so shell parser changes must be validated under CI.
@@ -34,20 +33,20 @@ _UNDER_CI = os.environ.get("CI") == "true"
 
 # The keeper.conf keys carpvipdhcp_parse_line extracts (each into the shell
 # variable of the same name); the daemon reads the other keys itself.
-_KEYS = ["request", "iface", "chaddr", "demote"]
+_KEYS = ["request", "iface", "chaddr"]
 
 _FIXTURES = [
     # A full record (the keys the shell parser skips must not disturb the others).
-    ("request=198.51.100.101|iface=igb1|chaddr=00:00:5e:00:01:95|demote=0|vhid=149|"
+    ("request=198.51.100.101|iface=igb1|chaddr=00:00:5e:00:01:95|vhid=149|"
      "follow=1|cidmode=default|hostname=|arpnudge=240|arplistenpromisc=0|"
      "defaultroutemode=enforce|backupegress=1|backupegressform=split|"
      "backupegressgateway=10.0.0.1|backupegressinterface=em0|backupegressprefixes=|vmacegress=1"),
     # Reordered, an unknown key, and a key missing.
     "vhid=42|newkey=x|request=1.2.3.4|iface=em0|chaddr=aa",
     # An empty value, and a value that itself contains '='.
-    "request=1.2.3.4|iface=em0|chaddr=id=with=eq|demote=",
+    "request=1.2.3.4|chaddr=id=with=eq|iface=",
     # A leading-dash value (must survive as the value).
-    "request=1.2.3.4|iface=-foo|chaddr=aa|demote=-bad",
+    "request=1.2.3.4|iface=-foo|chaddr=-bad",
     # A glob/special character in a value (guards the "no glob side effects"
     # contract against a future missing quote in the parser).
     "request=1.2.3.4|iface=a[b]*c|chaddr=aa",

@@ -93,11 +93,9 @@
                 + "{{ lang._('Accepts a changed DHCP address and rewrites the CARP VIP to match') }}"
                 + '">' + "{{ lang._('follow') }}" + '</span>';
         }
-        const failoverSuffix = (k.lease_policy === 'failover')
-            ? ' + ' + "{{ lang._('fail over') }}" : '';
         return '<span class="label label-default" title="'
             + "{{ lang._('Enforces the fixed reservation; a different address raises a mismatch') }}"
-            + '">' + "{{ lang._('enforce') }}" + failoverSuffix + '</span>';
+            + '">' + "{{ lang._('enforce') }}" + '</span>';
     }
 
     // How each lease state of status.py (LeaseState) looks. The Service column says that a

@@ -99,7 +99,7 @@ LOG_MAX_BYTES = 512 * 1024
 LOG_BACKUP_COUNT = 3
 
 # keeper.conf keys and the argparse destinations they fill (template keys; see
-# keeperconf.py). "demote" is read only by the CARP status hook and status.py.
+# keeperconf.py).
 _CONF_VALUE_DESTS = {
     "request": "request_ip",
     "iface": "iface",

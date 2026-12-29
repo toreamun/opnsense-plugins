@@ -1,5 +1,5 @@
 """The CARP-role state machine for one keeper (RoleWatcher): the master/backup role, the early-renew
-latch and the demote-on-lease-loss grace clock. The probe, the promotion side effects and the
+latch and the grace clock of a master without a lease. The probe, the promotion side effects and the
 role-change hook are injected, so it has no capture / route / nudge dependencies. Also the
 CARP-master decision helpers: carp_master_from_text on ifconfig text, and probe_carp_master, which
 runs the ifconfig probe itself.
@@ -131,16 +131,14 @@ class RoleWatcher:
         self._early_renew_armed = False
 
     def update_demote_due(self, now, bound):
-        """Whether a demote=1 keeper should now be demoted: it is the CARP master but has
+        """Whether to report a master without a lease (demote_now): it is the CARP master but has
         been unable to hold the requested lease (`bound` is False) for longer than
         DEMOTE_GRACE. A just-promoted master's normal acquire DORA falls inside the grace,
-        so it is not demoted mid-acquire; a passive backup (never master) and a healthy
+        so it is not reported mid-acquire; a passive backup (never master) and a healthy
         bound master never qualify. Level-based: the unbound-as-master epoch is set on the
         first master-and-lease-less tick and cleared the moment the node binds or leaves
         master (so a promote->demote flap resets the clock, and a probe glitch does not,
-        since last_known_master keeps its last definite role). Published unconditionally -- the
-        daemon does not know the demote flag (it lives only in keeperconf for the hook),
-        so the hook's own demote=1 gate decides which keepers act on this token."""
+        since last_known_master keeps its last definite role)."""
         if self.last_known_master is True and not bound:
             if self._unbound_master_since is None:
                 self._unbound_master_since = now

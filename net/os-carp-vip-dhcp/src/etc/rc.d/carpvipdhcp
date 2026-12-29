@@ -22,8 +22,7 @@ keeper_script="${scripts_dir}/lease_keeper.py"
 conf="/usr/local/etc/carpvipdhcp/keeper.conf"
 log_dir="/var/log"
 
-# Shared keeper.conf line parser and keeper file names, also sourced by the CARP
-# status hook, so the readers cannot drift (and it is unit-tested against keeperconf.py).
+# Shared keeper.conf line parser and keeper file names (unit-tested against keeperconf.py).
 . "${scripts_dir}/keeperconf.sh"
 # The source-MAC rewrite's stop guard: carpvipdhcp_vmac_stop_rule. Guarded:
 # during an upgrade from a version without vmac.sh the new rc.d can land first, and a

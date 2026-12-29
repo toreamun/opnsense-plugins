@@ -90,7 +90,7 @@ def test_main_once_closes_keeper_without_arming_wakeup_fd(monkeypatch):
     assert not armed                           # --once never armed the signal wakeup fd
 
 
-_CONF_LINE = ("request=100.64.4.7|iface=vtnet0|chaddr=00:00:5e:00:01:fe|demote=0|vhid=254|"
+_CONF_LINE = ("request=100.64.4.7|iface=vtnet0|chaddr=00:00:5e:00:01:fe|vhid=254|"
               "follow=1|cidmode=default|hostname=fw1|arpnudge=120|"
               "arplistenpromisc=0|defaultroutemode=enforce|backupegress=1|backupegressform=split|"
               "backupegressgateway=10.0.0.1|backupegressinterface=|backupegressprefixes=|vlanpcp=6")
@@ -297,14 +297,13 @@ def test_main_flag_field_turns_its_flag_on(monkeypatch, tmp_path, flag_key, read
 
 def test_daemon_reads_every_keeper_conf_key():
     # The daemon's key map is the only place a keeper.conf field becomes a setting: a
-    # key the template emits but the map lacks would be ignored silently. "demote" is
-    # read only by the CARP status hook.
+    # key the template emits but the map lacks would be ignored silently.
     template = os.path.join(os.path.dirname(__file__), "..", "src", "opnsense", "service",
                             "templates", "OPNsense", "CarpVipDhcp", "keeper.conf")
     with open(template, encoding="utf-8") as f:
         emitted = set(re.findall(r"(\w+)=\{\{", f.read()))
-    assert {"request", "cidmode", "demote"} <= emitted      # the regex itself still matches
-    assert set(lease_keeper._CONF_VALUE_DESTS) | set(lease_keeper._CONF_FLAG_DESTS) | {"demote"} == emitted
+    assert {"request", "cidmode"} <= emitted      # the regex itself still matches
+    assert set(lease_keeper._CONF_VALUE_DESTS) | set(lease_keeper._CONF_FLAG_DESTS) == emitted
 
 
 def test_the_exit_codes_keep_their_numbers():

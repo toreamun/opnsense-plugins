@@ -44,7 +44,7 @@ ARP_CONFIRM_NUDGE_INTERVALS = 3
 ARP_CONFIRM_FLOOR = 90
 
 # A keeper rewrites its heartbeat about every 30 s, so an older one means a stalled keeper.
-# The health banner and the CARP hook use the same limit.
+# The health banner uses the same limit.
 HEARTBEAT_STALE_SECS = 600
 
 
@@ -266,12 +266,8 @@ def _client_id_and_send_options(rec):
 
 
 def lease_policy(rec):
-    """The IPv4 lease policy the model stores for this keeper.conf record: follow,
-    failover or enforce. Follow wins over demote, as in LegacyKeeperFields::leasePolicy
-    (a record written before the policy field may carry both flags)."""
-    if rec.get("follow", "0") == "1":
-        return "follow"
-    return "failover" if rec.get("demote", "0") == "1" else "enforce"
+    """The IPv4 lease policy the model stores for this keeper.conf record: follow or enforce."""
+    return "follow" if rec.get("follow", "0") == "1" else "enforce"
 
 
 def client_id_label(rec):

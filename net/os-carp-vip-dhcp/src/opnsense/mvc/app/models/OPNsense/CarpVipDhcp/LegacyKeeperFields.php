@@ -29,7 +29,7 @@ namespace OPNsense\CarpVipDhcp;
  * model when it loads keepers still in the old form. Plain PHP with no OPNsense dependency, so a
  * php script tests it in CI. Every mapping keeps what goes on the wire: the
  * same bytes in option 60 and 61 (only their place among the options can move),
- * and the same follow / demote behaviour.
+ * and the same follow behaviour.
  */
 class LegacyKeeperFields
 {
@@ -37,16 +37,16 @@ class LegacyKeeperFields
     private const LEGACY_CLIENT_ID_MAC = 'mac';
 
     /**
-     * The IPv4 lease policy for the former followIp / demoteOnLeaseLoss
-     * checkboxes ('1' = on). Follow and demote never went together (the model
-     * refused it), so follow wins if a hand-edited config has both.
+     * The IPv4 lease policy in force: the stored one, or for a keeper that has none the
+     * former followIp checkbox ('1' = on). "failover" (enforce, and fail over on loss) was a
+     * policy until 1.22.0; a keeper that has it enforces.
      */
-    public static function leasePolicy(string $followIp, string $demoteOnLeaseLoss): string
+    public static function leasePolicy(string $stored, string $followIp): string
     {
-        if ($followIp === '1') {
-            return 'follow';
+        if ($stored === '') {
+            return $followIp === '1' ? 'follow' : 'enforce';
         }
-        return $demoteOnLeaseLoss === '1' ? 'failover' : 'enforce';
+        return $stored === 'failover' ? 'enforce' : $stored;
     }
 
     /**

@@ -20,7 +20,7 @@ same(migrate(), true, 'a 1.3.0 configuration migrates');
 same(saved(KEEPER_A, 'leasePolicy'), 'follow', 'follow stays follow');
 same(saved(KEEPER_A, 'clientIdentifier'), 'default', 'client-id mac is the default');
 same(saved(KEEPER_A, 'sendOptions'), '', 'no options are added');
-same(saved(KEEPER_B, 'leasePolicy'), 'failover', 'demote on loss is fail over');
+same(saved(KEEPER_B, 'leasePolicy'), 'enforce', 'demote on loss is gone: enforce');
 same(saved(KEEPER_B, 'clientIdentifier'), 'options', 'a client-id text is sent from Send Options');
 same(
     saved(KEEPER_B, 'sendOptions'),
@@ -34,7 +34,7 @@ same(migrate(), false, 'a migrated configuration is left alone');
 // The old fields missing altogether read as off and empty, as the 1.3.0 template rendered them.
 stored('1.3.0', keeper_xml(KEEPER_A, ['enabled' => '1', 'carpVip' => '192.0.2.10']));
 same(migrate(), true, 'a keeper without the old fields migrates');
-same(saved(KEEPER_A, 'leasePolicy'), 'enforce', 'neither follow nor demote is enforce');
+same(saved(KEEPER_A, 'leasePolicy'), 'enforce', 'not follow is enforce');
 same(saved(KEEPER_A, 'clientIdentifier'), 'none', 'no client-id is none');
 
 // One value the new fields cannot hold refuses the whole migration: nothing is half done.
@@ -45,10 +45,10 @@ same(saved(KEEPER_B, 'clientId'), 'isp-login.1', 'and so does the other');
 
 // The new fields decide where they are stored, whatever version the configuration says.
 foreach (['1.3.0', '0.0.0'] as $version) {
-    stored($version, keeper_xml(KEEPER_A, ['enabled' => '1', 'carpVip' => '192.0.2.10', 'leasePolicy' => 'failover',
-        'clientIdentifier' => 'default', 'sendOptions' => 'dhcp-class-identifier "sagem"']));
+    stored($version, keeper_xml(KEEPER_A, ['enabled' => '1', 'carpVip' => '192.0.2.10', 'leasePolicy' => 'enforce',
+        'followIp' => '1', 'clientIdentifier' => 'default', 'sendOptions' => 'dhcp-class-identifier "sagem"']));
     same(migrate(), true, "a new keeper stored as version $version migrates");
-    same(saved(KEEPER_A, 'leasePolicy'), 'failover', "its lease policy is kept, version $version");
+    same(saved(KEEPER_A, 'leasePolicy'), 'enforce', "its lease policy is kept, version $version");
     same(saved(KEEPER_A, 'clientIdentifier'), 'default', "its client identifier is kept, version $version");
     same(saved(KEEPER_A, 'sendOptions'), 'dhcp-class-identifier "sagem"', "its options are kept, version $version");
 }
@@ -58,15 +58,15 @@ stored('1.3.0', '<keeper/>', str_replace(' uuid="' . KEEPER_A . '"', '', keeper_
 same(migrate(), true, 'a keeper without a uuid migrates');
 same(
     (string)Config::getInstance()->object()->OPNsense->CarpVipDhcp->keepers->keeper->leasePolicy,
-    'failover',
+    'enforce',
     'with its own policy'
 );
 
 // From 1.4.0 the policy and the identity are already in the new fields.
-stored('1.4.0', keeper_xml(KEEPER_A, ['enabled' => '1', 'carpVip' => '192.0.2.10', 'leasePolicy' => 'failover',
+stored('1.4.0', keeper_xml(KEEPER_A, ['enabled' => '1', 'carpVip' => '192.0.2.10', 'leasePolicy' => 'follow',
     'clientIdentifier' => 'none']));
 same(migrate(), true, 'a 1.4.0 configuration migrates');
-same(saved(KEEPER_A, 'leasePolicy'), 'failover', 'its lease policy is kept');
+same(saved(KEEPER_A, 'leasePolicy'), 'follow', 'its lease policy is kept');
 same(saved(KEEPER_A, 'clientIdentifier'), 'none', 'its client identifier is kept');
 
 finish();

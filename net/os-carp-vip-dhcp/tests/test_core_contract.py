@@ -18,7 +18,9 @@ _CONTRACT = [
     ("src/etc/devd/carp.conf", r"configctl interface carp \$subsystem \$type"),
     ("src/opnsense/service/conf/actions.d/actions_interface.conf",
      r"(?m)^\[carp\]\ncommand:/usr/local/etc/rc\.syshook carp"),
+    # an upgrade from a version with a CARP status hook takes back the demotion it made
     ("src/sbin/carp_service_status", r"/usr/local/etc/rc\.carp_service_status\.d/\*"),
+    ("src/sbin/carp_service_status", r'define\("SRV_FAIL_FACTOR", pow\(2, 20\)\)'),
     ("src/opnsense/service/conf/actions.d/actions_interface.conf", r"\[update\.carp\.service_status\]"),
     # core finds these of ours by name
     ("src/etc/inc/plugins.inc", r"/usr/local/etc/inc/plugins\.inc\.d/"),

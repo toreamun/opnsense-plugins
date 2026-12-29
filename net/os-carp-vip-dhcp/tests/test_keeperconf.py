@@ -125,7 +125,7 @@ def test_keeper_conf_key_names_agree_across_readers():
             set(re.findall(r'\$(?:freshFields|staleFields)\b[^;\n]*?["\'](\w+)=', text))
 
     readers = {
-        # The rc.d service and the CARP status hook both source this one parser.
+        # What the rc.d service sources.
         "keeperconf.sh": sh_keys(
             "src/opnsense/scripts/OPNsense/CarpVipDhcp/keeperconf.sh"),
         "status.py": py_get_keys(

@@ -25,9 +25,11 @@
 
 namespace OPNsense\CarpVipDhcp;
 
+use OPNsense\Core\Config;
+
 /**
  * Makes this node follow a new lease (follow_update.php): the configuration, the CARP VIP,
- * the routing, keeper.conf, the keeper and the firewall alias. The keeper is not touched
+ * the routing, keeper.conf, the keeper, the tunnels and the firewall alias. The keeper is not touched
  * before all it needs is in place. Every step can be repeated, so a retry repairs a follow
  * that stopped half-way. What changes in the configuration is FollowedAddress and
  * WanGateway; this class is the calls to the system. tests/php/test_follow_update.php pins
@@ -37,6 +39,7 @@ final class FollowUpdate
 {
     private const LOCK_FILE = '/var/run/carpvipdhcp-follow_update.lock';
     private const CONFIG_FILE = '/conf/config.xml';
+    private const LOCK_ATTEMPTS = 60;
     private const RENDER_ATTEMPTS = 10;
     private const START_RETRY_DELAY = 5;
     private const TABLE_ATTEMPTS = 10;
@@ -67,10 +70,11 @@ final class FollowUpdate
             return 1;
         }
         if (!$this->takeLock($lock)) {
-            ScriptLog::report(LOG_WARNING, 'another follow_update is already running; skipping');
+            ScriptLog::report(LOG_WARNING, 'another follow_update is still running; skipping');
             return 0;
         }
 
+        $this->reloadConfiguration();
         $done = $this->changeConfiguration();
         if ($done !== null) {
             return $done;
@@ -86,13 +90,14 @@ final class FollowUpdate
             return 1;
         }
 
-        // What the lock protects (config write, reconfigure, template render) is complete here,
-        // before the keeper starts; the rest can be repeated, so a racing late runner converges
-        // harmlessly.
-        $this->releaseLock();
         $started = $this->replaceKeeper();
         // The VIP has moved, so a keeper that did not start does not stop the rest.
+        $this->setUpTunnels();
         $this->syncAliases();
+        // All that saves or uses our copy of the configuration is done: another run that waits
+        // would lose what it saves to the alias sync, or its tunnels to ours. The rest can be
+        // repeated, so two runs may do it at once.
+        $this->releaseLock();
         $this->reloadFilter();
         $this->waitForAliasTables();
         $this->dropOldConnections();
@@ -105,19 +110,33 @@ final class FollowUpdate
     /**
      * Single-writer per node. Two runs racing on the same node (a second keeper event, or a
      * retry overlapping the original) would both save the configuration and assign the VIPs,
-     * and clobber each other. When another run holds the lock, that run converges to the same
-     * address (both nodes share the chaddr, so the ISP hands out one lease), so this one can
-     * bow out. The lock is released at the exit too.
+     * and clobber each other. Another run may be for another keeper that got a new address at
+     * the same time, so this one waits for it. One that takes longer than that is left alone:
+     * the keeper asks again (FOLLOW_RETRY_DEADLINE). The lock is released at the exit too.
      *
      * @param resource $lock the open lock file
      */
     private function takeLock($lock): bool
     {
-        if (!flock($lock, LOCK_EX | LOCK_NB)) {
-            return false;
+        for ($i = 0; !flock($lock, LOCK_EX | LOCK_NB); $i++) {
+            if ($i === self::LOCK_ATTEMPTS) {
+                return false;
+            }
+            sleep(1);
         }
         $this->lock = $lock;
         return true;
+    }
+
+    /**
+     * Read the configuration again, now that nobody else follows: it was read when the script
+     * started, and saving that would undo what a run we waited for has saved.
+     */
+    private function reloadConfiguration(): void
+    {
+        global $config;
+        Config::getInstance()->forceReload();
+        $config = parse_config();
     }
 
     private function releaseLock(): void
@@ -333,6 +352,28 @@ final class FollowUpdate
     }
 
     /**
+     * Set up the tunnels (GRE, GIF) from this interface again, with core's functions, as
+     * rc.newwanip does: a tunnel keeps the local address it was made with, and sends nothing
+     * once that is gone. The far end has to be told the new address by other means. Core also
+     * sets a route to the far end of a GIF, over a static one, so the routes are set once more.
+     */
+    private function setUpTunnels(): void
+    {
+        if (!$this->request->movesAddress() || $this->vipInterface === '') {
+            return;
+        }
+        $devices = array_merge(
+            link_interface_to_gre($this->vipInterface, true, 4),
+            link_interface_to_gif($this->vipInterface, true, 4)
+        );
+        if ($devices !== []) {
+            require_once("plugins.inc");
+            interfaces_restart_by_device(false, $devices);
+            $this->applyRouting();
+        }
+    }
+
+    /**
      * Mirror the new address into any firewall Host alias the keepers manage, in a separate
      * php process, which reads the configuration just saved. Not fatal: the address has
      * followed and CARP is advertising it; only the alias lags. Surfaced so `sync_aliases`
@@ -376,9 +417,17 @@ final class FollowUpdate
         $old = escapeshellarg($this->request->oldIp);
         foreach (FollowedAddress::aliasNames($config, $this->request->newIp) as $name) {
             $hasOld = '/sbin/pfctl -t ' . escapeshellarg($name) . " -T test $old 2>&1";
-            for ($i = 0; $i < self::TABLE_ATTEMPTS; $i++) {
+            for ($i = 0; $i <= self::TABLE_ATTEMPTS; $i++) {
                 exec($hasOld, $output, $status);
                 if ($status !== 0) {
+                    break;
+                }
+                if ($i === self::TABLE_ATTEMPTS) {
+                    ScriptLog::report(
+                        LOG_WARNING,
+                        "the alias {$name} still has {$this->request->oldIp}; "
+                            . 'a connection that is open now may keep the old address'
+                    );
                     break;
                 }
                 exec('/usr/local/sbin/configctl filter refresh_aliases 2>&1');

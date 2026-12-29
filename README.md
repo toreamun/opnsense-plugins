@@ -178,7 +178,7 @@ When the lease policy is **Follow dynamic address** (default) and the server ass
 
 The alias is created/updated automatically and never deleted (it may be referenced elsewhere).
 
-A follow also runs the system's **newwanip hooks** for the VIP's interface, so consumers such as dynamic DNS and WireGuard are told about the new address. An OpenVPN or IPsec server bound to the VIP's *address* keeps the old one: bind it to all addresses, or change it by hand after a change of address.
+A follow also runs the system's **newwanip hooks** for the VIP's interface, so consumers such as dynamic DNS and WireGuard are told about the new address. A GIF or GRE tunnel from the VIP gets the new address too; the far end must be told of it by other means. An OpenVPN or IPsec server bound to the VIP's *address* keeps the old one: bind it to all addresses, or change it by hand after a change of address.
 
 Connections that use the old address, or the old gateway, are dropped, as OPNsense does itself on a new WAN address. They would never get an answer again.
 

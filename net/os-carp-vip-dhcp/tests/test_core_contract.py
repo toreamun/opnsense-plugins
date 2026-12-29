@@ -34,6 +34,11 @@ _CONTRACT = [
     ("src/opnsense/service/conf/actions.d/actions_filter.conf", r"(?m)^\[reload\]$"),
     ("src/opnsense/service/conf/actions.d/actions_template.conf", r"(?m)^\[reload\]$"),
     ("src/etc/inc/system.inc", r"(?m)^function system_routing_configure\("),
+    ("src/etc/inc/interfaces.inc", r"(?m)^function link_interface_to_gre\(\$interface, \$update = false, \$family"),
+    ("src/etc/inc/interfaces.inc", r"(?m)^function link_interface_to_gif\(\$interface, \$update = false, \$family"),
+    ("src/etc/inc/interfaces.inc", r"(?m)^function interfaces_restart_by_device\(\$verbose, \$devices"),
+    ("src/etc/inc/config.inc", r"(?m)^function parse_config\("),
+    ("src/opnsense/mvc/app/library/OPNsense/Core/Config.php", r"public function forceReload\("),
     # the keeper finds a DHCP client on its interface by this file
     ("src/etc/inc/interfaces.inc", r"/var/run/dhclient\.\{\$device\}\.pid"),
     # the text our rc.d status prints, as core's service controller reads it

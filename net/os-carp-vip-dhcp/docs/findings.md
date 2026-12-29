@@ -1178,6 +1178,13 @@ and that no address has slipped in. It cannot check that the text is still true.
   - A failed save was not noticed until the VIP had been taken off the interface. OPNsense says
     that all went well also when the file cannot be written, so we read it back.
   - A keeper that did not start stayed down after the cause was gone.
+  - A GIF or GRE tunnel from the VIP kept the old local address and sent nothing
+    ([#171](https://github.com/toreamun/opnsense-plugins/issues/171)). OPNsense sets both up again
+    at an address change. The far end still has to be told the new address.
+  - Of two keepers that got a new address at once, the second gave up and asked again after two
+    minutes. It cannot only wait: it had read the settings before that, and saving them would undo
+    what the first one saved. So it reads them again. And the alias sync saves the settings too,
+    so the first one is not done before that.
 - **Shows**: OPNsense does much around an address change that nobody sees. Look at the routes after
   *every* kind of follow, not only after the one that changes the gateway.
 - **Did**: each has its own step in the script.
@@ -1236,6 +1243,9 @@ and that no address has slipped in. It cannot check that the text is still true.
   start its capture, the Status page and the widget would show the lease of the run before as
   held, for up to ten minutes. A backup that never got going was shown as standby for good. And
   the gateway of a keeper that was stopped could be shown as reachable.
+  Measured 29 December 2026: on three nodes with UFS, the pid file of `daemon(8)` had a time 7 to
+  20 s after the start, so the keeper's first heartbeats looked older than the keeper. `daemon(8)`
+  keeps that file open. The keeper's own pid file had the right time, and so had both on ZFS.
 - **Shows**: a reader of the file must know when the keeper started, and what no heartbeat means.
 - **Did**: from 1.21.0 the banner and `status.py` both compare the heartbeat with
   the start. `status.py` alone judges the lease and the gateway, and the page and the widget show
@@ -1244,9 +1254,12 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Where**: `status.py:heartbeat_fields`, `lease_state` and `gateway_reply`,
   `CarpVipDhcpStatus.php:heartbeatProblem`;
   `test_status.py`, `test_status_page.py`, `test_status_banner.php`.
-- **Certainty**: read in the source and shown in tests, not seen on a node.
+- **Certainty**: the file times were measured; the rest is read in the source and shown in tests.
 - **Open**: when a keeper crashes and `daemon(8)` starts it again, the start
   time stays the old one, so its last heartbeat still counts, for ten minutes at most.
+  And on UFS a keeper's first heartbeats can look older than the keeper, until the next one. Both
+  are left as they are: they pass by themselves. The keeper's own pid file is no way out alone,
+  as it is new after every crash and would hide a keeper that crashes over and over.
 
 ### A fault at the start left the keeper's log empty
 

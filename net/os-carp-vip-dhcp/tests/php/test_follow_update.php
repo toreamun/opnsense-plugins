@@ -56,11 +56,6 @@ function follow($arguments, $case = [])
     foreach (['trace', 'keeper.conf', 'config.json'] as $file) {
         @unlink("$dir/$file");
     }
-    $lock = null;
-    if ($case['another_run'] ?? false) {
-        $lock = fopen("$dir/carpvipdhcp-follow_update.lock", 'c');
-        flock($lock, LOCK_EX);
-    }
     if ($case['no_lock_file'] ?? false) {
         @unlink("$dir/carpvipdhcp-follow_update.lock");
         mkdir("$dir/carpvipdhcp-follow_update.lock");
@@ -108,10 +103,12 @@ const ROUTING = [   // for this interface and IPv4 only: another WAN is left alo
 ];
 const RENDER = 'locked: /usr/local/sbin/configctl template reload OPNsense/CarpVipDhcp 2>&1';
 const WAIT = 'locked: sleep 1';
-const STOP = "free: /usr/local/etc/rc.d/carpvipdhcp stop '192_0_2_10' 2>&1";
-const START = "free: /usr/local/etc/rc.d/carpvipdhcp start '198_51_100_20' 2>&1";
-const START_SAME = "free: /usr/local/etc/rc.d/carpvipdhcp start '192_0_2_10' 2>&1";
-const ALIASES = 'free: /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/manage_alias.php 2>&1';
+const STOP = "locked: /usr/local/etc/rc.d/carpvipdhcp stop '192_0_2_10' 2>&1";
+const START = "locked: /usr/local/etc/rc.d/carpvipdhcp start '198_51_100_20' 2>&1";
+const START_SAME = "locked: /usr/local/etc/rc.d/carpvipdhcp start '192_0_2_10' 2>&1";
+// The tunnels (GRE, GIF) from the VIP keep the old address until they are set up again.
+const TUNNELS = ['locked: link_interface_to_gre ["wan",true,4]', 'locked: link_interface_to_gif ["wan",true,4]'];
+const ALIASES = 'locked: /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/manage_alias.php 2>&1';
 const RELOAD = 'free: /usr/local/sbin/configctl filter reload 2>&1';
 // OPNsense fills the alias tables in the background, so a connection could come back with the old address.
 const TABLE = "free: /sbin/pfctl -t 'wan_vip' -T test '" . OLD . "' 2>&1";
@@ -131,9 +128,9 @@ const MOVED = 'updated CARP VIP ' . OLD . ' -> ' . NEW_IP;
 const LOG = 'log carpvipdhcp ';
 
 // The address alone. The kernel takes the default route away with the old address, so the routes
-// are set again also when the gateway is the same. The keeper starts without the lock, or it would hold it for its lifetime.
+// are set again also when the gateway is the same. The lock is held until the alias sync has saved the configuration too.
 $addressOnly = [
-    SAVE, VIPS, UNALIAS, ...ROUTING, RENDER, STOP, START, ALIASES, RELOAD, ...DROP_ADDRESS, ...HOOKS,
+    SAVE, VIPS, UNALIAS, ...ROUTING, RENDER, STOP, START, ...TUNNELS, ALIASES, RELOAD, ...DROP_ADDRESS, ...HOOKS,
 ];
 $movedConfig = [NEW_IP, '24', NEW_IP, OLD_GW, OLD_GW];
 same(follow([OLD, NEW_IP]), [0, $addressOnly, MOVED, $movedConfig], 'the address');
@@ -143,7 +140,8 @@ same(follow([OLD, NEW_IP, '', '', '']), [0, $addressOnly, MOVED, $movedConfig], 
 // Another subnet: the gateway, its monitor and the prefix too.
 $everything = [OLD, NEW_IP, OLD_GW, NEW_GW, '21'];
 $allSteps = [
-    SAVE, VIPS, UNALIAS, ...ROUTING, RENDER, STOP, START, ALIASES, RELOAD, ...DROP_ADDRESS, DROP_GATEWAY, ...HOOKS,
+    SAVE, VIPS, UNALIAS, ...ROUTING, RENDER, STOP, START, ...TUNNELS, ALIASES, RELOAD, ...DROP_ADDRESS, DROP_GATEWAY,
+    ...HOOKS,
 ];
 $allMoved = [NEW_IP, '21', NEW_IP, NEW_GW, NEW_GW];
 same(
@@ -207,10 +205,50 @@ same(
     'an address nothing has'
 );
 same(
-    follow([OLD, NEW_IP], ['another_run' => true]),
-    [0, ['locked: ' . LOG . 'warning: another follow_update is already running; skipping'], '', [OLD, '24', OLD, OLD_GW, OLD_GW]],
-    'another run has the lock'
+    follow([OLD, NEW_IP], ['another_run' => 99]),
+    [
+        0, [...array_fill(0, 60, WAIT), 'locked: ' . LOG . 'warning: another follow_update is still running; skipping'], '',
+        [OLD, '24', OLD, OLD_GW, OLD_GW],
+    ],
+    'another run keeps the lock'
 );
+// Two keepers that get a new address at once. The other one saves while this one waits, and must not be undone.
+$two = config();
+$two['virtualip']['vip'][] = ['mode' => 'carp', 'interface' => 'opt1', 'subnet' => '203.0.113.5', 'subnet_bits' => '24'];
+$two['OPNsense']['CarpVipDhcp']['keepers']['keeper'][] = ['carpVip' => '203.0.113.5'];
+$otherDone = $two;
+$otherDone['virtualip']['vip'][1]['subnet'] = '203.0.113.77';
+$otherDone['OPNsense']['CarpVipDhcp']['keepers']['keeper'][1]['carpVip'] = '203.0.113.77';
+same(
+    follow([OLD, NEW_IP], ['config' => $two, 'saved_meanwhile' => $otherDone, 'another_run' => 3]),
+    [0, [WAIT, WAIT, WAIT, ...$addressOnly], MOVED, $movedConfig],
+    'waits for the run of another keeper'
+);
+$after = json_decode(file_get_contents("$dir/config.json"), true);
+same(
+    [$after['virtualip']['vip'][1]['subnet'], $after['OPNsense']['CarpVipDhcp']['keepers']['keeper'][1]['carpVip']],
+    ['203.0.113.77', '203.0.113.77'],
+    'what the other run saved is still there'
+);
+
+// The tunnels that are on the VIP, and the interfaces made of them.
+foreach (
+    [
+        '["gre0"]' => ['gre' => ['gre0']],
+        '["gif0","gif1"]' => ['gif' => ['gif0', 'gif1']],
+        '["gre0","gif0"]' => ['gre' => ['gre0'], 'gif' => ['gif0']],
+    ] as $devices => $tunnels
+) {
+    $steps = $addressOnly;
+    // OPNsense sets a route to the far end of a GIF, over a static one of the user's: so the routes once more.
+    $again = ["locked: interfaces_restart_by_device [false,$devices]", ...array_slice(ROUTING, 1)];
+    array_splice($steps, array_search(ALIASES, $steps), 0, $again);
+    same(
+        follow([OLD, NEW_IP], ['tunnels' => $tunnels]),
+        [0, $steps, MOVED, $movedConfig],
+        "the interfaces of the tunnels $devices are set up again"
+    );
+}
 
 same(
     follow([OLD, NEW_IP], ['no_lock_file' => true]),
@@ -354,7 +392,7 @@ foreach (
     ] as $command => [$step, $level, $name, $status]
 ) {
     $steps = $addressOnly;
-    array_splice($steps, array_search($step, $steps) + 1, 0, ['free: ' . $report($level, $name, 4)]);
+    array_splice($steps, array_search($step, $steps) + 1, 0, ['locked: ' . $report($level, $name, 4)]);
     same(
         follow([OLD, NEW_IP], ['fails' => [$command => 4]]),
         [$status, $steps, MOVED, $movedConfig],
@@ -367,7 +405,13 @@ foreach (
     [
         'the table is refreshed already' => [0, [TABLE]],
         'at the third look' => [2, [TABLE, ...TABLE_WAIT, TABLE, ...TABLE_WAIT, TABLE]],
-        'never: the follow goes on' => [99, array_merge(...array_fill(0, 10, [TABLE, ...TABLE_WAIT]))],
+        'at the last look' => [10, [...array_merge(...array_fill(0, 10, [TABLE, ...TABLE_WAIT])), TABLE]],
+        'never: the follow says so and goes on' => [99, [
+            ...array_merge(...array_fill(0, 10, [TABLE, ...TABLE_WAIT])),
+            TABLE,
+            'free: ' . LOG . 'warning: the alias wan_vip still has ' . OLD
+                . '; a connection that is open now may keep the old address',
+        ]],
     ] as $message => [$stale, $looks]
 ) {
     $steps = $addressOnly;
@@ -384,7 +428,7 @@ same(
     'the address is the same, and so is the table'
 );
 // No keeper renews the lease until one has started, so the start is tried twice.
-$retried = [START, 'free: ' . $report('warning', 'keeper start', 4), 'free: sleep 5', START];
+$retried = [START, 'locked: ' . $report('warning', 'keeper start', 4), 'locked: sleep 5', START];
 $steps = $addressOnly;
 array_splice($steps, array_search(START, $steps), 1, $retried);
 same(
@@ -393,7 +437,7 @@ same(
     'the keeper started at the second try'
 );
 $steps = $addressOnly;
-array_splice($steps, array_search(START, $steps), 1, [...$retried, 'free: ' . $report('error', 'keeper start', 4)]);
+array_splice($steps, array_search(START, $steps), 1, [...$retried, 'locked: ' . $report('error', 'keeper start', 4)]);
 same(
     follow([OLD, NEW_IP], ['fails' => ['carpvipdhcp start' => 4]]),
     [1, $steps, MOVED, $movedConfig],

@@ -14,6 +14,14 @@ $config = $case['config'];
 $saved = [$config];
 $reloads = 0;
 
+require __DIR__ . '/core_config.php';
+
+// Another keeper's follow that is running: it has the lock, and saves what 'saved_meanwhile' has before it is done.
+if (isset($case['another_run'])) {
+    $another = fopen(getenv('FOLLOW_DIR') . '/carpvipdhcp-follow_update.lock', 'ce');
+    flock($another, LOCK_EX);
+}
+
 spl_autoload_register(function ($class) {
     require getenv('FOLLOW_DIR') . '/' . basename(str_replace('\\', '/', $class)) . '.php';
 });
@@ -90,7 +98,12 @@ if (!function_exists('exec')) {
 
     function sleep($seconds)
     {
+        global $case, $another;
         trace("sleep $seconds");
+        if (isset($another) && --$case['another_run'] === 0) {
+            fclose($another);
+            $another = null;
+        }
         return 0;
     }
 
@@ -108,6 +121,12 @@ if (!function_exists('exec')) {
         trace("log $ident {$names[$level]}: $message");
         return true;
     }
+}
+
+/** The configuration as OPNsense read it from the file last. */
+function parse_config()
+{
+    return OPNsense\Core\Config::getInstance()->array;
 }
 
 function write_config($description)

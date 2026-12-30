@@ -974,25 +974,14 @@ Most of these are edge cases - a WAN where the ISP isolates you per VLAN/port (t
 
 ### 9.4 The HA pair (plumbing)
 
-- **What "fail over on loss" protects against:** a fault in *one* node while its WAN link
-  is up: a keeper that crashed, hung or was stopped, a WAN NIC, driver or capture that does
-  not work, a configuration error, or a node that presents a different client identity. A
-  link that goes down needs no keeper: CARP demotes that node by itself. The option does
-  not help when the fault is upstream (the ISP's DHCP server is down, or the reservation
-  is gone): both nodes send from the same MAC and client identity, so the peer gets the
-  same answer. A demotion raises the CARP demotion counter, which moves *every* VIP of the
-  node, not only the WAN VIP. **Known fault:** OPNsense asks for the keeper's verdict only at
-  boot, so today the option does not demote a node when the lease is lost or the keeper stops,
-  and a node can stay demoted after a reboot
-  ([finding](findings.md#fail-over-on-loss-is-never-triggered)). Leave it off until that is fixed.
-- **Stopping the service is not the same as disabling a keeper:** disabling/removing a
-  keeper and pressing Apply drops it from `keeper.conf`, so the CARP eligibility hook
-  ignores it - no demotion. Stopping the whole *service*, by contrast, freezes the
-  heartbeats; a keeper with **Enforce reservation and fail over on loss** then reads as failed once its
-  heartbeat is ten minutes old, and the node would demote if OPNsense asked (see the known
-  fault above). A keeper that hangs is treated the same way. To take a node out of rotation on
+- **A lost lease does not move the VIP.** CARP moves it when a node or its WAN link goes down.
+  A master that is up but has no lease stays master, and the status banner warns. When the
+  fault is at the ISP, a failover would not help: both nodes send from the same MAC and
+  client identity, so the peer gets the same answer. If only this node is at fault, move the
+  role by hand with CARP maintenance mode ([finding](findings.md#fail-over-on-loss-is-never-triggered)).
+- **Stopping the service does not move the VIP either.** To take a node out of rotation on
   purpose, use CARP maintenance mode; to pause a keeper **without** a failover, disable the
-  keeper - don't stop the service.
+  keeper and press Apply.
 - **When nodes reboot:** a reboot of one node is an ordinary failover. If it was the
   master, the backup takes over within seconds and its keeper takes the lease; the
   rebooting node comes back as backup and stays quiet. With preemption on, the preferred

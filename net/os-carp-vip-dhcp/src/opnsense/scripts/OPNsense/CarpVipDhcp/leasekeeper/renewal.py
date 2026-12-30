@@ -85,7 +85,7 @@ class BoundLeasePass:  # pylint: disable=too-few-public-methods  # one entry poi
     def _wait_for_t1(self, secs):
         """Sleep up to secs while holding a lease, rewriting the heartbeat every
         HEARTBEAT_REFRESH_INTERVAL so a healthy keeper never looks stale (leases can be hours and
-        the CARP demotion hook only sees heartbeat freshness). Returns False early
+        the Status page and the banner only see heartbeat freshness). Returns False early
         on stop, and when the sleep took a lease of its own (a follow): `secs` was
         the old lease's T1, and the caller's next pass times the new one. The wait
         runs to a deadline taken once, so neither the time each tick takes nor a

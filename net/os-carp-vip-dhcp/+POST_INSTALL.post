@@ -30,20 +30,33 @@ for module in backup_egress capture capture_bpf capture_scapy carp codec dhcpcli
 done
 rm -f /usr/local/opnsense/scripts/OPNsense/CarpVipDhcp/plugin_version.sh
 
+# The CARP status hook of versions before 1.22.0. OPNsense ran it only at boot, before the keepers
+# had started, so a node with the lease policy "fail over on loss" was demoted and stayed so. Take
+# that back, once the keepers run, by asking OPNsense again without the hook. If another hook
+# demotes the node, it stays so. 1048576 is what OPNsense demotes by for a hook.
+rm -f /usr/local/etc/rc.carp_service_status.d/carpvipdhcp
+take_back_demotion() {
+    if [ "$(sysctl -n net.inet.carp.demotion || echo 0)" -ge 1048576 ]; then
+        /usr/local/sbin/configctl interface update carp service_status || true
+    fi
+}
+
 if [ -x /usr/local/etc/rc.d/carpvipdhcp ]; then
     if /usr/local/sbin/configctl template reload OPNsense/CarpVipDhcp; then
-        /usr/local/etc/rc.d/carpvipdhcp restart || true
+        if /usr/local/etc/rc.d/carpvipdhcp restart; then
+            take_back_demotion
+        fi
     else
         # Could not re-render (configd down -- abnormal on a live upgrade; a
         # firstboot/image build has no running keepers and applies the full
         # config later, so it is safe). Keepers that still run keep their lease on
-        # the old in-memory code, but the newly installed status page and CARP
-        # gating hook now expect the new keeper.conf format and will not see
+        # the old in-memory code, but the newly installed status page
+        # now expects the new keeper.conf format and will not see
         # keepers in the stale positional file until a reconfigure re-renders it.
         # Say so loudly rather than let that degrade silently.
         echo "carpvipdhcp: could not re-render keeper.conf (is configd running?);" >&2
         echo "carpvipdhcp: the keepers were not restarted and may be stopped. Reconfigure the service" >&2
         echo "carpvipdhcp: or reboot to finish the upgrade; until then this plugin's status" >&2
-        echo "carpvipdhcp: page and CARP lease-loss demotion gating may be stale." >&2
+        echo "carpvipdhcp: page may be stale." >&2
     fi
 fi

@@ -36,12 +36,13 @@ function migrates($vendorClass, $clientId, $wantMode, $want60, $want61)
     check(($byCode[61] ?? null) === $want61, "$what: option 61 bytes");
 }
 
-/* ---- IPv4 lease policy from followIp / demoteOnLeaseLoss ---- */
-check(LegacyKeeperFields::leasePolicy('1', '0') === 'follow', 'follow');
-check(LegacyKeeperFields::leasePolicy('0', '0') === 'enforce', 'enforce');
-check(LegacyKeeperFields::leasePolicy('0', '1') === 'failover', 'enforce and fail over');
-check(LegacyKeeperFields::leasePolicy('1', '1') === 'follow', 'both set (hand edit): follow wins');
+/* ---- IPv4 lease policy: the stored one decides, else followIp ---- */
+check(LegacyKeeperFields::leasePolicy('', '1') === 'follow', 'follow');
+check(LegacyKeeperFields::leasePolicy('', '0') === 'enforce', 'enforce');
 check(LegacyKeeperFields::leasePolicy('', '') === 'enforce', 'empty fields: enforce');
+check(LegacyKeeperFields::leasePolicy('follow', '0') === 'follow', 'a stored follow is kept');
+check(LegacyKeeperFields::leasePolicy('enforce', '1') === 'enforce', 'a stored enforce is kept');
+check(LegacyKeeperFields::leasePolicy('failover', '') === 'enforce', 'fail over on loss is gone: enforce');
 
 /* ---- client-id: mac (any case), empty, text ---- */
 migrates('', 'mac', 'default', null, null);           /* the daemon builds type 1 + chaddr */

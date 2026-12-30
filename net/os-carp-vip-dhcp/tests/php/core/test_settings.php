@@ -112,7 +112,7 @@ foreach (
 ) {
     stored('1.3.0', keeper_xml(KEEPER_A, OLD_FIRST), keeper_xml(KEEPER_B, OLD_SECOND));
     same(in_array($save()['result'], ['saved', 'Disabled', 'deleted'], true), true, "$what: done");
-    same(saved(KEEPER_A, 'leasePolicy'), 'failover', "$what: the other keeper's lease policy is kept");
+    same(saved(KEEPER_A, 'leasePolicy'), 'enforce', "$what: the other keeper's lease policy is enforce");
     same(saved(KEEPER_A, 'clientIdentifier'), 'options', "$what: its client-id is sent from Send Options");
     same(saved(KEEPER_A, 'sendOptionsEncoded'), '60:736167656d,61:7573657240697370', "$what: with the same bytes");
     if ($what !== 'delete') {
@@ -127,12 +127,21 @@ post('toggleKeeper', KEEPER_B);
 same(saved(KEEPER_A, 'sendOptionsEncoded'), '60:736167656d,61:7573657240697370,90:01', 'stored bytes stay, after the old fields');
 stored('1.3.0', keeper_xml(KEEPER_A, OLD_FIRST));
 $fields = post('getKeeper', KEEPER_A)['keeper'];
-same($fields['leasePolicy']['failover']['selected'], 1, 'the dialog shows the lease policy in force');
+same($fields['leasePolicy']['enforce']['selected'], 1, 'the dialog shows the lease policy in force');
 same(
     array_keys(post('setKeeper', KEEPER_A, ['description' => 'x'])['validations'] ?? []),
     ['keeper.sendOptions', 'keeper.clientIdentifier'],
     'a client-id that Send Options cannot hold is refused when its own keeper is edited'
 );
+
+// "Enforce reservation and fail over on loss" is gone. A keeper stored with it (before an upgrade, or by HA sync
+// from an older node) enforces, and does not stop the user from saving.
+const FAILS_OVER = ['leasePolicy' => 'failover'] + FIRST;
+stored('1.5.0', keeper_xml(KEEPER_A, FAILS_OVER));
+same(array_keys(post('getKeeper', KEEPER_A)['keeper']['leasePolicy']), ['follow', 'enforce'], 'the choices');
+same(post('getKeeper', KEEPER_A)['keeper']['leasePolicy']['enforce']['selected'], 1, 'fail over on loss is shown as enforce');
+same(save_on(KEEPER_B, ['description' => 'x'], FAILS_OVER), 'saved', 'another keeper can be saved');
+same(saved(KEEPER_A, 'leasePolicy'), 'enforce', 'and then enforce is stored');
 
 // Options this version cannot read, stored with their bytes: saving another keeper leaves them.
 const UNREADABLE = ['sendOptions' => 'from-a-newer-version 1', 'sendOptionsEncoded' => '60:614062',

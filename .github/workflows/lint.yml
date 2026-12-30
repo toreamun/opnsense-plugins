@@ -144,7 +144,6 @@ jobs:
         run: |
           files=$(git ls-files 'build.sh' 'sign-release.sh' 'install.sh' \
             'net/*/src/etc/rc.d/*' \
-            'net/*/src/etc/rc.carp_service_status.d/*' \
             'net/*/src/etc/rc.syshook.d/start/*' \
             'net/*/src/etc/rc.syshook.d/carp/*' \
             'net/*/src/opnsense/scripts/**/*.sh' \

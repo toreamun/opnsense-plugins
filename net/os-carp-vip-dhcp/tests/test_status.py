@@ -119,22 +119,17 @@ def test_parse_heartbeat_without_nudge_tokens():
 def test_read_keepers_arp_nudge_interval_field(tmp_path):
     keepers = _statuses(
         tmp_path,
-        "request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|demote=0|vhid=254|follow=1|arpnudge=240\n"
-        "request=100.64.4.8|iface=eth0|chaddr=00:00:5e:00:01:fd|demote=0|vhid=253|follow=1\n")  # no arpnudge key
+        "request=100.64.4.7|iface=eth0|chaddr=00:00:5e:00:01:fe|vhid=254|follow=1|arpnudge=240\n"
+        "request=100.64.4.8|iface=eth0|chaddr=00:00:5e:00:01:fd|vhid=253|follow=1\n")  # no arpnudge key
     assert keepers[0]["arp_nudge_interval"] == 240
     assert keepers[1]["arp_nudge_interval"] == 0
 
 
-@pytest.mark.parametrize(("follow", "demote", "policy"), [
-    ("1", "0", "follow"),
-    ("1", "1", "follow"),        # follow wins, as LegacyKeeperFields::leasePolicy decides
-    ("0", "1", "failover"),
-    ("0", "0", "enforce"),
-])
-def test_read_keepers_reports_the_lease_policy_the_model_stores(tmp_path, follow, demote, policy):
-    keepers = _statuses(tmp_path, f"request=100.64.4.7|iface=eth0|vhid=254|demote={demote}|follow={follow}\n")
+@pytest.mark.parametrize(("follow", "policy"), [("1", "follow"), ("0", "enforce")])
+def test_read_keepers_reports_the_lease_policy_the_model_stores(tmp_path, follow, policy):
+    keepers = _statuses(tmp_path, f"request=100.64.4.7|iface=eth0|vhid=254|follow={follow}\n")
     assert keepers[0]["lease_policy"] == policy
-    assert "follow_ip" not in keepers[0] and "demote_on_lease_loss" not in keepers[0]
+    assert "follow_ip" not in keepers[0]
 
 
 @pytest.mark.parametrize("rec, expected", [

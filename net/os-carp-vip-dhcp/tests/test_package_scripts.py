@@ -102,6 +102,35 @@ def test_an_install_restarts_the_keepers_only_when_keeper_conf_was_rendered(tmp_
     assert _calls(tmp_path) == ["configctl template reload OPNsense/CarpVipDhcp", *restarts]
 
 
+@pytest.mark.parametrize("has_old_hook, demotion, restart_status, asks", [
+    (True, 1048576, 0, True),
+    (True, 1048576 + 240, 0, True),  # and something else demotes it too
+    (False, 1048576, 0, True),       # pkg upgrade has removed the hook already
+    (True, 1048576, 1, False),       # no keeper runs: the node must not take the role from its peer
+    (True, 240, 0, False),           # not by a status hook: OPNsense's other hooks are not run for nothing
+    (True, 0, 0, False),
+    (True, -240, 0, False),          # OPNsense would take it for a demotion, and take off a million more
+])
+def test_an_upgrade_removes_the_old_carp_hook_and_the_demotion_it_left(
+        tmp_path, has_old_hook, demotion, restart_status, asks):
+    # The hook ran at boot before the keeper had started, and demoted the node. Nobody asked again.
+    _fake_command(tmp_path, "usr/local/etc/rc.d/carpvipdhcp", restart_status)
+    _fake_command(tmp_path, "usr/local/sbin/configctl")
+    hooks = tmp_path / "usr/local/etc/rc.carp_service_status.d"
+    hooks.mkdir()
+    (hooks / "another").write_text("")
+
+    if has_old_hook:
+        (hooks / "carpvipdhcp").write_text("")
+
+    _run("+POST_INSTALL.post", tmp_path, prelude=f"sysctl() {{ echo {demotion}; }}\n")
+
+    assert [f.name for f in hooks.iterdir()] == ["another"]
+
+    # Last, when the keeper runs again: the node may become master at once.
+    assert _calls(tmp_path)[1:] == ["carpvipdhcp restart", *["configctl interface update carp service_status"] * asks]
+
+
 def test_an_install_closes_the_directory_of_keeper_conf_to_other_users(tmp_path):
     # keeper.conf can hold what a provider uses as a login, and gets its mode from the directory.
     _run("+POST_INSTALL.post", tmp_path, prelude='install() { echo "install $*" >> calls; }\n')

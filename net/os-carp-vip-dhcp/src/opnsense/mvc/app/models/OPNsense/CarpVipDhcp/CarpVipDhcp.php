@@ -86,12 +86,7 @@ class CarpVipDhcp extends BaseModel
             if ($old === null) {
                 continue;
             }
-            if ((string)$old->leasePolicy === '') {
-                $keeper->leasePolicy = LegacyKeeperFields::leasePolicy(
-                    (string)$old->followIp,
-                    (string)$old->demoteOnLeaseLoss
-                );
-            }
+            $keeper->leasePolicy = LegacyKeeperFields::leasePolicy((string)$old->leasePolicy, (string)$old->followIp);
             if ((string)$old->clientIdentifier === '') {
                 $identity = LegacyKeeperFields::identity(
                     (string)$old->vendorClass,

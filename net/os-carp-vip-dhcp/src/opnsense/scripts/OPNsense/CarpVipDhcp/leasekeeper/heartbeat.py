@@ -1,11 +1,10 @@
 """The heartbeat file: one status line the keeper rewrites about every
 HEARTBEAT_REFRESH_INTERVAL seconds (plus the tick's own work) while it holds a lease or
 holds as a passive backup, and at each attempt while it acquires (a gap of up to
-an acquire plus its backoff, well inside the CARP hook's HEARTBEAT_STALE_SECS of 600 s).
+an acquire plus its backoff, well inside the readers' HEARTBEAT_STALE_SECS of 600 s).
 
-This module owns its format; the readers are status.py (_HEARTBEAT_TOKEN_PARSERS), the system
-status banner (CarpVipDhcpStatus.php) and the CARP eligibility hook
-(rc.carp_service_status.d), so a token added or changed here
+This module owns its format; the readers are status.py (_HEARTBEAT_TOKEN_PARSERS) and the system
+status banner (CarpVipDhcpStatus.php), so a token added or changed here
 must be added or changed there too; tests/test_heartbeat_readers.py feeds them what
 this module writes and fails when a reader looks for a token it does not write.
 
@@ -46,11 +45,11 @@ def heartbeat_line(hb: Heartbeat) -> str:
 
     master: the CARP role, omitted only for a vhid keeper until a probe has read it.
         Lease-holding is judged only on the master (a passive backup nudges nothing
-        and holds no lease): the banner reads this token; the CARP eligibility hook
-        gets the same rule through demote_now and reads master= only for a daemon
-        from before 1.14. status.py takes the live role from ifconfig instead.
-    demote_now=1: tells the CARP eligibility hook (when demote is set) to demote this
-        node: it is the master and has not held the lease past the grace.
+        and holds no lease): the banner reads this token. status.py takes the live
+        role from ifconfig instead.
+    demote_now=1: this node is the master and has not held the lease past the grace. The
+        banner warns of it at once. Nothing demotes the node; the name is from a CARP
+        hook that was to do so.
     nudge/arpok: epoch of the last nudge sent and of the gateway's last ARP reply
         (0 = never), and gw the nudge target when known; only while the nudge is on.
     pcperr: the VLAN priority could not be set, so frames go out without it.

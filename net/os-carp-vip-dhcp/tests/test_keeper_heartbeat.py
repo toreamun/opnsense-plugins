@@ -182,6 +182,28 @@ def test_hb_bound_only_off_a_backup(lk, tmp_path, last_known_master, bound):
     assert keeper._dhcp.binding.yiaddr == "100.64.4.7"       # the hint itself is kept
 
 
+def test_a_lease_that_has_run_out_is_not_reported_as_held(lk, tmp_path, monkeypatch):
+    # The main loop writes the heartbeat after an error too. One that comes back in every
+    # pass keeps the renewal from running, so the lease runs out with its address still here.
+    clock = _fake_clock(monkeypatch)
+    hb = tmp_path / "hb"
+    keeper = _keeper(lk, vhid=254, heartbeat_path=str(hb))
+    keeper._role.last_known_master = True
+    keeper._dhcp.binding.yiaddr = "100.64.4.7"
+    keeper._dhcp.binding.lease_time = 600
+    keeper._dhcp.binding.acquired_at = clock["now"]
+
+    clock["now"] += 599
+    keeper._publish_heartbeat()
+    assert _hb_fields(hb)["bound"] == "100.64.4.7"
+    clock["now"] += 1
+    keeper._publish_heartbeat()
+    assert _hb_fields(hb)["bound"] == "-"
+    clock["now"] += lk.DEMOTE_GRACE + 1         # and the status page warns of a master without a lease
+    keeper._publish_heartbeat()
+    assert _hb_fields(hb)["demote_now"] == "1"
+
+
 def test_hb_published_on_every_role_change(lk, monkeypatch, tmp_path):
     # The field case through the role tick: a demotion and a promotion each publish
     # the heartbeat at once (no waiting for the next refresh or renew), and the kept

@@ -432,7 +432,7 @@ same(
 // does not wait for it, but before the hooks: one of them may hang.
 $failed = $report('error', 'keeper start', 4);
 $again = ['free: sleep 5', str_replace('locked', 'free', START)];
-$follow = function ($retries) use ($addressOnly, $failed) {
+$stepsWith = function ($retries) use ($addressOnly, $failed) {
     $steps = $addressOnly;
     array_splice($steps, array_search(HOOKS[0], $steps), 0, $retries);
     array_splice($steps, array_search(START, $steps) + 1, 0, ["locked: $failed"]);
@@ -440,12 +440,12 @@ $follow = function ($retries) use ($addressOnly, $failed) {
 };
 same(
     follow([OLD, NEW_IP], ['fails' => ['carpvipdhcp start' => 4], 'fails_once' => true]),
-    [0, $follow($again), MOVED, $movedConfig],
+    [0, $stepsWith($again), MOVED, $movedConfig],
     'the keeper started at the second try'
 );
 same(
     follow([OLD, NEW_IP], ['fails' => ['carpvipdhcp start' => 4]]),
-    [1, $follow(array_merge(...array_fill(0, 24, [...$again, "free: $failed"]))), MOVED, $movedConfig],
+    [1, $stepsWith(array_merge(...array_fill(0, 24, [...$again, "free: $failed"]))), MOVED, $movedConfig],
     'the keeper never started: the rest of the follow is finished'
 );
 // configctl ends with 0 also when the action failed.

@@ -323,7 +323,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         so a binding kept from an earlier spell as master only ages: it stays as the
         takeover hint (routes, nudge and renew on promotion), never reported as held.
         Nor is a lease that has run out while an error kept the renewal from running."""
-        _t1, _t2, expires_in = self._dhcp.binding.seconds_to_deadlines()
+        _renews_in, _rebinds_in, expires_in = self._dhcp.binding.seconds_to_deadlines()
         if self._role.last_known_master is False or expires_in <= 0:
             return None
         return self._dhcp.binding.yiaddr

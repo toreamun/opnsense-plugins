@@ -790,6 +790,9 @@ wiring. FRR is not required by the plugin.
 - **`enforce`**: the keeper installs the default when master (with an atomic `route
   change`, then reads the FIB back to confirm) and withdraws it otherwise.
 
+With `enforce`, do not upgrade the plugin or restart the keeper while the ISP's DHCP server is
+down: a keeper that cannot get the lease back removes the default route until the server answers.
+
 Only one keeper may run `enforce` (a model validation enforces this): two keepers both
 trying to own the single `0.0.0.0/0` would fight over it.
 

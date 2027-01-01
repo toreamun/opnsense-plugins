@@ -1178,7 +1178,8 @@ and that no address has slipped in. It cannot check that the text is still true.
     before that came back with the old address, and stayed.
   - A failed save was not noticed until the VIP had been taken off the interface. OPNsense says
     that all went well also when the file cannot be written, so we read it back.
-  - A keeper that did not start stayed down after the cause was gone.
+  - A keeper that did not start stayed down after the cause was gone. One more try after five
+    seconds was not enough, so the start is now tried again for two minutes.
   - A GIF or GRE tunnel from the VIP kept the old local address and sent nothing
     ([#171](https://github.com/toreamun/opnsense-plugins/issues/171)). OPNsense sets both up again
     at an address change. The far end still has to be told the new address.

@@ -1,4 +1,4 @@
-# os-carp-vip-dhcp
+<h1 align="center"><img src="net/os-carp-vip-dhcp/docs/img/banner.svg" alt="os-carp-vip-dhcp"></h1>
 
 > **Give a CARP virtual IP its own DHCP lease - so a shared, failover service IP works on a DHCP-assigned WAN.**
 

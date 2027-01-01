@@ -136,7 +136,7 @@ and that no address has slipped in. It cannot check that the text is still true.
 | [FRR and the kernel can disagree about the default route](#frr-and-the-kernel-can-disagree-about-the-default-route) | production, bench | open |
 | [The once-a-minute re-assert loses no packets](#the-once-a-minute-re-assert-loses-no-packets) | bench | settled |
 | [Enforce was built for one WAN](#enforce-was-built-for-one-wan) | field, source | open |
-| [A new master without a lease has no default route in Enforce](#a-new-master-without-a-lease-has-no-default-route-in-enforce) | bench, source | open |
+| [A new master without a lease has no default route in Enforce](#a-new-master-without-a-lease-has-no-default-route-in-enforce) | bench | settled |
 | [A backup can reach the internet through a CARP VIP](#a-backup-can-reach-the-internet-through-a-carp-vip) | production, bench | settled |
 | **OPNsense, configd and packages** | | |
 | [Saving on the master changes nothing on the backup](#saving-on-the-master-changes-nothing-on-the-backup) | field, source | settled |
@@ -1024,19 +1024,19 @@ and that no address has slipped in. It cannot check that the text is still true.
 
 ### A new master without a lease has no default route in Enforce
 
-- **Seen**: bench, OPNsense 26.7, 25 December 2026, one run: the DHCP server went silent, and three
-  seconds later the role moved to a node that held no lease of its own. That node had the VIP but no
-  default route for about 90 seconds, until the server answered again.
-- **Shows**: Enforce installs a route only for a lease the node holds itself. If the DHCP server is
-  away when the role moves, a new master that has kept no lease from an earlier time as master has no
-  default route until it answers. When the server answers at once, the route comes with the lease.
-- **Did**: nothing yet. It takes a role change while the server is away, planned or not.
-- **Where**: `route.py:reconcile`; the same rule in 1.20.0.
-- **Certainty**: measured once, on the code of 1.21.0. For 1.20.0 it is read in the source, not
-  measured.
-- **Open**: whether such a node should use a router it knows for a limited time: the one in the
-  master's last answer, or the gateway the WAN is configured with, as long as it answers ARP and the
-  server has not refused the address.
+- **Seen**: bench, OPNsense 26.7, with the DHCP server silent. The role moved to a node that held no
+  lease of its own: it had the VIP but no default route for the whole 90 seconds of silence
+  (25 December 2026 and 1 January 2027). A keeper restarted on the master kept the default route
+  for a minute, then gave up getting the lease back and removed it (1 January 2027). In both cases
+  the route was back within seconds of the server's return.
+- **Shows**: Enforce installs a route only for a lease the node holds itself, and a keeper that
+  starts does not know how long the earlier lease was good for.
+- **Did**: kept, decided on 1 January 2027. To use the gateway from the configuration meanwhile
+  would announce a route on a guess: the lease may have run out or been refused, and no time limit
+  has a good reason behind it. The guide says not to restart the keeper while the server is away.
+- **Where**: `route.py:reconcile`, `keeper.py:_maintain_step`;
+  [single-IP guide, section 8](single-ip-wan-carp.md#s8).
+- **Certainty**: measured, twice for the role change and once for the restart.
 
 ### A backup can reach the internet through a CARP VIP
 

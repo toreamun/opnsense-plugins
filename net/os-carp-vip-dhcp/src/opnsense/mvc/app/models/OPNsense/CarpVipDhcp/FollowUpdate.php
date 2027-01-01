@@ -37,10 +37,12 @@ use OPNsense\Core\Config;
  */
 final class FollowUpdate
 {
+    private const SERVICE = '/usr/local/etc/rc.d/carpvipdhcp';
     private const LOCK_FILE = '/var/run/carpvipdhcp-follow_update.lock';
     private const CONFIG_FILE = '/conf/config.xml';
     private const LOCK_ATTEMPTS = 60;
     private const RENDER_ATTEMPTS = 10;
+    private const START_RETRIES = 24;
     private const START_RETRY_DELAY = 5;
     private const TABLE_ATTEMPTS = 10;
 
@@ -101,6 +103,12 @@ final class FollowUpdate
         $this->reloadFilter();
         $this->waitForAliasTables();
         $this->dropOldConnections();
+        // Nothing else starts the keeper, and nothing renews the lease until it runs.
+        // Before the hooks: one of them may hang.
+        for ($i = 0; !$started && $i < self::START_RETRIES; $i++) {
+            sleep(self::START_RETRY_DELAY);
+            $started = $this->startKeeper();
+        }
         $this->runAddressHooks();
 
         echo $this->summary() . "\n";
@@ -337,18 +345,17 @@ final class FollowUpdate
      */
     private function replaceKeeper(): bool
     {
-        $service = '/usr/local/etc/rc.d/carpvipdhcp';
         $oldId = escapeshellarg(KeeperFiles::keeperId($this->request->oldIp));
-        $newId = escapeshellarg(KeeperFiles::keeperId($this->request->newIp));
         // A failed stop is not fatal: the new keeper must start either way, or nothing renews
         // the lease.
-        $this->succeeds("$service stop $oldId", LOG_WARNING, 'keeper stop');
-        if ($this->succeeds("$service start $newId", LOG_WARNING, 'keeper start')) {
-            return true;
-        }
-        // Nothing else starts it, so what was in the way for a moment gets a moment.
-        sleep(self::START_RETRY_DELAY);
-        return $this->succeeds("$service start $newId", LOG_ERR, 'keeper start');
+        $this->succeeds(self::SERVICE . " stop $oldId", LOG_WARNING, 'keeper stop');
+        return $this->startKeeper();
+    }
+
+    private function startKeeper(): bool
+    {
+        $newId = escapeshellarg(KeeperFiles::keeperId($this->request->newIp));
+        return $this->succeeds(self::SERVICE . " start $newId", LOG_ERR, 'keeper start');
     }
 
     /**

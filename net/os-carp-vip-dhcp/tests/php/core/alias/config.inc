@@ -11,9 +11,6 @@ namespace OPNsense\Core {
     {
         public function configdRun($event, $detach = false, $timeout = 120, $connectTimeout = 10)
         {
-            if ($event !== 'filter reload') {
-                return '';   // the alias model asks for the size of its tables
-            }
             file_put_contents(getenv('ALIAS_RESULT') . '.reload', file_get_contents($GLOBALS['scratch'] . '/config.xml'));
             return getenv('ALIAS_RELOAD') . "\n";
         }
@@ -30,4 +27,7 @@ namespace {
 
     file_put_contents("$scratch/config.xml", getenv('ALIAS_CONFIG'));
     OPNsense\Core\Config::getInstance()->forceReload();
+    if (getenv('ALIAS_CONFIG_LATER')) {
+        file_put_contents("$scratch/config.xml", getenv('ALIAS_CONFIG_LATER'));   // somebody else saves
+    }
 }

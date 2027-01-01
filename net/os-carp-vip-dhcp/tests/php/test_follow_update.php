@@ -427,21 +427,26 @@ same(
     [],
     'the address is the same, and so is the table'
 );
-// No keeper renews the lease until one has started, so the start is tried twice.
-$retried = [START, 'locked: ' . $report('warning', 'keeper start', 4), 'locked: sleep 5', START];
-$steps = $addressOnly;
-array_splice($steps, array_search(START, $steps), 1, $retried);
+// No keeper renews the lease until one has started, and nothing else starts it: the start is tried
+// again for two minutes. That is after what the traffic needs, and without the lock, so another run
+// does not wait for it, but before the hooks: one of them may hang.
+$failed = $report('error', 'keeper start', 4);
+$again = ['free: sleep 5', str_replace('locked', 'free', START)];
+$stepsWith = function ($retries) use ($addressOnly, $failed) {
+    $steps = $addressOnly;
+    array_splice($steps, array_search(HOOKS[0], $steps), 0, $retries);
+    array_splice($steps, array_search(START, $steps) + 1, 0, ["locked: $failed"]);
+    return $steps;
+};
 same(
     follow([OLD, NEW_IP], ['fails' => ['carpvipdhcp start' => 4], 'fails_once' => true]),
-    [0, $steps, MOVED, $movedConfig],
+    [0, $stepsWith($again), MOVED, $movedConfig],
     'the keeper started at the second try'
 );
-$steps = $addressOnly;
-array_splice($steps, array_search(START, $steps), 1, [...$retried, 'locked: ' . $report('error', 'keeper start', 4)]);
 same(
     follow([OLD, NEW_IP], ['fails' => ['carpvipdhcp start' => 4]]),
-    [1, $steps, MOVED, $movedConfig],
-    'the keeper did not start: the rest of the follow is finished'
+    [1, $stepsWith(array_merge(...array_fill(0, 24, [...$again, "free: $failed"]))), MOVED, $movedConfig],
+    'the keeper never started: the rest of the follow is finished'
 );
 // configctl ends with 0 also when the action failed.
 $steps = $addressOnly;

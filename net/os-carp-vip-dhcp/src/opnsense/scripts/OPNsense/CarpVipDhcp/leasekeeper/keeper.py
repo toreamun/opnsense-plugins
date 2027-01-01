@@ -307,7 +307,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         """The demote_now heartbeat token: bridges the current binding (a lease is held)
         to the RoleWatcher, which owns the master-and-lease-less grace. `now` is the
         monotonic clock: a step of the wall clock neither ends nor extends the grace."""
-        return self._role.update_demote_due(now, self._dhcp.binding.yiaddr is not None)
+        return self._role.update_demote_due(now, self._held_address() is not None)
 
     def _on_carp_promote(self):
         """Promotion side effects, injected into RoleWatcher: re-teach the gateway's ARP
@@ -321,8 +321,10 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         """The lease address to report as held (heartbeat, log), or None on a confirmed
         CARP backup. A backup sends no DHCP and does not learn the master's renewals,
         so a binding kept from an earlier spell as master only ages: it stays as the
-        takeover hint (routes, nudge and renew on promotion), never reported as held."""
-        if self._role.last_known_master is False:
+        takeover hint (routes, nudge and renew on promotion), never reported as held.
+        Nor is a lease that has run out while an error kept the renewal from running."""
+        _renews_in, _rebinds_in, expires_in = self._dhcp.binding.seconds_to_deadlines()
+        if self._role.last_known_master is False or expires_in <= 0:
             return None
         return self._dhcp.binding.yiaddr
 

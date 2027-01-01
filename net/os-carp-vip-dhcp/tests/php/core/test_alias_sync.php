@@ -18,16 +18,17 @@ function alias_xml($name, $type, $content, $description)
 
 /**
  * Run the script. Returns [exit code, output, messages, the aliases after as
- * name => [type, content, description], whether the filter was reloaded].
+ * name => [type, content, description], whether the filter was reloaded]. $savedLater are
+ * aliases that somebody else saves once the script has loaded the configuration.
  */
-function sync($keepers, $aliases = [], $reload = 'OK')
+function sync($keepers, $aliases = [], $reload = 'OK', $savedLater = [])
 {
     global $scratch;
     $xml = '';
     foreach ($keepers as $i => $fields) {
         $xml .= keeper_xml([KEEPER_A, KEEPER_B][$i], $fields + ['enabled' => '1']);
     }
-    $config = '<?xml version="1.0"?><opnsense><OPNsense><Firewall><Alias version="1.0.0"><aliases>'
+    $config = fn($aliases) => '<?xml version="1.0"?><opnsense><OPNsense><Firewall><Alias version="1.0.0"><aliases>'
         . implode('', $aliases) . '</aliases></Alias></Firewall><CarpVipDhcp version="1.5.0"><keepers>'
         . $xml . '</keepers></CarpVipDhcp></OPNsense></opnsense>';
     $result = "$scratch/alias.xml";
@@ -38,8 +39,8 @@ function sync($keepers, $aliases = [], $reload = 'OK')
         [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
         $pipes,
         null,
-        ['ALIAS_CONFIG' => $config, 'ALIAS_RESULT' => $result, 'ALIAS_RELOAD' => $reload, 'ALIAS_TESTS' => __DIR__]
-            + getenv()
+        ['ALIAS_CONFIG' => $config($aliases), 'ALIAS_RESULT' => $result, 'ALIAS_RELOAD' => $reload,
+            'ALIAS_CONFIG_LATER' => $savedLater ? $config($savedLater) : '', 'ALIAS_TESTS' => __DIR__] + getenv()
     );
     $output = trim(stream_get_contents($pipes[1]));
     $messages = trim(stream_get_contents($pipes[2]));
@@ -105,6 +106,14 @@ same(
     sync([$keeper, ['carpVip' => '192.0.2.11', 'aliasName' => 'other_vip']], $both)[3],
     $inPlace + ['other_vip' => ['host', '192.0.2.11', OURS]],
     'one taken over and one updated'
+);
+
+// Somebody saves an alias in the GUI while the script runs.
+$theirs = ['host', '198.51.100.7', 'saved meanwhile'];
+same(
+    sync([$keeper], [], 'OK', [alias_xml('theirs', ...$theirs)])[3],
+    ['theirs' => $theirs] + $inPlace,
+    'what was saved meanwhile is kept'
 );
 
 // Keepers without an alias to keep.

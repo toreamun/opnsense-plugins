@@ -24,7 +24,8 @@ use OPNsense\Core\Config;
 use OPNsense\Core\Backend;
 use OPNsense\Firewall\Alias;
 
-$cfg = Config::getInstance()->object();
+// Locked until the save or the exit: what somebody saves meanwhile would be lost.
+$cfg = Config::getInstance()->lock()->object();
 
 // Collect desired alias name -> IP from enabled keepers.
 $wanted = [];
@@ -41,7 +42,7 @@ if (empty($wanted)) {
     exit(0);
 }
 
-$mdl = new Alias();
+$mdl = new Alias(true);   // without the table counters, which take a call to configd
 $existing = [];
 foreach ($mdl->aliases->alias->iterateItems() as $item) {
     $existing[(string)$item->name] = $item;

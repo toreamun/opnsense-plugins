@@ -1148,6 +1148,9 @@ and that no address has slipped in. It cannot check that the text is still true.
   - It reads `config.xml` again only when the time stamp has moved by a whole second. A template
     rendered right after a save can come out old.
   - It reads the list of actions only when it starts.
+  - It runs a script beside what goes on in the GUI. The alias sync read the settings, changed them
+    and saved, and what somebody saved in between was gone. It now takes OPNsense's own lock
+    before it reads.
   - It ignores a `template:` line in an action. We had several that did nothing.
   - It hides why a script failed. The script must write the reason to the system log itself.
 - **Shows**: test through configd, not around it.

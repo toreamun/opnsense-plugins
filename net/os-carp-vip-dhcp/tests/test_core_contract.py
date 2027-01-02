@@ -70,6 +70,9 @@ _CONTRACT = [
     ("src/opnsense/www/js/widgets/BaseWidget.js", r"(?m)^    ajaxCall\("),
     ("src/opnsense/www/js/widgets/BaseWidget.js", r"this\.tickTimeout ="),
     ("src/opnsense/mvc/app/views/layout_partials/base_apply_button.volt", r"data_endpoint"),
+    # the banner on the Introduction tab
+    ("src/opnsense/mvc/app/controllers/OPNsense/Base/ControllerBase.php", r"'cache_safe' =>"),
+    ("src/etc/inc/plugins.inc.d/webgui.inc", r'"\.svg"'),
     # the field names in models of core that the template and the follow update read
     ("src/opnsense/mvc/app/models/OPNsense/Routing/Gateways.xml", r"<disabled type="),
     ("src/opnsense/mvc/app/models/OPNsense/Routing/Gateways.xml", r"<monitor type="),

@@ -6,7 +6,6 @@ tests/test_seams.py keeps each language to its one copy.
 import json
 import os
 import re
-import shutil
 import subprocess
 
 import keeperconf  # sys.path via conftest
@@ -24,10 +23,6 @@ _FILES = [(case, kind, SPEC["run_dir"] + "/" + name.format(id=case["id"]))
 
 def _sh(*lines):
     """What the shell prints after sourcing keeperconf.sh and running `lines`."""
-    if not shutil.which("sh"):
-        if os.environ.get("CI") == "true":
-            pytest.fail("no POSIX sh under CI")
-        pytest.skip("needs a POSIX sh")
     script = ". \"$1\"\n" + "\n".join(lines)
     return subprocess.run(["sh", "-c", script, "sh", _KEEPERCONF_SH], capture_output=True, text=True,
                           check=True).stdout

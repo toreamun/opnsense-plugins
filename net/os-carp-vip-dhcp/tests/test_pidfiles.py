@@ -1,7 +1,6 @@
 """Reading a pidfile and asking whether its process lives, alike in every reader:
 lease_keeper's own pidfile guard, status.py's running column and vmac's DHCP-client
-check. os.kill is stubbed with FreeBSD's semantics (signal 0 only checks; on Windows,
-where the tests also run, it would terminate the process).
+check. os.kill is stubbed, so no process has to live or die for a test.
 
 A pid of 0 or below is not a process: kill(0, 0) and kill(-1, 0) reach a process
 group or every process and succeed, so an unchecked garbled pidfile reads as alive.
@@ -9,7 +8,6 @@ EPERM from kill(pid, 0) means the process exists but is not ours to signal: aliv
 """
 # pylint: disable=missing-function-docstring
 import os
-import shutil
 import subprocess
 
 import lease_keeper  # sys.path via conftest
@@ -78,8 +76,6 @@ _KEEPERCONF_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", 
     ("4242".zfill(18), 4242), ("4242".zfill(19), None),
 ], ids=lambda value: repr(value)[:24])
 def test_the_shell_reads_a_pidfile_as_python_does(tmp_path, content, pid):
-    if not shutil.which("sh"):
-        pytest.skip("needs a POSIX sh")
     pidfile = tmp_path / "x.pid"
     if content is not None:
         pidfile.write_text(content)
@@ -101,10 +97,7 @@ def test_an_unreadable_dhclient_pidfile_still_refuses_the_rewrite(tmp_path, monk
     assert _dhclient_alive(str(pidfile), monkeypatch) is True
 
 
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
 def test_the_shell_does_not_block_on_a_pidfile_that_is_no_file(tmp_path):
-    if not shutil.which("sh"):
-        pytest.skip("needs a POSIX sh")
     fifo = tmp_path / "x.pid"
     os.mkfifo(fifo)
     res = subprocess.run(["sh", "-c", '. "$1"; carpvipdhcp_read_pid "$2"', "sh", _KEEPERCONF_SH, str(fifo)],

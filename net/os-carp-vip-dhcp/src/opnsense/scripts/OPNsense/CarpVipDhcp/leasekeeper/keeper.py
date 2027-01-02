@@ -657,7 +657,7 @@ class Keeper:  # pylint: disable=too-many-instance-attributes
         returns the process exit code.
 
         The startup fail-stop withdraw (a crashed predecessor's stale default) runs in main() before
-        the backend preflight, so it happens even when run() is never reached; the shutdown withdraw
+        the argument checks, so it happens even when run() is never reached; the shutdown withdraw
         below is its graceful counterpart."""
         # Start the packet capture, retrying forever: a keeper must self-heal, not
         # die, if the interface is briefly unavailable at startup.

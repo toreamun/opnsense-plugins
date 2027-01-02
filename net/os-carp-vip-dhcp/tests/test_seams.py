@@ -70,7 +70,7 @@ def _sources():
                     lines = f.read().splitlines()
             except (UnicodeDecodeError, IsADirectoryError):
                 continue
-            yield os.path.relpath(path, _PLUGIN).replace(os.sep, "/"), lines
+            yield os.path.relpath(path, _PLUGIN), lines
 
 
 def copies(pattern):

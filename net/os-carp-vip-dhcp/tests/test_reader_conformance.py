@@ -8,13 +8,10 @@ misses the other is caught.
 Scope: this compares the field splitter only. read_keeper_records additionally strips
 the line, skips blank/comment lines and requires a request; those behaviours live
 in the shell caller (rc.d), not in carpvipdhcp_parse_line, so they
-are out of scope here (the fixtures are clean single records). Runs only where a
-POSIX sh is on PATH -- always on the CI Linux runner; it is skipped (not failed)
-on a dev box without one, so shell parser changes must be validated under CI.
+are out of scope here (the fixtures are clean single records).
 """
 # pylint: disable=missing-function-docstring
 import os
-import shutil
 import subprocess
 
 import pytest
@@ -24,12 +21,6 @@ _SCRIPT_DIR = os.path.abspath(os.path.join(
     os.path.dirname(__file__), "..",
     "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp"))
 _KEEPERCONF_SH = os.path.join(_SCRIPT_DIR, "keeperconf.sh")
-
-# The shell parser is exercised ONLY by this module. Under CI it MUST run, so a
-# missing sh there is a hard failure rather than a silent green skip; off CI a dev
-# box without a POSIX sh skips it (GitHub Actions sets CI=true).
-_HAS_SH = shutil.which("sh") is not None
-_UNDER_CI = os.environ.get("CI") == "true"
 
 # The keeper.conf keys carpvipdhcp_parse_line extracts (each into the shell
 # variable of the same name); the daemon reads the other keys itself.
@@ -58,7 +49,6 @@ _FIXTURES = [
 def _sh_parse(line):
     """{key: value} as keeperconf.sh's carpvipdhcp_parse_line extracts it (one
     `printf` per key, in _KEYS order, so the split lines up)."""
-    assert _HAS_SH, "POSIX sh not found -- required to exercise keeperconf.sh"
     dump = "\n".join(f'printf "%s\\n" "${{{k}}}"' for k in _KEYS)
     script = f'. "$1"\ncarpvipdhcp_parse_line "$2"\n{dump}\n'
     out = subprocess.run(
@@ -71,8 +61,6 @@ def _sh_parse(line):
     return dict(zip(_KEYS, out, strict=True))
 
 
-@pytest.mark.skipif(not _HAS_SH and not _UNDER_CI,
-                    reason="no POSIX sh (dev box); the shell parser is validated under CI")
 @pytest.mark.parametrize("line", _FIXTURES)
 def test_sh_reader_matches_python(tmp_path, line):
     from keeperconf import read_keeper_records  # pylint: disable=import-outside-toplevel

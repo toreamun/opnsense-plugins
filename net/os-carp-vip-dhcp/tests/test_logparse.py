@@ -4,7 +4,6 @@ import fnmatch
 import json
 import os
 import re
-import shutil
 import subprocess
 
 import logparse  # sys.path via conftest
@@ -172,8 +171,6 @@ def test_main_shows_rotated_lines_once_per_keeper(tmp_path, monkeypatch, capsys)
     assert {r["keeper"] for r in records} == {"100.64.4.7"}
 
 
-@pytest.mark.skipif(shutil.which("sh") is None and os.environ.get("CI") != "true",
-                    reason="no POSIX sh (dev box); clear_log.sh is checked under CI")
 def test_clear_log_truncates_the_current_file_and_removes_rotations(tmp_path):
     # The running daemon keeps the current file open, so it must be truncated, never
     # removed; its rotations go; anything else (an operator's copy) is left alone.
@@ -189,8 +186,6 @@ def test_clear_log_truncates_the_current_file_and_removes_rotations(tmp_path):
     assert (tmp_path / "carpvipdhcp-1_2_3_4.log").read_text() == ""
 
 
-@pytest.mark.skipif(shutil.which("sh") is None and os.environ.get("CI") != "true",
-                    reason="no POSIX sh (dev box); clear_log.sh is checked under CI")
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write every file")
 def test_a_log_that_cannot_be_cleared_does_not_stop_the_others(tmp_path):
     locked, other = tmp_path / "carpvipdhcp-1_2_3_4.log", tmp_path / "carpvipdhcp-5_6_7_8.log"
@@ -241,8 +236,6 @@ def test_the_log_page_finds_the_file_rc_d_names_and_reads_its_keeper_from_it():
     assert _captured(logparse._LOG_NAME_RE, path) == keeper   # pylint: disable=protected-access
 
 
-@pytest.mark.skipif(shutil.which("sh") is None and os.environ.get("CI") != "true",
-                    reason="no POSIX sh (dev box); clear_log.sh is checked under CI")
 def test_clear_log_clears_the_file_rc_d_names_and_every_rotation_the_daemon_keeps(tmp_path):
     # The name comes from rc.d and the rotation count from the daemon, so a change on
     # either side that clear_log.sh does not follow fails here.

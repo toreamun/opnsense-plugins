@@ -12,8 +12,6 @@ import pytest
 _PLUGIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 _SCRIPTS = "usr/local/opnsense/scripts/OPNsense/CarpVipDhcp"
 
-pytestmark = pytest.mark.skipif(not shutil.which("sh") and os.environ.get("CI") != "true", reason="needs a POSIX sh")
-
 
 def _run(script, root, prelude=""):
     """The package script, run in root with every absolute path of the firewall made relative.

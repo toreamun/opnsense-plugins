@@ -226,7 +226,7 @@ class ExitCode(IntEnum):
     OK = 0
     NOT_BOUND = 1         # --once: the claim did not bind
     CONFIG_ERROR = 2      # the arguments or the configuration cannot start a keeper
-    CAPTURE_UNAVAILABLE = 3  # the raw /dev/bpf capture cannot run on this host
+    CAPTURE_UNAVAILABLE = 3  # --once: the raw /dev/bpf capture did not start
     ALREADY_RUNNING = 4   # a live process holds the pidfile
     PIDFILE_ERROR = 5     # the pidfile cannot be written, or a stale one removed
     NO_RECORD = 6         # --keeper-id has no record in --conf

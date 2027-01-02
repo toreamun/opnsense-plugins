@@ -82,7 +82,6 @@ from leasekeeper.constants import (
     VLAN_PCP_VALUES,
     ExitCode,
 )
-from leasekeeper.dhcp.capture_bpf import BpfCapture
 from leasekeeper.host.backup_egress import BackupEgressConfig, BackupEgressForm, BackupEgressReconciler
 from leasekeeper.host.carp import probe_carp_master
 from leasekeeper.host.route import DefaultRouteMode, DefaultRouteReconciler, withdraw_unless_master
@@ -401,9 +400,9 @@ def _load_settings():
 
 
 def _clean_up_predecessor_leftovers(args, vmac_egress, backup_egress_config):
-    """Fail-stop: a crashed predecessor (backend now missing, or a bad arg) may have
-    left a default in the FIB, still redistributed by FRR, and its source-MAC graph.
-    Drop them here -- pure route(8) and ngctl, no capture backend. Not for --once."""
+    """Fail-stop: a crashed predecessor may have left a default in the FIB, still
+    redistributed by FRR, and its source-MAC graph. Drop them here -- pure route(8) and
+    ngctl, no capture backend. Not for --once."""
     # The gate (a master keeps its default, a backup withdraws; probe only when the
     # mode acts) lives in withdraw_unless_master. Skipped without a vhid.
     if args.vhid:
@@ -429,19 +428,15 @@ def _install_signal_handlers(keeper):
     signal.signal(signal.SIGINT, _sig_stop)
     signal.signal(signal.SIGTERM, _sig_stop)
 
-    # SIGUSR1/SIGUSR2 are POSIX-only (the daemon runs on FreeBSD); access them
-    # dynamically so a non-POSIX static-analysis host neither errors nor needs a
-    # suppression that is then flagged as useless where the attributes do exist
-    # (ruff's B009 asks for the direct access this avoids, hence its noqa).
     def _sig_nudge(*_):
         # Operator-requested immediate ARP nudge (configd action / kill -USR1).
         keeper.request_nudge()
-    signal.signal(getattr(signal, "SIGUSR1"), _sig_nudge)      # noqa: B009
+    signal.signal(signal.SIGUSR1, _sig_nudge)
 
     def _sig_role_recheck(*_):
         # CARP transition (rc.syshook.d/carp/50-carpvipdhcp sends SIGUSR2).
         keeper.request_role_recheck()
-    signal.signal(getattr(signal, "SIGUSR2"), _sig_role_recheck)  # noqa: B009
+    signal.signal(signal.SIGUSR2, _sig_role_recheck)
 
 
 def main():
@@ -450,7 +445,7 @@ def main():
 
     # Single-instance guard BEFORE any FIB mutation: the startup fail-stop withdraw below deletes a
     # default, so a duplicate start (pidfile held by the live owner) must exit HERE rather than
-    # clobber the owner's default. Held across the withdraw and the backend/arg checks; the finally
+    # clobber the owner's default. Held across the withdraw and the argument checks; the finally
     # releases it on every exit. --once is a wiring test: no guard and no FIB mutation
     # (pidfile_path stays None).
     pidfile_path = None if args.once else acquire_pidfile(args.pidfile)
@@ -469,17 +464,9 @@ def main():
             peer_iface=args.backup_egress_interface or None,
             prefixes=_split_prefixes(args.backup_egress_prefixes))
 
-        # Before the backend preflight and the arg checks, each of which can return
-        # before Keeper.run() would.
+        # Before the arg checks, which can return before Keeper.run() would.
         if not args.once:
             _clean_up_predecessor_leftovers(args, vmac_egress, backup_egress_config)
-
-        # Fail fast (with a logged reason) if the raw /dev/bpf backend cannot run
-        # on this host (e.g. fcntl missing off FreeBSD).
-        reason = BpfCapture.unavailable_reason()
-        if reason is not None:
-            LOG.critical("capture backend cannot run: %s -- the lease keeper cannot start", reason)
-            return ExitCode.CAPTURE_UNAVAILABLE
 
         if not _macs_valid(args):
             return ExitCode.CONFIG_ERROR

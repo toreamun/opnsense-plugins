@@ -79,14 +79,6 @@ def test_bpf_vlan_priority_failure_keeps_the_capture(lk, monkeypatch, caplog):
     assert cap.vlan_pcp_error is None
 
 
-def test_backend_unavailable_reason_contract(lk, monkeypatch):
-    # bpf: a reason when fcntl is missing (non-POSIX), None when present.
-    monkeypatch.setattr("leasekeeper.dhcp.capture_bpf.fcntl", None)
-    assert lk.BpfCapture.unavailable_reason() is not None
-    monkeypatch.setattr("leasekeeper.dhcp.capture_bpf.fcntl", object())
-    assert lk.BpfCapture.unavailable_reason() is None
-
-
 # ---- capture backend ----
 
 
@@ -166,7 +158,6 @@ def test_a_start_that_fails_returns_false_and_leaves_no_descriptor(lk, monkeypat
         return 4096
     monkeypatch.setattr(capture_bpf, "os", types.SimpleNamespace(
         pipe=give("pipe"), open=give("open"), close=closed.append, O_RDWR=2))
-    monkeypatch.setattr(capture, "unavailable_reason", lambda: None)
     monkeypatch.setattr(capture, "_configure", configure)
 
     def no_thread(_self):

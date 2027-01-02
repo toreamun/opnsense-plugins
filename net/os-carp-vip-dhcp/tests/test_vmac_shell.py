@@ -3,13 +3,11 @@
 
 Each test builds a netgraph state, runs the shell function (or the package script
 with its system paths pointed at the fakes), and asserts the state afterwards: what
-was removed and what was left alone. Runs where a POSIX sh is on PATH; under CI
-(Linux) it must run, as for test_reader_conformance.py.
+was removed and what was left alone.
 """
 # pylint: disable=missing-function-docstring
 import os
 import re
-import shutil
 import subprocess
 import sys
 
@@ -22,18 +20,11 @@ from vmac_helpers import NODE, WANTED
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PLUGIN = os.path.join(_HERE, "..")
 _SCRIPTS = os.path.join(_PLUGIN, "src", "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
-_HAS_SH = shutil.which("sh") is not None
-_UNDER_CI = os.environ.get("CI") == "true"
 
 # The shell scripts run for real (a POSIX sh, the fake ngctl as a subprocess): seconds each.
-pytestmark = [pytest.mark.skipif(not _HAS_SH and not _UNDER_CI, reason="needs a POSIX sh"),
-              pytest.mark.real_time]
+pytestmark = pytest.mark.real_time
 
 MASTER_149 = "vtnet0: flags=8843\n\tcarp: MASTER vhid 149 advbase 1 advskew 0\n"
-
-
-def _posix(path):
-    return str(path).replace("\\", "/")
 
 
 def _record(iface="vtnet0", vhid="149", on="1", request="100.64.4.102"):
@@ -49,29 +40,24 @@ class _Bench:
         ngctl_cli.save(self.state, fake)
         (tmp_path / "run").mkdir()
 
-        cli, py = _posix(os.path.join(_HERE, "ngctl_cli.py")), _posix(sys.executable)
+        cli = os.path.join(_HERE, "ngctl_cli.py")
         for prog in ("ngctl", "kldstat"):
-            self._script(prog, f'exec "{py}" "{cli}" "{_posix(self.state)}" {prog} "$@"')
-        self._script("ifconfig", f'cat "{_posix(tmp_path)}/ifconfig.$1" 2>/dev/null')
+            self._script(prog, f'exec "{sys.executable}" "{cli}" "{self.state}" {prog} "$@"')
+        self._script("ifconfig", f'cat "{tmp_path}/ifconfig.$1" 2>/dev/null')
 
     def _script(self, name, body):
         path = self.dir / name
-        path.write_text(f"#!/bin/sh\n{body}\n", newline="\n")
+        path.write_text(f"#!/bin/sh\n{body}\n")
         path.chmod(0o755)
 
     def ifconfig(self, ifnet, text):
-        (self.dir / f"ifconfig.{ifnet}").write_text(text, newline="\n")
-
-    def conf(self, *records):
-        path = self.dir / "keeper.conf"
-        path.write_text("# header\n" + "".join(r + "\n" for r in records), newline="\n")
-        return _posix(path)
+        (self.dir / f"ifconfig.{ifnet}").write_text(text)
 
     def run(self, body):
-        d = _posix(self.dir)
+        d = self.dir
         script = (f'CARPVIPDHCP_NGCTL="{d}/ngctl" CARPVIPDHCP_KLDSTAT="{d}/kldstat" '
                   f'CARPVIPDHCP_IFCONFIG="{d}/ifconfig" CARPVIPDHCP_RUN_DIR="{d}/run"\n'
-                  f'. "{_posix(_SCRIPTS)}/vmac.sh"\n{body}\n')
+                  f'. "{_SCRIPTS}/vmac.sh"\n{body}\n')
         return subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=False)
 
     def after(self):
@@ -90,11 +76,12 @@ def _ngctl_calls(fake):
 
 
 def _deinstall(tmp_path):
-    d = _posix(tmp_path)
     with open(os.path.join(_PLUGIN, "+POST_DEINSTALL.post"), encoding="utf-8") as f:
         text = f.read()
-    for real, fake in (("/sbin/kldstat", f"{d}/kldstat"), ("/usr/sbin/ngctl", f"{d}/ngctl"),
-                       ("/usr/local/etc/carpvipdhcp", f"{d}/etc"), ("/var/run", f"{d}/run")):
+    for real, fake in (("/sbin/kldstat", f"{tmp_path}/kldstat"),
+                       ("/usr/sbin/ngctl", f"{tmp_path}/ngctl"),
+                       ("/usr/local/etc/carpvipdhcp", f"{tmp_path}/etc"),
+                       ("/var/run", f"{tmp_path}/run")):
         text = text.replace(real, fake)
     assert "/usr/local" not in text and "/var/" not in text          # nothing real is touched
     return subprocess.run(["sh", "-c", text], capture_output=True, text=True, check=False)
@@ -293,7 +280,7 @@ def test_a_marker_that_cannot_be_written_never_ends_the_caller(tmp_path, call):
     # ':' is a special builtin: a failed redirection on it ends a POSIX sh, which would be
     # the rc.d script (no keeper starts again) or the syshook (no keeper is woken).
     b = _Bench(tmp_path, _fake(shutdown_lies=True))
-    res = b.run(f'CARPVIPDHCP_RUN_DIR="{_posix(tmp_path)}/missing"\n{call}\necho "AFTER rc=$?"')
+    res = b.run(f'CARPVIPDHCP_RUN_DIR="{tmp_path}/missing"\n{call}\necho "AFTER rc=$?"')
     assert f"could not remove {NODE}" in res.stdout and res.stdout.strip().endswith("AFTER rc=0")
 
 

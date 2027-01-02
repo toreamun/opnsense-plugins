@@ -9,7 +9,6 @@ own text (or, for the shell, by running it), so a copy that drifts fails here.
 import fnmatch
 import os
 import re
-import shutil
 import subprocess
 
 import keeperconf  # sys.path via conftest
@@ -63,8 +62,6 @@ def test_the_marker_file_lives_in_the_run_directory_of_every_language():
     assert _one(r"RUN_DIR = '([^']+)'", _read(os.path.join(_MODELS, "KeeperFiles.php"))) == run_dir
 
 
-@pytest.mark.skipif(shutil.which("sh") is None and os.environ.get("CI") != "true",
-                    reason="no POSIX sh (dev box); vmac.sh is checked under CI")
 @pytest.mark.parametrize("iface", ["igb0", "igb0.100", "vtnet1"])
 def test_the_shell_and_the_keeper_name_the_patch_node_alike(iface):
     out = subprocess.run(["sh", "-c", '. "$1"; carpvipdhcp_vmac_node "$2"', "sh", _VMAC_SH, iface],

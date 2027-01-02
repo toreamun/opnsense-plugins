@@ -329,9 +329,7 @@ def test_iface_names_empty_when_config_xml_gives_none(tmp_path, monkeypatch, tex
     assert not status.iface_descriptions()
 
 
-# ---- live_pid: the live pid in a pidfile, or None. os.kill(pid, 0) is stubbed
-# where it must succeed (signal 0 checks liveness on FreeBSD but terminates the
-# process on Windows, where the tests also run).
+# ---- live_pid: the live pid in a pidfile, or None ----
 
 def test_live_pid_returns_the_pid(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "kill", lambda pid, sig: None)   # pid is alive

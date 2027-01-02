@@ -7,6 +7,9 @@ import subprocess
 import pytest
 
 
+# The script runs for real under sh, its processes too: a busy machine may take seconds.
+pytestmark = pytest.mark.real_time
+
 _SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
 _SCRIPTS = os.path.join(_SRC, "opnsense", "scripts", "OPNsense", "CarpVipDhcp")
 _RUN_RC_COMMAND = """load_rc_config() { :; }

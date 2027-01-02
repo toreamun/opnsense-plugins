@@ -192,6 +192,11 @@ same(
     [0, $allSteps, MOVED . ' and WAN gateway ' . OLD_GW . ' -> ' . NEW_GW, $allMoved],
     'only the gateway was left'
 );
+same(
+    follow($everything, ['config' => config(NEW_IP, NEW_IP, NEW_GW)]),
+    [0, $allSteps, MOVED . ' (prefix /21)', $allMoved],
+    'only the prefix was left'
+);
 
 // Nothing to do.
 same(follow([OLD, OLD]), [0, [], '', [OLD, '24', OLD, OLD_GW, OLD_GW]], 'nothing asked for');
@@ -465,6 +470,16 @@ foreach ([['save_answer' => -1], ['save_answer' => false], ['file' => 'old'], ['
         'nothing is moved when the save failed'
     );
 }
+same(
+    follow([OLD, NEW_IP], ['file' => 'of the GUI']),
+    [0, $addressOnly, MOVED, $movedConfig],
+    'the GUI saved right after us'
+);
+same(
+    follow([OLD, NEW_IP], ['file' => 'being written']),
+    [0, $addressOnly, MOVED, $movedConfig],
+    'the GUI is saving while we look at what we saved'
+);
 same(
     follow([OLD, NEW_IP], ['fails' => ['ifconfig' => 1, 'template reload' => 1, 'pfctl' => 1]]),
     [0, $addressOnly, MOVED, $movedConfig],

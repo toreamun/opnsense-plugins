@@ -47,6 +47,14 @@ function check_lock_is_not_inherited()
     }
 }
 
+/** What the GUI saves while OPNsense's configuration is not locked, after we have read it, is lost. */
+function check_configuration_is_locked($wanted)
+{
+    if (OPNsense\Core\Config::getInstance()->isLocked !== $wanted) {
+        trace('THE CONFIGURATION IS ' . ($wanted ? 'NOT LOCKED' : 'LOCKED'));
+    }
+}
+
 /** The keeper.conf the template would write: a keeper without its VIP has no record. */
 function render($config)
 {
@@ -68,6 +76,7 @@ if (!function_exists('exec')) {
     {
         global $case, $saved, $reloads;
         check_lock_is_not_inherited();
+        check_configuration_is_locked(false);   // the alias sync locks it, and would wait for us for ever
         trace($command);
         if (str_contains($command, 'template reload') && !($case['no_keeper_conf'] ?? false)) {
             // configd may still read the configuration from before the save.
@@ -126,12 +135,13 @@ if (!function_exists('exec')) {
 /** The configuration as OPNsense read it from the file last. */
 function parse_config()
 {
-    return OPNsense\Core\Config::getInstance()->array;
+    return OPNsense\Core\Config::getInstance()->array + ['revision' => ['time' => '1766000000.5']];
 }
 
 function write_config($description)
 {
     global $case, $config, $saved;
+    check_configuration_is_locked(true);
     trace("write_config $description");
     if (isset($case['save_answer'])) {
         return $case['save_answer'];
@@ -139,7 +149,12 @@ function write_config($description)
     $config['revision'] = ['time' => '1767000000.5'];
     $file = getenv('FOLLOW_DIR') . '/config.xml';
     @unlink($file);
-    $texts = ['old' => '1766000000.5</time></revision></opnsense>', 'cut' => '17670'];
+    $texts = [
+        'old' => '1766000000.5</time></revision></opnsense>',
+        'of the GUI' => '1765000000.5</time></revision></opnsense>',   // and the clock was set back
+        'cut' => '17670',
+        'being written' => '',
+    ];
     if (($case['file'] ?? '') !== 'gone') {
         $rest = $texts[$case['file'] ?? ''] ?? '1767000000.5</time></revision></opnsense>';
         file_put_contents($file, "<opnsense><revision><time>$rest");

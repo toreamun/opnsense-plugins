@@ -1,11 +1,8 @@
-"""The raw /dev/bpf capture backend: no packet library, FreeBSD only.
-
-fcntl (for the ioctls) is imported defensively so the module still loads on
-non-POSIX dev hosts; BpfCapture.start() reports the missing module at runtime.
-"""
+"""The raw /dev/bpf capture backend: no packet library, FreeBSD only."""
 import contextlib
 import ctypes
 import errno
+import fcntl
 import logging
 import os
 import select
@@ -13,7 +10,6 @@ import struct
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
 from ..constants import (
     CAPTURE_THREAD_JOIN_TIMEOUT,
@@ -52,16 +48,6 @@ from .wire import ArpFrame, BootpFrame, OutboundDhcpMessage
 
 
 LOG = logging.getLogger(LOGGER_NAME)
-
-
-try:
-    import fcntl as _fcntl_module
-
-    # Typed Any: the POSIX-only stubs would flag every ioctl call on the
-    # non-POSIX hosts this guard exists for.
-    fcntl: Any = _fcntl_module
-except ImportError:
-    fcntl = None  # pylint: disable=invalid-name
 
 
 @dataclass
@@ -115,21 +101,9 @@ class BpfCapture:  # pylint: disable=too-many-instance-attributes
         # The keeper tries again for as long as the interface is gone.
         self._start_error_log = RateLimit(POLICY_PROBLEM_LOG_INTERVAL)
 
-    @staticmethod
-    def unavailable_reason() -> "str | None":
-        """Why this backend cannot run on this host, or None if it can. Its ioctls go through fcntl,
-        which exists only on POSIX."""
-        if fcntl is None:
-            return "no fcntl module on this platform (the bpf backend is FreeBSD-only)"
-        return None
-
     def start(self) -> bool:
         """(Re)open /dev/bpf, bind + filter it to the interface, and start the
         reader thread. Returns False on any failure (the caller retries)."""
-        reason = self.unavailable_reason()
-        if reason is not None:
-            LOG.error("bpf backend unavailable: %s", reason)
-            return False
         self.stop()
         opened: list[int] = []
         step = "wake pipe"

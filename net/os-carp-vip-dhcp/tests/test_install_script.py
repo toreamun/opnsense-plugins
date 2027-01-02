@@ -6,7 +6,6 @@ that no package owns."""
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -19,8 +18,7 @@ _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."
 _PYTHON = "/usr/local/bin/python3"   # the keepers' interpreter, by path: PATH may name another
 
 # The script and its commands run for real: a busy machine may take seconds.
-pytestmark = [pytest.mark.skipif(not shutil.which("sh") and os.environ.get("CI") != "true", reason="needs a POSIX sh"),
-              pytest.mark.real_time]
+pytestmark = pytest.mark.real_time
 
 
 def _target():

@@ -21,18 +21,14 @@ from leasekeeper.dhcp.identity import fmt_client_id, identity_options
 
 def _stub_main(monkeypatch, keeper_cls, *argv_extra, iface_args=True):
     """Wire lease_keeper.main() for a spy test on a non-FreeBSD host: a fake Keeper,
-    a runnable capture backend, no-op signal wiring (with the POSIX-only SIGUSR
-    numbers faked in), and a synthetic argv (with --iface/--chaddr unless iface_args is
+    no-op signal wiring, and a synthetic argv (with --iface/--chaddr unless iface_args is
     False)."""
     monkeypatch.setattr(lease_keeper, "_setup_logging", lambda _logfile: None)
     monkeypatch.setattr(lease_keeper, "Keeper", keeper_cls)
-    monkeypatch.setattr(lease_keeper.BpfCapture, "unavailable_reason", staticmethod(lambda: None))
 
     # No ng_patch in a non-FreeBSD kernel: what kldstat would answer, without running it.
     monkeypatch.setattr(sys.modules["leasekeeper.host.vmac"], "_patch_module_loaded", lambda: False)
     monkeypatch.setattr(lease_keeper.signal, "signal", lambda *_a: None)
-    monkeypatch.setattr(lease_keeper.signal, "SIGUSR1", 30, raising=False)
-    monkeypatch.setattr(lease_keeper.signal, "SIGUSR2", 31, raising=False)
 
     ident = ["--iface", "eth0", "--chaddr", CHADDR_STR] if iface_args else []
     monkeypatch.setattr("sys.argv", [

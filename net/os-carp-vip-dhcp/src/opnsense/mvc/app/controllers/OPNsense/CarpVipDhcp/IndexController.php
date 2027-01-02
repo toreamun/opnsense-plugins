@@ -35,6 +35,7 @@ class IndexController extends \OPNsense\Base\IndexController
     public function indexAction()
     {
         $this->view->formDialogKeeper = $this->getForm('dialogKeeper');
+        $this->view->hasKeepers = (new CarpVipDhcp())->keepers->keeper->iterateItems()->valid();
         $this->view->pick('OPNsense/CarpVipDhcp/index');
     }
 }

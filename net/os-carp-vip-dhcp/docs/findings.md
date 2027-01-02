@@ -330,7 +330,9 @@ and that no address has slipped in. It cannot check that the text is still true.
 - **Did**: with Follow on, every lease is compared with what is *configured* (1.18.3). A
   difference at the same address is confirmed by a second renewal first, because a changed prefix
   re-adds the CARP address and costs a short failover. 1.18.1 also looks for the gateway where
-  OPNsense has kept it since 24.1; it had looked in the old place only.
+  OPNsense has kept it since 24.1; it had looked in the old place only. After 1.22.1 the prefix
+  follows also when the address has moved already and only the prefix is left; until then such an
+  update gave up.
 - **Where**: `policy.py:reconcile_network`, `follow_update.php`; `test_lease_prefix.py`.
 - **Certainty**: measured in the field, on our own line and on the bench.
 - **Open**: an ACK without a mask leaves prefix and gateway alone in the settings (a `/32` VIP can

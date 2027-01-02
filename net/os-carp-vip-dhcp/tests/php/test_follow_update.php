@@ -192,6 +192,11 @@ same(
     [0, $allSteps, MOVED . ' and WAN gateway ' . OLD_GW . ' -> ' . NEW_GW, $allMoved],
     'only the gateway was left'
 );
+same(
+    follow($everything, ['config' => config(NEW_IP, NEW_IP, NEW_GW)]),
+    [0, $allSteps, MOVED . ' (prefix /21)', $allMoved],
+    'only the prefix was left'
+);
 
 // Nothing to do.
 same(follow([OLD, OLD]), [0, [], '', [OLD, '24', OLD, OLD_GW, OLD_GW]], 'nothing asked for');

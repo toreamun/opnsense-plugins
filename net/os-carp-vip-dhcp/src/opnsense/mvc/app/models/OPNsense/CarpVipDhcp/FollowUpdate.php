@@ -170,12 +170,12 @@ final class FollowUpdate
             return 0;
         }
 
-        // The interface is read first; a retry (or the peer) may already have moved the VIP:
-        // then it is found by the new address, so the gateway is still repointed.
-        $this->vipInterface = FollowedAddress::vipInterface($config, $oldIp)
-            ?: (string)FollowedAddress::vipInterface($config, $newIp);
+        // A retry (or the peer) may already have moved the VIP: then it is found by the new
+        // address, so its prefix and the gateway still follow.
+        $vipIp = FollowedAddress::vipInterface($config, $oldIp) === null ? $newIp : $oldIp;
+        $this->vipInterface = (string)FollowedAddress::vipInterface($config, $vipIp);
         list($vipChanged, $this->prefixChanged) =
-            FollowedAddress::moveVip($config, $oldIp, $newIp, $this->request->newBits);
+            FollowedAddress::moveVip($config, $vipIp, $newIp, $this->request->newBits);
         $keeperChanged = FollowedAddress::moveKeepers($config, $oldIp, $newIp);
 
         // A network-only update whose gateway is not there has nothing else to do, and

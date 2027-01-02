@@ -110,7 +110,10 @@
     <div id="introduction" class="tab-pane fade{% if not hasKeepers %} in active{% endif %}">
         <div class="col-md-12">
             <br>
-            <img src="{{ cache_safe('/ui/assets/carpvipdhcp-banner.svg') }}" alt="os-carp-vip-dhcp" style="width: 100%; max-width: 640px;">
+            {# the banner's own background, out to both sides of it #}
+            <div style="background: #0c2233; border-radius: 9px; text-align: center;">
+                <img src="{{ cache_safe('/ui/assets/carpvipdhcp-banner.svg') }}" alt="os-carp-vip-dhcp" style="width: 100%; max-width: 640px;">
+            </div>
             <h2>{{ lang._('Keep your WAN address when a node fails') }}</h2>
             <p>{{ lang._('This plugin keeps a DHCP lease alive for a CARP virtual IP. When one OPNsense node fails, the other takes over the same WAN address.') }}</p>
             <p>{{ lang._('%sYou need it if%s you run two OPNsense nodes with CARP, and your ISP gives you the WAN address by DHCP. For a static or PPPoE WAN you do not need it.') | format('<b>', '</b>') }}</p>

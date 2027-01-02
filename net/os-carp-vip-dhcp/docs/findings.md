@@ -1152,7 +1152,9 @@ and that no address has slipped in. It cannot check that the text is still true.
   - It reads the list of actions only when it starts.
   - It runs a script beside what goes on in the GUI. The alias sync read the settings, changed them
     and saved, and what somebody saved in between was gone. It now takes OPNsense's own lock
-    before it reads.
+    before it reads. A follow did the same, and takes the lock too after 1.22.1.
+  - OPNsense empties `config.xml` before it writes it. Who reads the file without a shared lock can
+    get half of it: a follow said that its change was not saved, while the GUI was saving.
   - It ignores a `template:` line in an action. We had several that did nothing.
   - It hides why a script failed. The script must write the reason to the system log itself.
 - **Shows**: test through configd, not around it.

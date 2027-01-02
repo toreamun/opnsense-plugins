@@ -471,6 +471,16 @@ foreach ([['save_answer' => -1], ['save_answer' => false], ['file' => 'old'], ['
     );
 }
 same(
+    follow([OLD, NEW_IP], ['file' => 'of the GUI']),
+    [0, $addressOnly, MOVED, $movedConfig],
+    'the GUI saved right after us'
+);
+same(
+    follow([OLD, NEW_IP], ['file' => 'being written']),
+    [0, $addressOnly, MOVED, $movedConfig],
+    'the GUI is saving while we look at what we saved'
+);
+same(
     follow([OLD, NEW_IP], ['fails' => ['ifconfig' => 1, 'template reload' => 1, 'pfctl' => 1]]),
     [0, $addressOnly, MOVED, $movedConfig],
     'an alias that is already gone, and a reload judged by its result'

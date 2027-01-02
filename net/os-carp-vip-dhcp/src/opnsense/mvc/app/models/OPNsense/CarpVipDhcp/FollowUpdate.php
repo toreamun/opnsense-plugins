@@ -76,8 +76,9 @@ final class FollowUpdate
             return 0;
         }
 
-        $this->reloadConfiguration();
+        $this->lockConfiguration();
         $done = $this->changeConfiguration();
+        Config::getInstance()->unlock();   // also when nothing was saved: the alias sync waits for it
         if ($done !== null) {
             return $done;
         }
@@ -137,13 +138,13 @@ final class FollowUpdate
     }
 
     /**
-     * Read the configuration again, now that nobody else follows: it was read when the script
-     * started, and saving that would undo what a run we waited for has saved.
+     * Lock OPNsense's configuration and read it again: it was read when the script started, and
+     * saving that would undo what the GUI, or a run we waited for, has saved.
      */
-    private function reloadConfiguration(): void
+    private function lockConfiguration(): void
     {
         global $config;
-        Config::getInstance()->forceReload();
+        Config::getInstance()->lock();
         $config = parse_config();
     }
 
@@ -219,15 +220,21 @@ final class FollowUpdate
     /**
      * Save, and see that the file has it. Core opens a file it may not write for reading, and does
      * not look at what the write returned, so it says that all is well then, and on a full disk.
+     * Any other time than the one we read will do: a save by the GUI right after ours has ours in it.
      */
     private function saveConfiguration(string $description): bool
     {
         global $config;
+        $timeRead = (string)($config['revision']['time'] ?? '');
         if (!is_array(write_config($description))) {
             return false;
         }
-        $file = @simplexml_load_file(self::CONFIG_FILE);
-        return $file !== false && (string)$file->revision->time === (string)$config['revision']['time'];
+        $handle = @fopen(self::CONFIG_FILE, 'r');
+        if ($handle === false || !flock($handle, LOCK_SH)) {   // a save empties the file first
+            return false;
+        }
+        $file = @simplexml_load_string((string)stream_get_contents($handle));
+        return $file !== false && (string)$file->revision->time !== $timeRead;
     }
 
     /**

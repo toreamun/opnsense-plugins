@@ -42,7 +42,8 @@ _CONTRACT = [
     ("src/etc/inc/config.inc", r"(?m)^function parse_config\("),
     ("src/etc/inc/config.inc", r"(?m)^function write_config\("),
     ("src/etc/inc/util.inc", r"(?m)^function get_real_interface\("),
-    ("src/opnsense/mvc/app/library/OPNsense/Core/Config.php", r"public function forceReload\("),
+    ("src/opnsense/mvc/app/library/OPNsense/Core/Config.php", r"public function lock\("),
+    ("src/opnsense/mvc/app/library/OPNsense/Core/Config.php", r"public function unlock\("),
     # the keeper finds a DHCP client on its interface by this file
     ("src/etc/inc/interfaces.inc", r"/var/run/dhclient\.\{\$device\}\.pid"),
     # the text our rc.d status prints, as core's service controller reads it

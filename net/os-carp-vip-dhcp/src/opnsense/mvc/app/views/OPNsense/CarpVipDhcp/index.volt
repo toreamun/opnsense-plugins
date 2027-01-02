@@ -126,16 +126,17 @@
             <h3>{{ lang._('Set it up') }}</h3>
             <ol>
                 <li>{{ lang._('%sAdd a keeper%s on the Keepers tab. Choose the virtual IP, tick Enabled, save and press Apply. The defaults are right for most lines.') | format('<b>', '</b>') }}</li>
-                <li>{{ lang._('%sCheck the Status page.%s The master should say "held". A backup says "standby", and that is as it should be.') | format('<a href="/ui/carpvipdhcp/status"><b>', '</b></a>') }}</li>
-                <li>{{ lang._('%sUse the virtual IP in your NAT%s, under Firewall: NAT: Source NAT, with the mode set to Hybrid. If the address can change, set "Sync firewall alias" on the keeper and use that alias.') | format('<b>', '</b>') }}</li>
+                <li>{{ lang._('%sCheck the lease%s on the %sStatus page%s. The master should say "held". A backup says "standby", and that is as it should be.') | format('<b>', '</b>', '<a href="/ui/carpvipdhcp/status">', '</a>') }}</li>
+                <li>{{ lang._('%sUse the virtual IP in your NAT%s, under %sFirewall: NAT: Source NAT%s, with the mode set to Hybrid. If the address can change, set "Sync firewall alias" on the keeper and use that alias.') | format('<b>', '</b>', '<a href="/ui/firewall/source_nat">', '</a>') }}</li>
                 <li>{{ lang._('%sAdd the second node%s when the first one works. %sHow to do it%s.') | format('<b>', '</b>', '<a href="' ~ github ~ '#getting-started" target="_blank" rel="noopener">', '</a>') }}</li>
             </ol>
             <h3>{{ lang._('More help') }}</h3>
-            <ul>
-                <li><a href="{{ github }}#getting-started" target="_blank" rel="noopener">{{ lang._('Getting started') }}</a></li>
-                <li><a href="{{ github }}#if-it-does-not-work" target="_blank" rel="noopener">{{ lang._('If it does not work') }}</a></li>
-                <li><a href="{{ github }}/issues" target="_blank" rel="noopener">{{ lang._('Ask a question') }}</a></li>
-            </ul>
+            <p>
+                <a href="{{ github }}#getting-started" target="_blank" rel="noopener">{{ lang._('Getting started') }}</a> ·
+                <a href="{{ github }}#if-it-does-not-work" target="_blank" rel="noopener">{{ lang._('If it does not work') }}</a> ·
+                <a href="{{ github }}/blob/main/net/os-carp-vip-dhcp/docs/single-ip-wan-carp.md" target="_blank" rel="noopener">{{ lang._('Single-IP guide') }}</a> ·
+                <a href="{{ github }}/issues" target="_blank" rel="noopener">{{ lang._('Ask a question') }}</a>
+            </p>
         </div>
     </div>
 </div>
